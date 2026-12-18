@@ -1,0 +1,78 @@
+name: iOS (unsigned IPA)
+
+# Builds an unsigned .ipa on GitHub's free macOS runners. Install it on your iPhone with
+# Sideloadly (Windows) + a free Apple ID — see docs/INSTALL.md.
+# Manual only: macOS minutes count 10x on private repos.
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: development = dev client (connects to Metro); release = standalone app
+        type: choice
+        options: [development, release]
+        default: development
+
+concurrency:
+  group: ios-${{ github.ref }}-${{ inputs.variant }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      APP_VARIANT: ${{ inputs.variant }}
+      MUSICA_BUNDLE_ID: ${{ vars.MUSICA_BUNDLE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Unit tests
+        run: npx jest --ci
+
+      - name: Generate native project
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-${{ inputs.variant }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install pods
+        run: cd ios && pod install
+
+      - name: Build (unsigned)
+        run: |
+          set -eo pipefail
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          CONFIG=$([ "$APP_VARIANT" = "development" ] && echo Debug || echo Release)
+          xcodebuild build \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIG" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tail -n 200
+          APP=$(ls -d build/Build/Products/${CONFIG}-iphoneos/*.app | head -1)
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry "musica-${APP_VARIANT}-unsigned.ipa" Payload
+          ls -lh *.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: musica-ios-${{ inputs.variant }}
+          path: '*.ipa'
+          retention-days: 14

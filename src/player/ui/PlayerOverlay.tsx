@@ -1,0 +1,358 @@
+import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import Animated, {
+  Extrapolation,
+  FadeIn,
+  FadeOut,
+  interpolate,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
+
+import { backdrop, parseHex, type Palette } from '../../lib/color';
+import { absUri } from '../../lib/paths';
+import { useTheme } from '../../theme/ThemeProvider';
+import { layout, motion, radius, space } from '../../theme/tokens';
+import { openTrackActions, toggleFavorite } from '../../ui/actions';
+import { Artwork, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
+import { cycleRepeat, next, previous, togglePlay, toggleShuffle } from '../engine';
+import { LyricsPanel } from './LyricsPanel';
+import { QueuePanel } from './QueuePanel';
+import { Scrubber } from './Scrubber';
+import { useCurrentTrack, usePlayer } from '../store';
+
+type Panel = 'art' | 'lyrics' | 'queue';
+
+const rgba = (hex: string, a: number) => {
+  const [r, g, b] = parseHex(hex);
+  return `rgba(${r},${g},${b},${a})`;
+};
+
+export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
+  const track = useCurrentTrack();
+  const playing = usePlayer((s) => s.playing);
+  const context = usePlayer((s) => s.context);
+  const { height, width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const { colors, isDark } = useTheme();
+  const reduced = useReducedMotion();
+  const p = useSharedValue(0); // 0 = mini, 1 = full
+  const [expanded, setExpanded] = useState(false);
+  const [panel, setPanel] = useState<Panel>('art');
+
+  let palette: Palette | null = null;
+  try {
+    palette = track?.palette ? (JSON.parse(track.palette) as Palette) : null;
+  } catch {
+    palette = null;
+  }
+  const tint = backdrop(palette?.base ?? '#2A2A35', true);
+
+  const open = () => {
+    setExpanded(true);
+    p.set(reduced ? withTiming(1, { duration: 150 }) : withSpring(1, motion.softSpring));
+  };
+  const close = () => {
+    p.set(reduced ? withTiming(0, { duration: 150 }) : withSpring(0, motion.softSpring));
+    setExpanded(false);
+  };
+
+  useEffect(() => {
+    if (!expanded) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      p.set(withSpring(0, motion.softSpring));
+      setExpanded(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [expanded, p]);
+
+  // Collapse when the queue is cleared.
+  useEffect(
+    () =>
+      usePlayer.subscribe((s, prev) => {
+        if (!s.queue.length && prev.queue.length) {
+          p.set(0);
+          setExpanded(false);
+          setPanel('art');
+        }
+      }),
+    [p],
+  );
+
+  const travel = height;
+  const miniPan = usePanGesture({
+    activeOffsetY: [-10, 10],
+    onUpdate: (e) => {
+      p.set(Math.min(1, Math.max(0, -e.translationY / (travel * 0.7))));
+    },
+    onDeactivate: (e) => {
+      if (p.get() > 0.2 || e.velocityY < -600) scheduleOnRN(open);
+      else p.set(withSpring(0, motion.spring));
+    },
+  });
+  const fullPan = usePanGesture({
+    activeOffsetY: 12,
+    failOffsetX: [-20, 20],
+    onUpdate: (e) => {
+      p.set(Math.min(1, Math.max(0, 1 - e.translationY / travel)));
+    },
+    onDeactivate: (e) => {
+      if (p.get() < 0.8 || e.velocityY > 800) scheduleOnRN(close);
+      else p.set(withSpring(1, motion.spring));
+    },
+  });
+
+  const sheetStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: interpolate(p.get(), [0, 1], [travel, 0], Extrapolation.CLAMP) }],
+    borderRadius: interpolate(p.get(), [0.9, 1], [radius.xxl, 0], Extrapolation.CLAMP),
+  }));
+  const miniStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(p.get(), [0, 0.25], [1, 0], Extrapolation.CLAMP),
+    transform: [{ translateY: interpolate(p.get(), [0, 1], [0, -60], Extrapolation.CLAMP) }],
+  }));
+  const artScale = useSharedValue(1);
+  useEffect(() => {
+    artScale.set(withSpring(playing ? 1 : 0.86, motion.softSpring));
+  }, [playing, artScale]);
+  const artStyle = useAnimatedStyle(() => ({ transform: [{ scale: artScale.get() }] }));
+
+  if (!track) return null;
+
+  const artSize = Math.min(width - space.xxl * 2, height * 0.42);
+  const showArt = panel === 'art';
+
+  return (
+    <>
+      {/* Mini player */}
+      <Animated.View style={[styles.miniWrap, { bottom: bottomOffset }, miniStyle]} pointerEvents={expanded ? 'none' : 'auto'}>
+        <GestureDetector gesture={miniPan}>
+          <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={`Now playing ${track.title}. Open player`}>
+            <BlurView intensity={70} tint={isDark ? 'dark' : 'light'} style={[styles.mini, { borderColor: colors.separator }]}>
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: rgba(tint, isDark ? 0.35 : 0.12) }]} />
+              <Artwork uri={track.artwork} size={44} seed={track.album ?? track.title} rounded={radius.md} />
+              <View style={{ flex: 1 }}>
+                <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
+                  {track.title}
+                </Txt>
+                <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+                  {track.artist}
+                </Txt>
+              </View>
+              <IconButton name={playing ? 'pause' : 'play'} size={26} label={playing ? 'Pause' : 'Play'} onPress={() => void togglePlay()} />
+              <IconButton name="play-forward" size={24} label="Next" onPress={() => void next()} />
+              <MiniProgress color={palette?.accent ?? colors.accent} />
+            </BlurView>
+          </Pressable>
+        </GestureDetector>
+      </Animated.View>
+
+      {/* Full player */}
+      <Animated.View style={[styles.full, sheetStyle]} pointerEvents={expanded ? 'auto' : 'none'}>
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} />
+        {track.artwork && (
+          <Image source={{ uri: absUri(track.artwork) }} style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} blurRadius={70} contentFit="cover" transition={400} />
+        )}
+        <LinearGradient
+          colors={[rgba(tint, 0.35), rgba(tint, 0.75), rgba('#000000', 0.85)]}
+          locations={[0, 0.55, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+
+        <GestureDetector gesture={fullPan}>
+          <View style={{ paddingTop: insets.top + 6 }}>
+            <View style={styles.grabber} />
+            <View style={styles.topBar}>
+              <IconButton name="chevron-down" label="Close player" color="#fff" onPress={close} />
+              <Txt variant="caption" tone="white" style={{ opacity: 0.7, textTransform: 'uppercase' }} numberOfLines={1}>
+                {context ?? 'Now playing'}
+              </Txt>
+              <IconButton name="ellipsis-horizontal" label="More" color="#fff" onPress={() => openTrackActions(track)} />
+            </View>
+          </View>
+        </GestureDetector>
+
+        <View style={{ flex: 1 }}>
+          {showArt ? (
+            <View style={styles.artArea}>
+              <Animated.View style={[styles.artShadow, artStyle]}>
+                <Artwork uri={track.artwork} size={artSize} seed={track.album ?? track.title} rounded={radius.xl} transition={300} />
+              </Animated.View>
+            </View>
+          ) : (
+            <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(120)} style={{ flex: 1 }}>
+              <View style={styles.compactHeader}>
+                <Artwork uri={track.artwork} size={52} seed={track.album ?? track.title} />
+                <View style={{ flex: 1 }}>
+                  <Txt variant="headline" tone="white" numberOfLines={1}>
+                    {track.title}
+                  </Txt>
+                  <Txt variant="subhead" tone="white" numberOfLines={1} style={{ opacity: 0.7 }}>
+                    {track.artist}
+                  </Txt>
+                </View>
+              </View>
+              {panel === 'lyrics' ? <LyricsPanel trackId={track.id} /> : <QueuePanel />}
+            </Animated.View>
+          )}
+        </View>
+
+        <View style={[styles.controlsArea, { paddingBottom: insets.bottom + space.lg }]}>
+          {showArt && (
+            <View style={styles.titleRow}>
+              <Pressable
+                style={{ flex: 1 }}
+                onPress={() => {
+                  if (track.artistId) {
+                    close();
+                    router.push(`/artist/${track.artistId}`);
+                  }
+                }}
+              >
+                <Txt variant="title" tone="white" numberOfLines={1}>
+                  {track.title}
+                </Txt>
+                <Txt variant="callout" tone="white" numberOfLines={1} style={{ opacity: 0.7 }}>
+                  {track.artist}
+                </Txt>
+              </Pressable>
+              <IconButton
+                name={track.favorite ? 'heart' : 'heart-outline'}
+                label={track.favorite ? 'Unlove' : 'Love'}
+                color={track.favorite ? palette?.accent ?? '#fff' : '#fff'}
+                onPress={() => void toggleFavorite([track.id], !track.favorite)}
+              />
+            </View>
+          )}
+          <Scrubber color="#fff" />
+          <Transport />
+          <View style={styles.bottomRow}>
+            <IconButton
+              name={panel === 'lyrics' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
+              label="Lyrics"
+              color="#fff"
+              onPress={() => setPanel(panel === 'lyrics' ? 'art' : 'lyrics')}
+            />
+            <IconButton
+              name={panel === 'queue' ? 'list-circle' : 'list'}
+              label="Queue"
+              color="#fff"
+              onPress={() => setPanel(panel === 'queue' ? 'art' : 'queue')}
+            />
+          </View>
+        </View>
+      </Animated.View>
+    </>
+  );
+}
+
+function Transport() {
+  const playing = usePlayer((s) => s.playing);
+  const shuffle = usePlayer((s) => s.shuffle);
+  const repeat = usePlayer((s) => s.repeat);
+  const dim = 'rgba(255,255,255,0.5)';
+  return (
+    <View style={styles.transport}>
+      <IconButton name="shuffle" size={22} label={shuffle ? 'Shuffle on' : 'Shuffle off'} color={shuffle ? '#fff' : dim} onPress={() => void toggleShuffle()} />
+      <IconButton name="play-back" size={34} label="Previous" color="#fff" onPress={() => void previous()} />
+      <PressableScale
+        onPress={() => {
+          haptic.impact();
+          void togglePlay();
+        }}
+        scaleTo={0.9}
+        style={styles.playBtn}
+        accessibilityRole="button"
+        accessibilityLabel={playing ? 'Pause' : 'Play'}
+      >
+        <Ionicons name={playing ? 'pause' : 'play'} size={34} color="#111" style={{ marginLeft: playing ? 0 : 4 }} />
+      </PressableScale>
+      <IconButton name="play-forward" size={34} label="Next" color="#fff" onPress={() => void next()} />
+      <View>
+        <IconButton
+          name="repeat"
+          size={22}
+          label={`Repeat ${repeat}`}
+          color={repeat === 'off' ? dim : '#fff'}
+          onPress={() => void cycleRepeat()}
+        />
+        {repeat === 'one' && (
+          <View style={styles.badge}>
+            <Txt variant="caption" style={{ color: '#111', fontSize: 9, lineHeight: 11 }}>
+              1
+            </Txt>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function MiniProgress({ color }: { color: string }) {
+  const position = usePlayer((s) => s.position);
+  const duration = usePlayer((s) => s.duration);
+  const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  return (
+    <View style={styles.miniTrack} pointerEvents="none">
+      <View style={{ width: `${pct}%`, height: 2, backgroundColor: color }} />
+    </View>
+  );
+}
+
+export const MINI_TOTAL = layout.miniPlayerHeight + space.sm;
+
+const styles = StyleSheet.create({
+  miniWrap: { position: 'absolute', left: space.sm + 2, right: space.sm + 2 },
+  mini: {
+    height: layout.miniPlayerHeight,
+    borderRadius: radius.xl,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 10,
+    paddingRight: 4,
+    gap: space.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  miniTrack: { position: 'absolute', left: 14, right: 14, bottom: 0, height: 2, backgroundColor: 'rgba(127,127,127,0.2)' },
+  full: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', backgroundColor: '#000' },
+  grabber: { alignSelf: 'center', width: 38, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.35)' },
+  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.sm },
+  artArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  artShadow: {
+    shadowColor: '#000',
+    shadowOpacity: 0.45,
+    shadowRadius: 30,
+    shadowOffset: { width: 0, height: 18 },
+    elevation: 18,
+    borderRadius: radius.xl,
+  },
+  compactHeader: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.xl, paddingVertical: space.md },
+  controlsArea: { paddingHorizontal: space.xxl, gap: space.md },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  transport: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: space.xs },
+  playBtn: { width: 74, height: 74, borderRadius: 37, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  bottomRow: { flexDirection: 'row', justifyContent: 'space-around', marginTop: space.xs },
+  badge: {
+    position: 'absolute',
+    right: 6,
+    top: 6,
+    width: 13,
+    height: 13,
+    borderRadius: 7,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

@@ -1,0 +1,148 @@
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Keyboard, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
+
+import { listGenres, search, type SearchResults } from '@/db/repos/library';
+import { useQuery } from '@/hooks/useQuery';
+import { playTracks } from '@/player/engine';
+import { useCurrentTrack, usePlayer } from '@/player/store';
+import { useTheme } from '@/theme/ThemeProvider';
+import { layout, radius, space, type as typeScale } from '@/theme/tokens';
+import { openAlbumActions, openTrackActions } from '@/ui/actions';
+import { AlbumTile, GenreTile, ListRow, TrackItem } from '@/ui/items';
+import { Artwork, EmptyState, plural, SectionHeader } from '@/ui/primitives';
+import { ScreenHeader, useBottomPad } from '@/ui/Screen';
+
+export default function Search() {
+  const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const pad = useBottomPad();
+  const [q, setQ] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const current = useCurrentTrack();
+  const playing = usePlayer((s) => s.playing);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(q), 140);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const { data: results } = useQuery<SearchResults | null>((db) => (debounced.trim() ? search(db, debounced) : Promise.resolve(null)), [debounced]);
+  const { data: genres } = useQuery((db) => listGenres(db));
+  const hasResults = !!results && (results.tracks.length || results.albums.length || results.artists.length || results.genres.length);
+  const tileW = (width - layout.gutter * 2 - space.md) / 2;
+
+  return (
+    <View style={{ flex: 1 }}>
+      <ScreenHeader title="Search" />
+      <View style={[styles.box, { backgroundColor: colors.fill }]}>
+        <Ionicons name="search" size={18} color={colors.textSecondary} />
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder="Songs, albums, artists"
+          placeholderTextColor={colors.textTertiary}
+          style={[typeScale.body, { flex: 1, color: colors.text, paddingVertical: 0 }]}
+          autoCorrect={false}
+          autoCapitalize="none"
+          returnKeyType="search"
+          clearButtonMode="never"
+          accessibilityLabel="Search"
+        />
+        {!!q && (
+          <Pressable onPress={() => setQ('')} hitSlop={10} accessibilityLabel="Clear search">
+            <Ionicons name="close-circle" size={18} color={colors.textTertiary} />
+          </Pressable>
+        )}
+      </View>
+
+      <ScrollView keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: pad }}>
+        {!debounced.trim() ? (
+          genres?.length ? (
+            <>
+              <SectionHeader title="Browse" />
+              <View style={styles.grid}>
+                {genres.map((g) => (
+                  <GenreTile key={g.id} name={g.name} width={tileW} onPress={() => router.push(`/genre/${g.id}`)} />
+                ))}
+              </View>
+            </>
+          ) : null
+        ) : !results ? null : !hasResults ? (
+          <EmptyState icon="search" title={`No results for “${debounced.trim()}”`} style={{ marginTop: 60 }} />
+        ) : (
+          <Animated.View entering={FadeIn.duration(150)}>
+            {results.tracks.length > 0 && (
+              <>
+                <SectionHeader title="Songs" />
+                {results.tracks.slice(0, 8).map((t, i) => (
+                  <TrackItem
+                    key={t.id}
+                    track={t}
+                    active={current?.id === t.id}
+                    playing={playing}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      void playTracks(results.tracks, i, { context: `“${debounced.trim()}”` });
+                    }}
+                    onLongPress={() => openTrackActions(t)}
+                    onMore={() => openTrackActions(t)}
+                  />
+                ))}
+              </>
+            )}
+            {results.albums.length > 0 && (
+              <>
+                <SectionHeader title="Albums" />
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}>
+                  {results.albums.map((a) => (
+                    <AlbumTile key={a.id} album={a} width={136} onPress={() => router.push(`/album/${a.id}`)} onLongPress={() => void openAlbumActions(a)} />
+                  ))}
+                </ScrollView>
+              </>
+            )}
+            {results.artists.length > 0 && (
+              <>
+                <SectionHeader title="Artists" />
+                {results.artists.map((a) => (
+                  <ListRow
+                    key={a.id}
+                    title={a.name}
+                    subtitle={plural(a.trackCount, 'song')}
+                    left={<Artwork uri={a.artwork} size={48} seed={a.name} rounded={24} icon="person" />}
+                    onPress={() => router.push(`/artist/${a.id}`)}
+                  />
+                ))}
+              </>
+            )}
+            {results.genres.length > 0 && (
+              <>
+                <SectionHeader title="Genres" />
+                <View style={styles.grid}>
+                  {results.genres.map((g) => (
+                    <GenreTile key={g.id} name={g.name} count={g.trackCount} width={tileW} onPress={() => router.push(`/genre/${g.id}`)} />
+                  ))}
+                </View>
+              </>
+            )}
+          </Animated.View>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  box: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    marginHorizontal: layout.gutter,
+    paddingHorizontal: space.md,
+    height: 44,
+    borderRadius: radius.lg,
+  },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, paddingHorizontal: layout.gutter },
+});

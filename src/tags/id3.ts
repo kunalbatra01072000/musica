@@ -1,0 +1,219 @@
+import { ascii, type ByteSource, syncsafe, u24be, u32be } from '../lib/bytes';
+import { clean, decodeLatin1, decodeUtf16, decodeUtf8 } from '../lib/text';
+import { resolveTcon } from './genres';
+import { type RawTags, parsePair, parseYear, splitGenres } from './types';
+
+const MAX_TAG = 32 * 1024 * 1024;
+
+/** Returns total ID3v2 tag length at `offset` (header + body + footer), or 0 if absent. */
+export async function id3v2Length(src: ByteSource, offset = 0): Promise<number> {
+  const h = await src.read(offset, 10);
+  if (h.length < 10 || ascii(h, 0, 3) !== 'ID3') return 0;
+  const footer = h[3] === 4 && (h[5]! & 0x10) !== 0 ? 10 : 0;
+  return 10 + syncsafe(h, 6) + footer;
+}
+
+function removeUnsync(b: Uint8Array): Uint8Array {
+  const out = new Uint8Array(b.length);
+  let j = 0;
+  for (let i = 0; i < b.length; i++) {
+    out[j++] = b[i]!;
+    if (b[i] === 0xff && b[i + 1] === 0x00) i++;
+  }
+  return out.subarray(0, j);
+}
+
+function decodeText(enc: number, b: Uint8Array): string {
+  switch (enc) {
+    case 1:
+      return decodeUtf16(b);
+    case 2:
+      return decodeUtf16(b, true);
+    case 3:
+      return decodeUtf8(b);
+    default:
+      return decodeLatin1(b);
+  }
+}
+
+/** Finds the end of a NUL-terminated string in the given encoding. Returns [end, nextStart]. */
+function termEnd(enc: number, b: Uint8Array, from: number): [number, number] {
+  if (enc === 1 || enc === 2) {
+    for (let i = from; i + 1 < b.length; i += 2) if (b[i] === 0 && b[i + 1] === 0) return [i, i + 2];
+    return [b.length, b.length];
+  }
+  for (let i = from; i < b.length; i++) if (b[i] === 0) return [i, i + 1];
+  return [b.length, b.length];
+}
+
+function textValues(data: Uint8Array): string[] {
+  if (data.length < 1) return [];
+  const enc = data[0]!;
+  const text = decodeText(enc, data.subarray(1));
+  return text
+    .split('\u0000')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** COMM / USLT: enc, lang(3), descriptor\0, text */
+function langText(data: Uint8Array): { desc: string; text: string } | undefined {
+  if (data.length < 5) return undefined;
+  const enc = data[0]!;
+  const [dEnd, tStart] = termEnd(enc, data, 4);
+  return {
+    desc: decodeText(enc, data.subarray(4, dEnd)),
+    text: decodeText(enc, data.subarray(tStart)),
+  };
+}
+
+function picture(id: string, data: Uint8Array): { type: number; mime: string; data: Uint8Array } | undefined {
+  if (data.length < 4) return undefined;
+  const enc = data[0]!;
+  let mime: string;
+  let p: number;
+  if (id === 'PIC') {
+    const fmt = ascii(data, 1, 3).toUpperCase();
+    mime = fmt === 'PNG' ? 'image/png' : 'image/jpeg';
+    p = 4;
+  } else {
+    let e = 1;
+    while (e < data.length && data[e] !== 0) e++;
+    mime = decodeLatin1(data.subarray(1, e)).toLowerCase() || 'image/jpeg';
+    if (!mime.includes('/')) mime = mime === 'png' ? 'image/png' : 'image/jpeg';
+    p = e + 1;
+  }
+  const type = data[p]!;
+  const [, start] = termEnd(enc, data, p + 1);
+  const img = data.subarray(start);
+  if (img.length < 16) return undefined;
+  // Some taggers lie about the mime type; sniff PNG magic.
+  if (img[0] === 0x89 && img[1] === 0x50) mime = 'image/png';
+  return { type, mime, data: img.slice() };
+}
+
+const V22: Record<string, string> = {
+  TT2: 'TIT2', TP1: 'TPE1', TP2: 'TPE2', TAL: 'TALB', TCO: 'TCON', TRK: 'TRCK', TPA: 'TPOS',
+  TYE: 'TYER', TCM: 'TCOM', COM: 'COMM', ULT: 'USLT', PIC: 'PIC',
+};
+
+/** Parses an ID3v2.2/2.3/2.4 tag starting at `offset` into `tags` (only fills missing fields). */
+export async function readId3v2(src: ByteSource, tags: RawTags, offset = 0): Promise<number> {
+  const len = await id3v2Length(src, offset);
+  if (!len || len > MAX_TAG) return len;
+  const all = await src.read(offset, len);
+  const ver = all[3]!;
+  const flags = all[5]!;
+  let body = all.subarray(10, len);
+  if (ver < 4 && flags & 0x80) body = removeUnsync(body);
+  let p = 0;
+  if (flags & 0x40 && ver >= 3) p = ver === 3 ? u32be(body, 0) + 4 : syncsafe(body, 0);
+
+  const genres: string[] = [];
+  let bestPic: { type: number; mime: string; data: Uint8Array } | undefined;
+  let year: number | undefined;
+
+  const hdr = ver === 2 ? 6 : 10;
+  while (p + hdr <= body.length) {
+    const rawId = ascii(body, p, ver === 2 ? 3 : 4);
+    if (!/^[A-Z0-9]{3,4}$/.test(rawId)) break;
+    let size = ver === 2 ? u24be(body, p + 3) : ver === 4 ? syncsafe(body, p + 4) : u32be(body, p + 4);
+    // Some v2.4 writers use non-syncsafe sizes; fall back if the syncsafe size overruns.
+    if (ver === 4 && p + hdr + size > body.length) size = u32be(body, p + 4);
+    const fFlags = ver === 2 ? 0 : body[p + 9]!;
+    let data = body.subarray(p + hdr, p + hdr + size);
+    p += hdr + size;
+    if (size <= 0) continue;
+
+    if (ver === 4) {
+      if (fFlags & 0x0c) continue; // compressed / encrypted
+      let skip = 0;
+      if (fFlags & 0x40) skip += 1;
+      if (fFlags & 0x01) skip += 4;
+      data = data.subarray(skip);
+      if (fFlags & 0x02) data = removeUnsync(data);
+    } else if (ver === 3) {
+      const f = fFlags;
+      if (f & 0xc0) continue;
+      if (f & 0x20) data = data.subarray(1);
+    }
+
+    const id = ver === 2 ? V22[rawId] ?? rawId : rawId;
+    switch (id) {
+      case 'TIT2':
+        tags.title ??= clean(textValues(data)[0]);
+        break;
+      case 'TPE1':
+        tags.artist ??= clean(textValues(data).join(', '));
+        break;
+      case 'TPE2':
+        tags.albumArtist ??= clean(textValues(data)[0]);
+        break;
+      case 'TALB':
+        tags.album ??= clean(textValues(data)[0]);
+        break;
+      case 'TCOM':
+        tags.composer ??= clean(textValues(data).join(', '));
+        break;
+      case 'TCON':
+        for (const v of textValues(data)) genres.push(...resolveTcon(v));
+        break;
+      case 'TRCK': {
+        const [n, t] = parsePair(textValues(data)[0]);
+        tags.trackNo ??= n;
+        tags.trackTotal ??= t;
+        break;
+      }
+      case 'TPOS': {
+        const [n, t] = parsePair(textValues(data)[0]);
+        tags.discNo ??= n;
+        tags.discTotal ??= t;
+        break;
+      }
+      case 'TYER':
+      case 'TDRC':
+      case 'TORY':
+      case 'TDOR':
+        year ??= parseYear(textValues(data)[0]);
+        break;
+      case 'COMM': {
+        const c = langText(data);
+        if (c && !c.desc.startsWith('iTun')) tags.comment ??= clean(c.text);
+        break;
+      }
+      case 'USLT': {
+        const l = langText(data);
+        tags.lyrics ??= clean(l?.text);
+        break;
+      }
+      case 'APIC':
+      case 'PIC': {
+        const pic = picture(id, data);
+        if (pic && (!bestPic || (pic.type === 3 && bestPic.type !== 3))) bestPic = pic;
+        break;
+      }
+    }
+  }
+  if (genres.length && !tags.genres.length) tags.genres = splitGenres(genres);
+  tags.year ??= year;
+  if (bestPic && !tags.picture) tags.picture = { mime: bestPic.mime, data: bestPic.data };
+  return len;
+}
+
+/** Reads a trailing ID3v1 tag (fallback only). Returns true when present. */
+export async function readId3v1(src: ByteSource, tags: RawTags): Promise<boolean> {
+  if (src.size < 128) return false;
+  const b = await src.read(src.size - 128, 128);
+  if (ascii(b, 0, 3) !== 'TAG') return false;
+  const str = (o: number, l: number) => clean(decodeLatin1(b.subarray(o, o + l)).split('\u0000')[0]);
+  tags.title ??= str(3, 30);
+  tags.artist ??= str(33, 30);
+  tags.album ??= str(63, 30);
+  tags.year ??= parseYear(str(93, 4));
+  if (b[125] === 0 && b[126]! > 0) tags.trackNo ??= b[126];
+  if (!tags.genres.length && b[127]! < 192) {
+    const g = resolveTcon(String(b[127]));
+    if (g.length) tags.genres = g;
+  }
+  return true;
+}

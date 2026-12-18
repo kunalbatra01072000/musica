@@ -1,0 +1,290 @@
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { memo, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import Animated, {
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+
+import type { AlbumRow, TrackRow } from '../db/repos/library';
+import { useTheme } from '../theme/ThemeProvider';
+import { layout, motion, radius, space } from '../theme/tokens';
+import { Artwork, fallbackGradient, fmtTime, haptic, type IconName, PlayingBars, PressableScale, Txt } from './primitives';
+
+const SWIPE = 76;
+
+export interface SwipeAction {
+  icon: IconName;
+  color: string;
+  onTrigger: () => void;
+}
+
+/** Row with optional left/right swipe actions (spring back after triggering). */
+export function SwipeRow({
+  children,
+  left,
+  right,
+  enabled = true,
+}: {
+  children: ReactNode;
+  left?: SwipeAction;
+  right?: SwipeAction;
+  enabled?: boolean;
+}) {
+  const x = useSharedValue(0);
+  const armed = useSharedValue(0);
+  const hasLeft = !!left;
+  const hasRight = !!right;
+  const triggerLeft = () => left?.onTrigger();
+  const triggerRight = () => right?.onTrigger();
+  const buzz = () => haptic.impact();
+  const pan = usePanGesture({
+    enabled: enabled && (hasLeft || hasRight),
+    activeOffsetX: [-14, 14],
+    failOffsetY: [-10, 10],
+    onUpdate: (e) => {
+      let t = e.translationX;
+      if (t > 0 && !hasLeft) t = 0;
+      if (t < 0 && !hasRight) t = 0;
+      x.value = t > 0 ? Math.min(t, SWIPE * 1.6) : Math.max(t, -SWIPE * 1.6);
+      const isArmed = Math.abs(x.value) > SWIPE ? 1 : 0;
+      if (isArmed !== armed.value) {
+        armed.value = isArmed;
+        if (isArmed) scheduleOnRN(buzz);
+      }
+    },
+    onDeactivate: () => {
+      if (x.value > SWIPE && hasLeft) scheduleOnRN(triggerLeft);
+      else if (x.value < -SWIPE && hasRight) scheduleOnRN(triggerRight);
+      armed.value = 0;
+      x.value = withSpring(0, motion.spring);
+    },
+  });
+  const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  const leftStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(x.value, [0, 30, SWIPE], [0, 0.6, 1], 'clamp'),
+    transform: [{ scale: interpolate(x.value, [0, SWIPE], [0.6, 1], 'clamp') }],
+  }));
+  const rightStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(-x.value, [0, 30, SWIPE], [0, 0.6, 1], 'clamp'),
+    transform: [{ scale: interpolate(-x.value, [0, SWIPE], [0.6, 1], 'clamp') }],
+  }));
+  return (
+    <View>
+      <View style={StyleSheet.absoluteFill}>
+        {left && (
+          <View style={[styles.swipeBg, { backgroundColor: left.color, justifyContent: 'flex-start' }]}>
+            <Animated.View style={leftStyle}>
+              <Ionicons name={left.icon} size={22} color="#fff" />
+            </Animated.View>
+          </View>
+        )}
+        {right && (
+          <View style={[styles.swipeBg, { backgroundColor: right.color, justifyContent: 'flex-end' }]}>
+            <Animated.View style={rightStyle}>
+              <Ionicons name={right.icon} size={22} color="#fff" />
+            </Animated.View>
+          </View>
+        )}
+      </View>
+      <GestureDetector gesture={pan}>
+        <Animated.View style={rowStyle}>{children}</Animated.View>
+      </GestureDetector>
+    </View>
+  );
+}
+
+export const TrackItem = memo(function TrackItem({
+  track,
+  active,
+  playing,
+  numbered,
+  hideArtwork,
+  selecting,
+  selected,
+  onPress,
+  onLongPress,
+  onMore,
+  right,
+}: {
+  track: TrackRow;
+  active?: boolean;
+  playing?: boolean;
+  numbered?: boolean;
+  hideArtwork?: boolean;
+  selecting?: boolean;
+  selected?: boolean;
+  onPress: () => void;
+  onLongPress?: () => void;
+  onMore?: () => void;
+  right?: ReactNode;
+}) {
+  const { colors } = useTheme();
+  const subtitle = numbered ? track.artist : [track.artist, track.album].filter(Boolean).join(' · ');
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={320}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.fill : colors.bg }]}
+      accessibilityRole="button"
+      accessibilityLabel={`${track.title}, ${track.artist ?? ''}`}
+      accessibilityState={{ selected }}
+    >
+      {selecting && (
+        <Ionicons
+          name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+          size={24}
+          color={selected ? colors.accent : colors.textTertiary}
+        />
+      )}
+      {numbered ? (
+        <View style={styles.num}>
+          {active ? (
+            <PlayingBars active={!!playing} />
+          ) : (
+            <Txt variant="callout" tone="tertiary">
+              {track.trackNo ?? '·'}
+            </Txt>
+          )}
+        </View>
+      ) : (
+        !hideArtwork && (
+          <View>
+            <Artwork uri={track.artwork} size={48} seed={track.album ?? track.title} />
+            {active && (
+              <View style={[StyleSheet.absoluteFill, styles.activeOverlay]}>
+                <PlayingBars active={!!playing} color="#fff" />
+              </View>
+            )}
+          </View>
+        )
+      )}
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt variant="callout" tone={active ? 'accent' : 'primary'} numberOfLines={1} style={{ fontWeight: '600' }}>
+          {track.title}
+        </Txt>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          {!!track.favorite && <Ionicons name="heart" size={11} color={colors.accent} />}
+          <Txt variant="subhead" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {subtitle || fmtTime(track.duration)}
+          </Txt>
+        </View>
+      </View>
+      {right}
+      {!selecting && onMore && (
+        <Pressable onPress={onMore} hitSlop={12} accessibilityLabel="More" style={styles.more}>
+          <Ionicons name="ellipsis-horizontal" size={18} color={colors.textSecondary} />
+        </Pressable>
+      )}
+    </Pressable>
+  );
+});
+
+export const AlbumTile = memo(function AlbumTile({
+  album,
+  width,
+  onPress,
+  onLongPress,
+}: {
+  album: Pick<AlbumRow, 'id' | 'title' | 'albumArtist' | 'artwork' | 'year'>;
+  width: number;
+  onPress: () => void;
+  onLongPress?: () => void;
+}) {
+  return (
+    <PressableScale onPress={onPress} onLongPress={onLongPress} style={{ width, gap: 6 }} accessibilityLabel={album.title}>
+      <Artwork uri={album.artwork} size={width} seed={album.title} rounded={radius.lg} icon="disc" />
+      <View>
+        <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
+          {album.title}
+        </Txt>
+        <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+          {album.albumArtist ?? 'Unknown Artist'}
+        </Txt>
+      </View>
+    </PressableScale>
+  );
+});
+
+export function ListRow({
+  title,
+  subtitle,
+  left,
+  onPress,
+  onLongPress,
+  chevron = true,
+}: {
+  title: string;
+  subtitle?: string;
+  left?: ReactNode;
+  onPress?: () => void;
+  onLongPress?: () => void;
+  chevron?: boolean;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.fill : 'transparent' }]}
+      accessibilityRole="button"
+    >
+      {left}
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
+          {title}
+        </Txt>
+        {subtitle && (
+          <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+            {subtitle}
+          </Txt>
+        )}
+      </View>
+      {chevron && <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />}
+    </Pressable>
+  );
+}
+
+export function GenreTile({ name, count, width, onPress }: { name: string; count?: number; width: number; onPress: () => void }) {
+  const [a, b] = fallbackGradient(name);
+  return (
+    <PressableScale onPress={onPress} style={{ width, height: width * 0.56, borderRadius: radius.lg, overflow: 'hidden' }} accessibilityLabel={name}>
+      <LinearGradient colors={[a, b]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.genreTile}>
+        <Txt variant="headline" tone="white" numberOfLines={2}>
+          {name}
+        </Txt>
+        {count !== undefined && (
+          <Txt variant="subhead" tone="white" style={{ opacity: 0.8 }}>
+            {count}
+          </Txt>
+        )}
+      </LinearGradient>
+    </PressableScale>
+  );
+}
+
+const styles = StyleSheet.create({
+  genreTile: { flex: 1, padding: space.md, justifyContent: 'space-between' },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingHorizontal: layout.gutter,
+    height: layout.rowHeight,
+  },
+  num: { width: 22, alignItems: 'center' },
+  more: { padding: 4 },
+  activeOverlay: {
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  swipeBg: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 26 },
+});

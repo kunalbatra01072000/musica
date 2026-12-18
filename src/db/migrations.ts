@@ -1,0 +1,179 @@
+import type { Db } from './types';
+
+/**
+ * Ordered schema migrations; index + 1 == PRAGMA user_version after applying.
+ * Never edit a shipped migration — append a new one.
+ */
+export const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE artists (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE
+  );
+
+  CREATE TABLE albums (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    album_artist_id INTEGER REFERENCES artists(id) ON DELETE SET NULL,
+    year INTEGER,
+    artwork_path TEXT,
+    palette TEXT,
+    album_key TEXT NOT NULL UNIQUE,
+    original_meta TEXT NOT NULL DEFAULT '{}',
+    added_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE genres (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE
+  );
+
+  CREATE TABLE tracks (
+    id INTEGER PRIMARY KEY,
+    file_path TEXT NOT NULL,
+    file_hash TEXT NOT NULL UNIQUE,
+    original_name TEXT NOT NULL,
+    format TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    duration REAL NOT NULL DEFAULT 0,
+    bitrate INTEGER,
+    sample_rate INTEGER,
+    title TEXT NOT NULL,
+    artist_id INTEGER REFERENCES artists(id) ON DELETE SET NULL,
+    album_id INTEGER REFERENCES albums(id) ON DELETE SET NULL,
+    track_no INTEGER,
+    disc_no INTEGER,
+    year INTEGER,
+    composer TEXT,
+    added_at INTEGER NOT NULL,
+    original_tags TEXT NOT NULL DEFAULT '{}',
+    favorite INTEGER NOT NULL DEFAULT 0,
+    rating INTEGER NOT NULL DEFAULT 0,
+    play_count INTEGER NOT NULL DEFAULT 0,
+    last_played_at INTEGER
+  );
+  CREATE INDEX tracks_album ON tracks(album_id, disc_no, track_no);
+  CREATE INDEX tracks_artist ON tracks(artist_id);
+  CREATE INDEX tracks_added ON tracks(added_at);
+  CREATE INDEX tracks_played ON tracks(last_played_at);
+
+  CREATE TABLE track_genres (
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    genre_id INTEGER NOT NULL REFERENCES genres(id) ON DELETE CASCADE,
+    PRIMARY KEY (track_id, genre_id)
+  );
+  CREATE INDEX track_genres_genre ON track_genres(genre_id);
+
+  CREATE TABLE playlists (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL CHECK (type IN ('manual', 'smart')),
+    rules TEXT,
+    artwork_path TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE playlist_tracks (
+    id INTEGER PRIMARY KEY,
+    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    position REAL NOT NULL
+  );
+  CREATE INDEX playlist_tracks_pos ON playlist_tracks(playlist_id, position);
+
+  CREATE TABLE play_events (
+    id INTEGER PRIMARY KEY,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    played_at INTEGER NOT NULL,
+    completed INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX play_events_track ON play_events(track_id, played_at);
+
+  CREATE TABLE lyrics (
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    source TEXT NOT NULL CHECK (source IN ('embedded', 'lrc')),
+    synced INTEGER NOT NULL DEFAULT 0,
+    content TEXT NOT NULL,
+    PRIMARY KEY (track_id, source)
+  );
+
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE VIRTUAL TABLE tracks_fts USING fts5(
+    title, artist, album, genre,
+    tokenize = 'unicode61 remove_diacritics 2',
+    prefix = '1 2 3'
+  );
+
+  -- Keep the search index in sync with the library.
+  CREATE TRIGGER tracks_ai AFTER INSERT ON tracks BEGIN
+    INSERT INTO tracks_fts(rowid, title, artist, album, genre)
+    SELECT NEW.id, NEW.title,
+      COALESCE((SELECT name FROM artists WHERE id = NEW.artist_id), ''),
+      COALESCE((SELECT title FROM albums WHERE id = NEW.album_id), ''),
+      '';
+  END;
+  CREATE TRIGGER tracks_ad AFTER DELETE ON tracks BEGIN
+    DELETE FROM tracks_fts WHERE rowid = OLD.id;
+  END;
+  CREATE TRIGGER tracks_au AFTER UPDATE OF title, artist_id, album_id ON tracks BEGIN
+    UPDATE tracks_fts SET
+      title = NEW.title,
+      artist = COALESCE((SELECT name FROM artists WHERE id = NEW.artist_id), ''),
+      album = COALESCE((SELECT title FROM albums WHERE id = NEW.album_id), '')
+    WHERE rowid = NEW.id;
+  END;
+  CREATE TRIGGER artists_au AFTER UPDATE OF name ON artists BEGIN
+    UPDATE tracks_fts SET artist = NEW.name
+    WHERE rowid IN (SELECT id FROM tracks WHERE artist_id = NEW.id);
+  END;
+  CREATE TRIGGER albums_au AFTER UPDATE OF title ON albums BEGIN
+    UPDATE tracks_fts SET album = NEW.title
+    WHERE rowid IN (SELECT id FROM tracks WHERE album_id = NEW.id);
+  END;
+  CREATE TRIGGER track_genres_ai AFTER INSERT ON track_genres BEGIN
+    UPDATE tracks_fts SET genre = COALESCE((
+      SELECT group_concat(g.name, ' ') FROM track_genres tg JOIN genres g ON g.id = tg.genre_id
+      WHERE tg.track_id = NEW.track_id), '')
+    WHERE rowid = NEW.track_id;
+  END;
+  CREATE TRIGGER track_genres_ad AFTER DELETE ON track_genres BEGIN
+    UPDATE tracks_fts SET genre = COALESCE((
+      SELECT group_concat(g.name, ' ') FROM track_genres tg JOIN genres g ON g.id = tg.genre_id
+      WHERE tg.track_id = OLD.track_id), '')
+    WHERE rowid = OLD.track_id;
+  END;
+  CREATE TRIGGER genres_au AFTER UPDATE OF name ON genres BEGIN
+    UPDATE tracks_fts SET genre = COALESCE((
+      SELECT group_concat(g.name, ' ') FROM track_genres tg JOIN genres g ON g.id = tg.genre_id
+      WHERE tg.track_id = tracks_fts.rowid), '')
+    WHERE rowid IN (SELECT track_id FROM track_genres WHERE genre_id = NEW.id);
+  END;
+  `,
+];
+
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+export async function migrate(db: Db): Promise<number> {
+  await db.exec('PRAGMA foreign_keys = ON;');
+  const row = await db.get<{ user_version: number }>('PRAGMA user_version');
+  let version = row?.user_version ?? 0;
+  if (version > SCHEMA_VERSION) {
+    throw new Error(`Database is from a newer app version (${version} > ${SCHEMA_VERSION}).`);
+  }
+  while (version < SCHEMA_VERSION) {
+    const sql = MIGRATIONS[version]!;
+    await db.tx(async () => {
+      await db.exec(sql);
+      await db.exec(`PRAGMA user_version = ${version + 1}`);
+    });
+    version++;
+  }
+  return version;
+}

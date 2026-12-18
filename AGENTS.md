@@ -29,13 +29,17 @@ Run lint and typecheck before declaring any task done.
 - Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
 - Docs: https://docs.expo.dev/router/introduction.md
 
-## Building with EAS
+## Building (no EAS — $0)
 
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
+This project deliberately avoids paid services. Native builds run on GitHub Actions (`.github/workflows/ios.yml` → unsigned IPA sideloaded with a free Apple ID via Sideloadly; `.github/workflows/android.yml` → APK). `APP_VARIANT=development` builds the dev client with a `.dev` bundle ID. See `docs/INSTALL.md`.
+
+Native changes (new packages with native code, `app.config.ts` edits) require a new CI build + reinstall, so prefer JS-only solutions and Expo modules already installed.
 
 ## Rules
 
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
+- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.config.ts` and config plugins.
+- Expo Go only includes its bundled native modules. This app runs in its own dev client (see above).
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+- Shared values: use Reanimated's `.get()` / `.set()` (React Compiler lint rules flag `.value` writes).
+- Library data: the DB stores file paths relative to the documents directory (`music/…`, `artwork/…`); resolve with `absUri()`. Never edit audio files — metadata edits are DB-only and `original_tags` must be preserved for "Reset to original".
+- After any library mutation call `bumpLibrary()` so `useQuery` consumers refresh; call `refreshQueue()` when edited/deleted tracks may be queued.

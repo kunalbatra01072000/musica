@@ -1,0 +1,66 @@
+name: Android (APK)
+
+# Builds an installable APK on GitHub's free Linux runners.
+# Runs on demand and on pushes to main (Linux minutes are cheap).
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: development = dev client (connects to Metro); release = standalone app
+        type: choice
+        options: [development, release]
+        default: release
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+
+concurrency:
+  group: android-${{ github.ref }}-${{ inputs.variant || 'release' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      APP_VARIANT: ${{ inputs.variant || 'release' }}
+      MUSICA_BUNDLE_ID: ${{ vars.MUSICA_BUNDLE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - run: npm ci
+
+      - name: Typecheck, lint, unit tests
+        run: |
+          npx tsc --noEmit
+          npx expo lint
+          npx jest --ci
+
+      - name: Generate native project
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build APK
+        run: |
+          cd android
+          if [ "$APP_VARIANT" = "development" ]; then TASK=assembleDebug; else TASK=assembleRelease; fi
+          ./gradlew "$TASK" --no-daemon -PreactNativeArchitectures=arm64-v8a
+          cd ..
+          find android/app/build/outputs/apk -name '*.apk' -exec cp {} "musica-${APP_VARIANT}.apk" \;
+          ls -lh *.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: musica-android-${{ env.APP_VARIANT }}
+          path: '*.apk'
+          retention-days: 14

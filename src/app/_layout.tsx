@@ -1,0 +1,116 @@
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useSegments } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
+import { useIncomingShare } from 'expo-sharing';
+import { useEffect, useMemo, useState } from 'react';
+import { Platform, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { openDb } from '@/db/client';
+import { handleIncomingFiles } from '@/import/sources';
+import { clearStaging, gcArtwork } from '@/lib/maintenance';
+import { ensureDirs } from '@/lib/paths';
+import { restoreQueue } from '@/player/engine';
+import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
+import { AppThemeProvider, useTheme } from '@/theme/ThemeProvider';
+import { layout, space } from '@/theme/tokens';
+import { SheetHost } from '@/ui/sheets';
+import { ToastHost } from '@/ui/ToastHost';
+
+void SplashScreen.preventAutoHideAsync();
+SplashScreen.setOptions({ fade: true, duration: 250 });
+
+export default function RootLayout() {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        ensureDirs();
+        clearStaging();
+        const db = await openDb();
+        void gcArtwork(db).catch(() => {});
+        void restoreQueue().catch(() => {});
+      } finally {
+        setReady(true);
+        void SplashScreen.hideAsync();
+      }
+    })();
+  }, []);
+
+  if (!ready) return null;
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <AppThemeProvider>
+        <Shell />
+      </AppThemeProvider>
+    </GestureHandlerRootView>
+  );
+}
+
+function Shell() {
+  const { colors, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
+  const segments = useSegments();
+  const inTabs = segments[0] === '(tabs)';
+  const bottomOffset = insets.bottom + (inTabs ? layout.tabBarHeight : 0) + space.sm;
+
+  const navTheme = useMemo(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: { ...base.colors, background: colors.bg, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.separator },
+    };
+  }, [isDark, colors]);
+
+  useIncomingAndroidShares();
+
+  const modal = {
+    presentation: Platform.OS === 'ios' ? ('formSheet' as const) : ('modal' as const),
+    headerShown: true,
+    headerShadowVisible: false,
+    headerStyle: { backgroundColor: colors.elevated },
+    contentStyle: { backgroundColor: colors.elevated },
+    headerTintColor: colors.accent,
+    headerTitleStyle: { color: colors.text },
+    sheetGrabberVisible: true,
+    sheetAllowedDetents: [1],
+  };
+
+  return (
+    <ThemeProvider value={navTheme}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'default' }}>
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="album/[id]" />
+          <Stack.Screen name="artist/[id]" />
+          <Stack.Screen name="genre/[id]" />
+          <Stack.Screen name="playlist/[id]" />
+          <Stack.Screen name="collection/[key]" />
+          <Stack.Screen name="edit/track" options={{ ...modal, title: 'Edit info' }} />
+          <Stack.Screen name="edit/album/[id]" options={{ ...modal, title: 'Edit album' }} />
+          <Stack.Screen name="smart/[id]" options={{ ...modal, title: 'Smart playlist' }} />
+          <Stack.Screen name="pick/[id]" options={{ ...modal, title: 'Add songs' }} />
+        </Stack>
+        <PlayerOverlay bottomOffset={bottomOffset} />
+        <ToastHost />
+        <SheetHost />
+      </View>
+    </ThemeProvider>
+  );
+}
+
+/** Android "Share to musica" (ACTION_SEND / SEND_MULTIPLE with audio/*). */
+function useIncomingAndroidShares() {
+  const { resolvedSharedPayloads, clearSharedPayloads } = useIncomingShare();
+  useEffect(() => {
+    if (!resolvedSharedPayloads.length) return;
+    const files = resolvedSharedPayloads
+      .filter((p) => p.contentUri)
+      .map((p) => ({ uri: p.contentUri!, name: p.originalName, mime: p.contentMimeType }));
+    if (files.length) handleIncomingFiles(files);
+    clearSharedPayloads();
+  }, [resolvedSharedPayloads, clearSharedPayloads]);
+}

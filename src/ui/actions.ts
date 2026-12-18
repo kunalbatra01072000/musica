@@ -1,0 +1,167 @@
+import { router } from 'expo-router';
+
+import { openDb } from '../db/client';
+import {
+  addGenreToTracks,
+  albumTracks,
+  deleteTracks,
+  getTracksByIds,
+  setFavorite,
+  type TrackRow,
+} from '../db/repos/library';
+import { addToPlaylist, createPlaylist, listPlaylists, removeEntries } from '../db/repos/playlists';
+import { attachLyrics, pickAudioFiles, pickFolder, pickLyricsFiles } from '../import/sources';
+import { gcArtwork } from '../lib/maintenance';
+import { deleteQuietly } from '../lib/paths';
+import { addToQueue, playNext, refreshQueue } from '../player/engine';
+import { bumpLibrary } from '../store/library';
+import { toast } from '../store/toast';
+import { plural } from './primitives';
+import { confirm, showActions, showPrompt, type SheetAction } from './sheets';
+
+export async function toggleFavorite(ids: number[], favorite: boolean) {
+  const db = await openDb();
+  await setFavorite(db, ids, favorite);
+  bumpLibrary();
+  void refreshQueue();
+  toast(favorite ? (ids.length > 1 ? `Loved ${ids.length} songs` : 'Loved') : 'Removed from Loved', favorite ? 'heart' : 'heart-dislike');
+}
+
+export async function queueNext(tracks: TrackRow[]) {
+  playNext(tracks);
+  toast(tracks.length > 1 ? `${tracks.length} songs play next` : 'Playing next', 'return-down-forward');
+}
+
+export async function queueLast(tracks: TrackRow[]) {
+  addToQueue(tracks);
+  toast(tracks.length > 1 ? `Added ${tracks.length} to queue` : 'Added to queue', 'list');
+}
+
+export async function addTracksToPlaylist(trackIds: number[]) {
+  const db = await openDb();
+  const lists = (await listPlaylists(db)).filter((p) => p.type === 'manual');
+  const add = async (id: number, name: string) => {
+    await addToPlaylist(await openDb(), id, trackIds);
+    bumpLibrary();
+    toast(`Added to ${name}`, 'checkmark-circle');
+  };
+  showActions({
+    title: 'Add to playlist',
+    subtitle: plural(trackIds.length, 'song'),
+    actions: [
+      {
+        label: 'New playlist',
+        icon: 'add',
+        onPress: () =>
+          showPrompt({
+            title: 'New playlist',
+            placeholder: 'Name',
+            confirm: 'Create',
+            onSubmit: async (name) => {
+              const id = await createPlaylist(await openDb(), name, 'manual');
+              await add(id, name);
+            },
+          }),
+      },
+      ...lists.map<SheetAction>((p) => ({ label: p.name, icon: 'musical-notes-outline', onPress: () => void add(p.id, p.name) })),
+    ],
+  });
+}
+
+export function deleteTracksFlow(ids: number[], onDone?: () => void) {
+  confirm({
+    title: ids.length > 1 ? `Delete ${ids.length} songs?` : 'Delete song?',
+    message: 'Removes the file from musica. This can’t be undone.',
+    confirm: 'Delete',
+    destructive: true,
+    onConfirm: async () => {
+      const db = await openDb();
+      const paths = await deleteTracks(db, ids);
+      paths.forEach(deleteQuietly);
+      await gcArtwork(db);
+      bumpLibrary();
+      await refreshQueue();
+      toast(ids.length > 1 ? `Deleted ${ids.length} songs` : 'Deleted', 'trash');
+      onDone?.();
+    },
+  });
+}
+
+export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryId?: number } = {}) {
+  const actions: SheetAction[] = [
+    { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext([t]) },
+    { label: 'Add to queue', icon: 'list', onPress: () => void queueLast([t]) },
+    { label: 'Add to playlist', icon: 'add-circle-outline', onPress: () => void addTracksToPlaylist([t.id]) },
+    {
+      label: t.favorite ? 'Unlove' : 'Love',
+      icon: t.favorite ? 'heart-dislike-outline' : 'heart-outline',
+      onPress: () => void toggleFavorite([t.id], !t.favorite),
+    },
+  ];
+  if (t.albumId) actions.push({ label: 'Go to album', icon: 'disc-outline', onPress: () => router.push(`/album/${t.albumId}`) });
+  if (t.artistId) actions.push({ label: 'Go to artist', icon: 'person-outline', onPress: () => router.push(`/artist/${t.artistId}`) });
+  actions.push(
+    { label: 'Edit info', icon: 'create-outline', onPress: () => router.push({ pathname: '/edit/track', params: { ids: String(t.id) } }) },
+    { label: 'Add lyrics file', icon: 'document-text-outline', onPress: () => void attachLyrics(t.id) },
+  );
+  if (ctx.playlistId && ctx.entryId) {
+    const { playlistId, entryId } = ctx;
+    actions.push({
+      label: 'Remove from playlist',
+      icon: 'remove-circle-outline',
+      destructive: true,
+      onPress: async () => {
+        await removeEntries(await openDb(), playlistId, [entryId]);
+        bumpLibrary();
+      },
+    });
+  }
+  actions.push({ label: 'Delete from library', icon: 'trash-outline', destructive: true, onPress: () => deleteTracksFlow([t.id]) });
+  showActions({ title: t.title, subtitle: [t.artist, t.album].filter(Boolean).join(' · '), artwork: t.artwork, seed: t.album ?? t.title, actions });
+}
+
+export async function tracksFor(ids: number[]) {
+  return getTracksByIds(await openDb(), ids);
+}
+
+export function openImportSheet() {
+  showActions({
+    title: 'Import',
+    actions: [
+      { label: 'Files', icon: 'document-outline', onPress: () => void pickAudioFiles() },
+      { label: 'Folder', icon: 'folder-open-outline', onPress: () => void pickFolder() },
+      { label: 'Lyrics (.lrc)', icon: 'document-text-outline', onPress: () => void pickLyricsFiles() },
+    ],
+  });
+}
+
+export async function openAlbumActions(album: { id: number; title: string; albumArtist: string | null; artwork: string | null }) {
+  const tracks = await albumTracks(await openDb(), album.id);
+  showActions({
+    title: album.title,
+    subtitle: album.albumArtist ?? undefined,
+    artwork: album.artwork,
+    seed: album.title,
+    actions: [
+      { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext(tracks) },
+      { label: 'Add to queue', icon: 'list', onPress: () => void queueLast(tracks) },
+      { label: 'Add to playlist', icon: 'add-circle-outline', onPress: () => void addTracksToPlaylist(tracks.map((t) => t.id)) },
+      { label: 'Edit album', icon: 'create-outline', onPress: () => router.push(`/edit/album/${album.id}`) },
+      { label: 'Delete album', icon: 'trash-outline', destructive: true, onPress: () => deleteTracksFlow(tracks.map((t) => t.id)) },
+    ],
+  });
+}
+
+export function bulkAddGenre(ids: number[], onDone?: () => void) {
+  showPrompt({
+    title: 'Add genre',
+    placeholder: 'e.g. Lo-fi',
+    confirm: 'Add',
+    onSubmit: async (name) => {
+      await addGenreToTracks(await openDb(), ids, name);
+      bumpLibrary();
+      toast(`${name} added to ${plural(ids.length, 'song')}`, 'pricetag');
+      onDone?.();
+    },
+  });
+}

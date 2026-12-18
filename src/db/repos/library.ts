@@ -1,0 +1,661 @@
+import type { Palette } from '../../lib/color';
+import { compileRules, type SmartRules } from '../../playlists/rules';
+import type { Db, Param } from '../types';
+
+export type { Palette };
+
+export interface TrackRow {
+  id: number;
+  title: string;
+  artist: string | null;
+  artistId: number | null;
+  album: string | null;
+  albumId: number | null;
+  albumArtist: string | null;
+  artwork: string | null;
+  palette: string | null;
+  duration: number;
+  trackNo: number | null;
+  discNo: number | null;
+  year: number | null;
+  composer: string | null;
+  favorite: number;
+  rating: number;
+  playCount: number;
+  lastPlayedAt: number | null;
+  addedAt: number;
+  filePath: string;
+  format: string;
+  originalName: string;
+  bitrate: number | null;
+}
+
+export interface AlbumRow {
+  id: number;
+  title: string;
+  albumArtist: string | null;
+  albumArtistId: number | null;
+  year: number | null;
+  artwork: string | null;
+  palette: string | null;
+  trackCount: number;
+  duration: number;
+  addedAt: number;
+}
+
+export interface ArtistRow {
+  id: number;
+  name: string;
+  trackCount: number;
+  albumCount: number;
+  artwork: string | null;
+}
+
+export interface GenreRow {
+  id: number;
+  name: string;
+  trackCount: number;
+  artwork: string | null;
+}
+
+export const TRACK_SELECT = `
+  SELECT t.id, t.title, t.duration, t.track_no AS trackNo, t.disc_no AS discNo, t.year,
+    t.composer, t.favorite, t.rating, t.play_count AS playCount, t.last_played_at AS lastPlayedAt,
+    t.added_at AS addedAt, t.file_path AS filePath, t.format, t.original_name AS originalName,
+    t.bitrate, t.artist_id AS artistId, ar.name AS artist, t.album_id AS albumId, al.title AS album,
+    aa.name AS albumArtist, al.artwork_path AS artwork, al.palette
+  FROM tracks t
+  LEFT JOIN artists ar ON ar.id = t.artist_id
+  LEFT JOIN albums al ON al.id = t.album_id
+  LEFT JOIN artists aa ON aa.id = al.album_artist_id`;
+
+export const normKey = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+export const albumKey = (title: string, albumArtist: string) => `${normKey(title)}\u0001${normKey(albumArtist)}`;
+
+export const UNKNOWN_ARTIST = 'Unknown Artist';
+export const UNKNOWN_ALBUM = 'Unknown Album';
+
+// ---------- Upserts ----------
+
+export async function upsertArtist(db: Db, name: string): Promise<number> {
+  const key = normKey(name);
+  const found = await db.get<{ id: number }>('SELECT id FROM artists WHERE name_key = ?', [key]);
+  if (found) return found.id;
+  return (await db.run('INSERT INTO artists (name, name_key) VALUES (?, ?)', [name.trim(), key])).lastInsertRowId;
+}
+
+export async function upsertGenre(db: Db, name: string): Promise<number> {
+  const key = normKey(name);
+  const found = await db.get<{ id: number }>('SELECT id FROM genres WHERE name_key = ?', [key]);
+  if (found) return found.id;
+  return (await db.run('INSERT INTO genres (name, name_key) VALUES (?, ?)', [name.trim(), key])).lastInsertRowId;
+}
+
+export interface AlbumUpsert {
+  title: string;
+  albumArtist: string;
+  year?: number;
+  addedAt: number;
+}
+
+export async function upsertAlbum(
+  db: Db,
+  a: AlbumUpsert,
+): Promise<{ id: number; artwork: string | null; created: boolean }> {
+  const key = albumKey(a.title, a.albumArtist);
+  const found = await db.get<{ id: number; artwork: string | null; year: number | null }>(
+    'SELECT id, artwork_path AS artwork, year FROM albums WHERE album_key = ?',
+    [key],
+  );
+  if (found) {
+    if (!found.year && a.year) await db.run('UPDATE albums SET year = ? WHERE id = ?', [a.year, found.id]);
+    return { id: found.id, artwork: found.artwork, created: false };
+  }
+  const artistId = await upsertArtist(db, a.albumArtist);
+  const original = JSON.stringify({ title: a.title, albumArtist: a.albumArtist, year: a.year ?? null, artwork: null });
+  const r = await db.run(
+    'INSERT INTO albums (title, album_artist_id, year, album_key, original_meta, added_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [a.title.trim(), artistId, a.year ?? null, key, original, a.addedAt],
+  );
+  return { id: r.lastInsertRowId, artwork: null, created: true };
+}
+
+export async function setAlbumArtwork(
+  db: Db,
+  albumId: number,
+  path: string | null,
+  palette: Palette | null,
+  asOriginal = false,
+): Promise<void> {
+  await db.run('UPDATE albums SET artwork_path = ?, palette = ? WHERE id = ?', [
+    path,
+    palette ? JSON.stringify(palette) : null,
+    albumId,
+  ]);
+  if (asOriginal) {
+    const row = await db.get<{ original_meta: string }>('SELECT original_meta FROM albums WHERE id = ?', [albumId]);
+    const meta = JSON.parse(row?.original_meta ?? '{}');
+    meta.artwork = path;
+    meta.palette = palette;
+    await db.run('UPDATE albums SET original_meta = ? WHERE id = ?', [JSON.stringify(meta), albumId]);
+  }
+}
+
+export interface TrackInsert {
+  filePath: string;
+  fileHash: string;
+  originalName: string;
+  format: string;
+  size: number;
+  duration: number;
+  bitrate?: number;
+  sampleRate?: number;
+  title: string;
+  artistId: number;
+  albumId: number;
+  trackNo?: number;
+  discNo?: number;
+  year?: number;
+  composer?: string;
+  addedAt: number;
+  originalTags: OriginalTags;
+}
+
+/** Tag values as read from the file — used by "Reset to original". */
+export interface OriginalTags {
+  title: string;
+  artist: string;
+  album: string;
+  albumArtist: string;
+  genres: string[];
+  trackNo: number | null;
+  discNo: number | null;
+  year: number | null;
+  composer: string | null;
+}
+
+export async function insertTrack(db: Db, t: TrackInsert): Promise<number> {
+  const r = await db.run(
+    `INSERT INTO tracks (file_path, file_hash, original_name, format, size, duration, bitrate, sample_rate,
+      title, artist_id, album_id, track_no, disc_no, year, composer, added_at, original_tags)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      t.filePath,
+      t.fileHash,
+      t.originalName,
+      t.format,
+      t.size,
+      t.duration,
+      t.bitrate ?? null,
+      t.sampleRate ?? null,
+      t.title.trim(),
+      t.artistId,
+      t.albumId,
+      t.trackNo ?? null,
+      t.discNo ?? null,
+      t.year ?? null,
+      t.composer ?? null,
+      t.addedAt,
+      JSON.stringify(t.originalTags),
+    ],
+  );
+  return r.lastInsertRowId;
+}
+
+export async function setTrackGenres(db: Db, trackId: number, names: string[]): Promise<void> {
+  await db.run('DELETE FROM track_genres WHERE track_id = ?', [trackId]);
+  for (const name of names) {
+    if (!name.trim()) continue;
+    const gid = await upsertGenre(db, name);
+    await db.run('INSERT OR IGNORE INTO track_genres (track_id, genre_id) VALUES (?, ?)', [trackId, gid]);
+  }
+}
+
+export async function addGenreToTracks(db: Db, trackIds: number[], name: string): Promise<void> {
+  const gid = await upsertGenre(db, name);
+  await db.tx(async () => {
+    for (const id of trackIds)
+      await db.run('INSERT OR IGNORE INTO track_genres (track_id, genre_id) VALUES (?, ?)', [id, gid]);
+  });
+}
+
+export async function removeGenreFromTracks(db: Db, trackIds: number[], genreId: number): Promise<void> {
+  await db.tx(async () => {
+    for (const id of trackIds)
+      await db.run('DELETE FROM track_genres WHERE track_id = ? AND genre_id = ?', [id, genreId]);
+    await cleanupOrphans(db);
+  });
+}
+
+export async function findTrackByHash(db: Db, hash: string): Promise<number | null> {
+  return (await db.get<{ id: number }>('SELECT id FROM tracks WHERE file_hash = ?', [hash]))?.id ?? null;
+}
+
+// ---------- Queries ----------
+
+export type TrackSort = 'title' | 'artist' | 'album' | 'addedAt' | 'playCount' | 'year' | 'duration';
+
+const TRACK_ORDER: Record<TrackSort, string> = {
+  title: 't.title COLLATE NOCASE ASC',
+  artist: 'ar.name COLLATE NOCASE ASC, al.title COLLATE NOCASE, t.disc_no, t.track_no',
+  album: 'al.title COLLATE NOCASE ASC, t.disc_no, t.track_no',
+  addedAt: 't.added_at DESC',
+  playCount: 't.play_count DESC, t.title COLLATE NOCASE',
+  year: 't.year DESC NULLS LAST, al.title COLLATE NOCASE, t.disc_no, t.track_no',
+  duration: 't.duration DESC',
+};
+
+export interface TrackFilter {
+  favoritesOnly?: boolean;
+  format?: string;
+}
+
+export function listTracks(db: Db, sort: TrackSort = 'title', filter: TrackFilter = {}): Promise<TrackRow[]> {
+  const where: string[] = [];
+  const params: Param[] = [];
+  if (filter.favoritesOnly) where.push('t.favorite = 1');
+  if (filter.format) {
+    where.push('t.format = ?');
+    params.push(filter.format);
+  }
+  return db.all<TrackRow>(
+    `${TRACK_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${TRACK_ORDER[sort]}, t.id`,
+    params,
+  );
+}
+
+export function getTrack(db: Db, id: number): Promise<TrackRow | null> {
+  return db.get<TrackRow>(`${TRACK_SELECT} WHERE t.id = ?`, [id]);
+}
+
+/** Returns tracks in the same order as `ids` (missing ids are skipped). */
+export async function getTracksByIds(db: Db, ids: number[]): Promise<TrackRow[]> {
+  if (!ids.length) return [];
+  const rows: TrackRow[] = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    rows.push(...(await db.all<TrackRow>(`${TRACK_SELECT} WHERE t.id IN (${chunk.map(() => '?').join(',')})`, chunk)));
+  }
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.map((id) => byId.get(id)).filter((r): r is TrackRow => !!r);
+}
+
+export function trackGenres(db: Db, trackId: number): Promise<{ id: number; name: string }[]> {
+  return db.all(
+    'SELECT g.id, g.name FROM track_genres tg JOIN genres g ON g.id = tg.genre_id WHERE tg.track_id = ? ORDER BY g.name',
+    [trackId],
+  );
+}
+
+export type AlbumSort = 'title' | 'artist' | 'year' | 'addedAt';
+const ALBUM_ORDER: Record<AlbumSort, string> = {
+  title: 'al.title COLLATE NOCASE',
+  artist: 'aa.name COLLATE NOCASE, al.year',
+  year: 'al.year DESC NULLS LAST, al.title COLLATE NOCASE',
+  addedAt: 'al.added_at DESC',
+};
+
+const ALBUM_SELECT = `
+  SELECT al.id, al.title, aa.name AS albumArtist, al.album_artist_id AS albumArtistId, al.year,
+    al.artwork_path AS artwork, al.palette, al.added_at AS addedAt,
+    COUNT(t.id) AS trackCount, COALESCE(SUM(t.duration), 0) AS duration
+  FROM albums al
+  JOIN tracks t ON t.album_id = al.id
+  LEFT JOIN artists aa ON aa.id = al.album_artist_id`;
+
+export function listAlbums(db: Db, sort: AlbumSort = 'title'): Promise<AlbumRow[]> {
+  return db.all<AlbumRow>(`${ALBUM_SELECT} GROUP BY al.id ORDER BY ${ALBUM_ORDER[sort]}`);
+}
+
+export function getAlbum(db: Db, id: number): Promise<AlbumRow | null> {
+  return db.get<AlbumRow>(`${ALBUM_SELECT} WHERE al.id = ? GROUP BY al.id`, [id]);
+}
+
+export function albumTracks(db: Db, albumId: number): Promise<TrackRow[]> {
+  return db.all<TrackRow>(
+    `${TRACK_SELECT} WHERE t.album_id = ? ORDER BY COALESCE(t.disc_no, 1), COALESCE(t.track_no, 9999), t.title COLLATE NOCASE`,
+    [albumId],
+  );
+}
+
+export function listArtists(db: Db): Promise<ArtistRow[]> {
+  return db.all<ArtistRow>(`
+    SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
+      (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
+        WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1) AS artwork
+    FROM artists ar JOIN tracks t ON t.artist_id = ar.id
+    GROUP BY ar.id ORDER BY ar.name COLLATE NOCASE`);
+}
+
+export function getArtist(db: Db, id: number): Promise<ArtistRow | null> {
+  return db.get<ArtistRow>(
+    `SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
+      (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
+        WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1) AS artwork
+     FROM artists ar LEFT JOIN tracks t ON t.artist_id = ar.id WHERE ar.id = ? GROUP BY ar.id`,
+    [id],
+  );
+}
+
+export function artistTracks(db: Db, artistId: number): Promise<TrackRow[]> {
+  return db.all<TrackRow>(
+    `${TRACK_SELECT} WHERE t.artist_id = ? ORDER BY t.play_count DESC, t.title COLLATE NOCASE`,
+    [artistId],
+  );
+}
+
+/** Albums containing tracks by the artist, or whose album artist is the artist. */
+export function artistAlbums(db: Db, artistId: number): Promise<AlbumRow[]> {
+  return db.all<AlbumRow>(
+    `${ALBUM_SELECT}
+     WHERE al.album_artist_id = ? OR al.id IN (SELECT album_id FROM tracks WHERE artist_id = ?)
+     GROUP BY al.id ORDER BY al.year DESC NULLS LAST, al.title COLLATE NOCASE`,
+    [artistId, artistId],
+  );
+}
+
+export function listGenres(db: Db): Promise<GenreRow[]> {
+  return db.all<GenreRow>(`
+    SELECT g.id, g.name, COUNT(tg.track_id) AS trackCount,
+      (SELECT al.artwork_path FROM track_genres tg2 JOIN tracks t ON t.id = tg2.track_id
+        JOIN albums al ON al.id = t.album_id
+        WHERE tg2.genre_id = g.id AND al.artwork_path IS NOT NULL LIMIT 1) AS artwork
+    FROM genres g JOIN track_genres tg ON tg.genre_id = g.id
+    GROUP BY g.id ORDER BY g.name COLLATE NOCASE`);
+}
+
+export function getGenre(db: Db, id: number): Promise<GenreRow | null> {
+  return db.get<GenreRow>(
+    `SELECT g.id, g.name, COUNT(tg.track_id) AS trackCount, NULL AS artwork
+     FROM genres g LEFT JOIN track_genres tg ON tg.genre_id = g.id WHERE g.id = ? GROUP BY g.id`,
+    [id],
+  );
+}
+
+export function genreTracks(db: Db, genreId: number): Promise<TrackRow[]> {
+  return db.all<TrackRow>(
+    `${TRACK_SELECT} WHERE t.id IN (SELECT track_id FROM track_genres WHERE genre_id = ?)
+     ORDER BY ar.name COLLATE NOCASE, al.title COLLATE NOCASE, t.disc_no, t.track_no`,
+    [genreId],
+  );
+}
+
+export function countTracks(db: Db): Promise<number> {
+  return db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tracks').then((r) => r?.n ?? 0);
+}
+
+export async function queryRules(db: Db, rules: SmartRules, seed = 0, now = Date.now()): Promise<TrackRow[]> {
+  const c = compileRules(rules, now, seed);
+  return db.all<TrackRow>(
+    `${TRACK_SELECT} WHERE ${c.where} ORDER BY ${c.orderBy}${c.limit ? ` LIMIT ${c.limit}` : ''}`,
+    c.params,
+  );
+}
+
+export async function countRules(db: Db, rules: SmartRules, now = Date.now()): Promise<number> {
+  const c = compileRules({ ...rules, sort: undefined }, now);
+  const sql = `SELECT COUNT(*) AS n FROM (SELECT t.id FROM tracks t
+    LEFT JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id
+    LEFT JOIN artists aa ON aa.id = al.album_artist_id WHERE ${c.where}${c.limit ? ` LIMIT ${c.limit}` : ''})`;
+  return (await db.get<{ n: number }>(sql, c.params))?.n ?? 0;
+}
+
+// ---------- Mutations ----------
+
+export async function setFavorite(db: Db, ids: number[], favorite: boolean): Promise<void> {
+  await db.tx(async () => {
+    for (const id of ids) await db.run('UPDATE tracks SET favorite = ? WHERE id = ?', [favorite ? 1 : 0, id]);
+  });
+}
+
+export async function recordPlay(db: Db, trackId: number, completed: boolean, at = Date.now()): Promise<void> {
+  await recordPlayEvent(db, trackId, completed, at);
+}
+
+/** Logs a play (counted once per listen) and returns the event id. */
+export async function recordPlayEvent(db: Db, trackId: number, completed: boolean, at = Date.now()): Promise<number> {
+  return db.tx(async () => {
+    const r = await db.run('INSERT INTO play_events (track_id, played_at, completed) VALUES (?, ?, ?)', [
+      trackId,
+      at,
+      completed ? 1 : 0,
+    ]);
+    await db.run('UPDATE tracks SET play_count = play_count + 1, last_played_at = ? WHERE id = ?', [at, trackId]);
+    return r.lastInsertRowId;
+  });
+}
+
+export async function markPlayCompleted(db: Db, eventId: number): Promise<void> {
+  await db.run('UPDATE play_events SET completed = 1 WHERE id = ?', [eventId]);
+}
+
+export async function updateDuration(db: Db, trackId: number, duration: number): Promise<void> {
+  await db.run('UPDATE tracks SET duration = ? WHERE id = ? AND (duration IS NULL OR duration <= 0)', [
+    duration,
+    trackId,
+  ]);
+}
+
+export interface TrackPatch {
+  title?: string;
+  artist?: string;
+  album?: string;
+  albumArtist?: string;
+  trackNo?: number | null;
+  discNo?: number | null;
+  year?: number | null;
+  composer?: string | null;
+  genres?: string[];
+}
+
+/** Applies a metadata edit to one or more tracks (bulk edit passes only the changed fields). */
+export async function updateTracks(db: Db, ids: number[], patch: TrackPatch): Promise<void> {
+  await db.tx(async () => {
+    for (const id of ids) {
+      const cur = await getTrack(db, id);
+      if (!cur) continue;
+      const sets: string[] = [];
+      const params: Param[] = [];
+      const set = (col: string, v: Param) => {
+        sets.push(`${col} = ?`);
+        params.push(v);
+      };
+      if (patch.title !== undefined && patch.title.trim()) set('title', patch.title.trim());
+      if (patch.artist !== undefined) set('artist_id', await upsertArtist(db, patch.artist.trim() || UNKNOWN_ARTIST));
+      if (patch.album !== undefined || patch.albumArtist !== undefined) {
+        // Album artist follows the track artist when they were the same before the edit.
+        const followArtist = patch.artist !== undefined && (!cur.albumArtist || cur.albumArtist === cur.artist);
+        const album = await upsertAlbum(db, {
+          title: patch.album?.trim() || cur.album || UNKNOWN_ALBUM,
+          albumArtist:
+            patch.albumArtist?.trim() ||
+            (followArtist ? patch.artist!.trim() : cur.albumArtist) ||
+            cur.artist ||
+            UNKNOWN_ARTIST,
+          year: patch.year ?? cur.year ?? undefined,
+          addedAt: Date.now(),
+        });
+        if (album.created && cur.albumId) {
+          // Carry artwork over to the newly created album.
+          const prev = await db.get<{ artwork_path: string | null; palette: string | null }>(
+            'SELECT artwork_path, palette FROM albums WHERE id = ?',
+            [cur.albumId],
+          );
+          if (prev?.artwork_path)
+            await db.run('UPDATE albums SET artwork_path = ?, palette = ? WHERE id = ?', [
+              prev.artwork_path,
+              prev.palette,
+              album.id,
+            ]);
+        }
+        set('album_id', album.id);
+      }
+      if (patch.trackNo !== undefined) set('track_no', patch.trackNo);
+      if (patch.discNo !== undefined) set('disc_no', patch.discNo);
+      if (patch.year !== undefined) set('year', patch.year);
+      if (patch.composer !== undefined) set('composer', patch.composer?.trim() || null);
+      if (sets.length) await db.run(`UPDATE tracks SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
+      if (patch.genres) await setTrackGenres(db, id, patch.genres);
+    }
+    await cleanupOrphans(db);
+  });
+}
+
+export async function resetTracks(db: Db, ids: number[]): Promise<void> {
+  for (const id of ids) {
+    const row = await db.get<{ original_tags: string }>('SELECT original_tags FROM tracks WHERE id = ?', [id]);
+    if (!row) continue;
+    const o = JSON.parse(row.original_tags) as OriginalTags;
+    await updateTracks(db, [id], {
+      title: o.title,
+      artist: o.artist,
+      album: o.album,
+      albumArtist: o.albumArtist,
+      trackNo: o.trackNo,
+      discNo: o.discNo,
+      year: o.year,
+      composer: o.composer,
+      genres: o.genres,
+    });
+  }
+}
+
+export interface AlbumPatch {
+  title?: string;
+  albumArtist?: string;
+  year?: number | null;
+}
+
+/** Edits an album; if the new title/artist matches another album, the two are merged. */
+export async function updateAlbum(db: Db, albumId: number, patch: AlbumPatch): Promise<number> {
+  return db.tx(async () => {
+    const cur = await getAlbum(db, albumId);
+    if (!cur) return albumId;
+    const title = patch.title?.trim() || cur.title;
+    const artistName = patch.albumArtist?.trim() || cur.albumArtist || UNKNOWN_ARTIST;
+    const key = albumKey(title, artistName);
+    const other = await db.get<{ id: number; artwork_path: string | null }>(
+      'SELECT id, artwork_path FROM albums WHERE album_key = ? AND id <> ?',
+      [key, albumId],
+    );
+    let target = albumId;
+    if (other) {
+      await db.run('UPDATE tracks SET album_id = ? WHERE album_id = ?', [other.id, albumId]);
+      if (!other.artwork_path && cur.artwork)
+        await db.run('UPDATE albums SET artwork_path = ?, palette = ? WHERE id = ?', [
+          cur.artwork,
+          cur.palette,
+          other.id,
+        ]);
+      target = other.id;
+    } else {
+      const artistId = await upsertArtist(db, artistName);
+      await db.run('UPDATE albums SET title = ?, album_artist_id = ?, album_key = ? WHERE id = ?', [
+        title,
+        artistId,
+        key,
+        albumId,
+      ]);
+    }
+    if (patch.year !== undefined) {
+      await db.run('UPDATE albums SET year = ? WHERE id = ?', [patch.year, target]);
+      await db.run('UPDATE tracks SET year = ? WHERE album_id = ?', [patch.year, target]);
+    }
+    await cleanupOrphans(db);
+    return target;
+  });
+}
+
+export async function resetAlbum(db: Db, albumId: number): Promise<number> {
+  const row = await db.get<{ original_meta: string }>('SELECT original_meta FROM albums WHERE id = ?', [albumId]);
+  if (!row) return albumId;
+  const o = JSON.parse(row.original_meta) as {
+    title: string;
+    albumArtist: string;
+    year: number | null;
+    artwork?: string | null;
+    palette?: Palette | null;
+  };
+  const target = await updateAlbum(db, albumId, { title: o.title, albumArtist: o.albumArtist, year: o.year });
+  if (o.artwork !== undefined) await setAlbumArtwork(db, target, o.artwork ?? null, o.palette ?? null);
+  return target;
+}
+
+/** Deletes tracks and returns their file paths (caller removes files). */
+export async function deleteTracks(db: Db, ids: number[]): Promise<string[]> {
+  const rows = await getTracksByIds(db, ids);
+  await db.tx(async () => {
+    for (const id of ids) await db.run('DELETE FROM tracks WHERE id = ?', [id]);
+    await cleanupOrphans(db);
+  });
+  return rows.map((r) => r.filePath);
+}
+
+/** Removes albums/artists/genres that no longer have tracks. Returns orphaned artwork paths. */
+export async function cleanupOrphans(db: Db): Promise<string[]> {
+  const art = await db.all<{ artwork_path: string }>(
+    `SELECT artwork_path FROM albums WHERE artwork_path IS NOT NULL
+       AND id NOT IN (SELECT DISTINCT album_id FROM tracks WHERE album_id IS NOT NULL)`,
+  );
+  await db.run('DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks WHERE album_id IS NOT NULL)');
+  await db.run(`DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM tracks WHERE artist_id IS NOT NULL)
+    AND id NOT IN (SELECT DISTINCT album_artist_id FROM albums WHERE album_artist_id IS NOT NULL)`);
+  await db.run('DELETE FROM genres WHERE id NOT IN (SELECT DISTINCT genre_id FROM track_genres)');
+  const stillUsed = new Set(
+    (await db.all<{ p: string }>('SELECT artwork_path AS p FROM albums WHERE artwork_path IS NOT NULL')).map((r) => r.p),
+  );
+  return art.map((a) => a.artwork_path).filter((p) => !stillUsed.has(p));
+}
+
+// ---------- Search ----------
+
+export function ftsQuery(input: string): string | null {
+  const tokens = input
+    .normalize('NFKC')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .slice(0, 8);
+  if (!tokens.length) return null;
+  return tokens.map((t) => `"${t.replace(/"/g, '""')}"*`).join(' AND ');
+}
+
+export interface SearchResults {
+  tracks: TrackRow[];
+  albums: AlbumRow[];
+  artists: ArtistRow[];
+  genres: GenreRow[];
+}
+
+export async function search(db: Db, input: string, limit = 30): Promise<SearchResults> {
+  const q = ftsQuery(input);
+  if (!q) return { tracks: [], albums: [], artists: [], genres: [] };
+  const like = `%${input.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const [tracks, albums, artists, genres] = await Promise.all([
+    db.all<TrackRow>(
+      `${TRACK_SELECT} JOIN (SELECT rowid AS id, rank FROM tracks_fts WHERE tracks_fts MATCH ? ORDER BY rank LIMIT ?) f
+       ON f.id = t.id ORDER BY f.rank`,
+      [q, limit],
+    ),
+    db.all<AlbumRow>(
+      `${ALBUM_SELECT} WHERE al.title LIKE ? ESCAPE '\\' OR aa.name LIKE ? ESCAPE '\\'
+       GROUP BY al.id ORDER BY al.title COLLATE NOCASE LIMIT ?`,
+      [like, like, 12],
+    ),
+    db.all<ArtistRow>(
+      `SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
+         (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
+           WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1) AS artwork
+       FROM artists ar JOIN tracks t ON t.artist_id = ar.id
+       WHERE ar.name LIKE ? ESCAPE '\\' GROUP BY ar.id ORDER BY ar.name COLLATE NOCASE LIMIT ?`,
+      [like, 12],
+    ),
+    db.all<GenreRow>(
+      `SELECT g.id, g.name, COUNT(tg.track_id) AS trackCount, NULL AS artwork
+       FROM genres g JOIN track_genres tg ON tg.genre_id = g.id
+       WHERE g.name LIKE ? ESCAPE '\\' GROUP BY g.id ORDER BY g.name COLLATE NOCASE LIMIT ?`,
+      [like, 8],
+    ),
+  ]);
+  return { tracks, albums, artists, genres };
+}
