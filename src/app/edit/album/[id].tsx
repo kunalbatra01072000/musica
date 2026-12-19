@@ -1,72 +1,83 @@
-import * as ImagePicker from 'expo-image-picker';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 
 import { openDb } from '@/db/client';
-import { getAlbum, resetAlbum, setAlbumArtwork, updateAlbum } from '@/db/repos/library';
-import { storeArtwork } from '@/lib/device';
+import {
+  albumTracks,
+  getAlbum,
+  reorderAlbumTracks,
+  resetAlbum,
+  setAlbumArtwork,
+  type TrackRow,
+  updateAlbum,
+} from '@/db/repos/library';
 import { gcArtwork } from '@/lib/maintenance';
+import { moveAlbumSong } from '@/lib/albumOrder';
 import { refreshQueue } from '@/player/engine';
 import { bumpLibrary } from '@/store/library';
 import { toast } from '@/store/toast';
+import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
+import { pickArtworkImage } from '@/ui/artworkPicker';
 import { Field } from '@/ui/Field';
 import { Artwork, Button, IconButton, PressableScale, Txt } from '@/ui/primitives';
+import { ReorderableList } from '@/ui/Reorderable';
 import { confirm, SheetHost } from '@/ui/sheets';
+
+const ROW = 56;
 
 export default function EditAlbum() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const albumId = Number(id);
+  const { colors } = useTheme();
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
   const [year, setYear] = useState('');
   const [artwork, setArtwork] = useState<string | null>(null);
   const [initial, setInitial] = useState({ title: '', artist: '', year: '' });
+  const [songs, setSongs] = useState<TrackRow[]>([]);
+  const [initialOrder, setInitialOrder] = useState('');
   const [saving, setSaving] = useState(false);
   const [artBusy, setArtBusy] = useState(false);
 
   useEffect(() => {
-    void openDb()
-      .then((db) => getAlbum(db, albumId))
-      .then((a) => {
-        if (!a) return;
-        const i = {
-          title: a.title,
-          artist: a.albumArtist ?? '',
-          year: a.year ? String(a.year) : '',
-        };
-        setInitial(i);
-        setTitle(i.title);
-        setArtist(i.artist);
-        setYear(i.year);
-        setArtwork(a.artwork);
-      });
+    void (async () => {
+      const db = await openDb();
+      const [a, tracks] = await Promise.all([getAlbum(db, albumId), albumTracks(db, albumId)]);
+      if (!a) return;
+      const i = {
+        title: a.title,
+        artist: a.albumArtist ?? '',
+        year: a.year ? String(a.year) : '',
+      };
+      setInitial(i);
+      setTitle(i.title);
+      setArtist(i.artist);
+      setYear(i.year);
+      setArtwork(a.artwork);
+      setSongs(tracks);
+      setInitialOrder(tracks.map((t) => t.id).join(','));
+    })();
   }, [albumId]);
 
   const pickArtwork = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 1,
-    });
-    if (res.canceled || !res.assets[0]) return;
     setArtBusy(true);
     try {
+      const art = await pickArtworkImage();
+      if (!art) return;
       const db = await openDb();
-      const art = await storeArtwork({ uri: res.assets[0].uri });
       await setAlbumArtwork(db, albumId, art.path, art.palette);
       setArtwork(art.path);
       bumpLibrary();
       void refreshQueue();
       void gcArtwork(db);
-    } catch {
-      toast("Couldn't use that image", 'alert-circle');
     } finally {
       setArtBusy(false);
     }
   };
+
+  const orderChanged = songs.map((t) => t.id).join(',') !== initialOrder;
 
   const save = async () => {
     const patch: { title?: string; albumArtist?: string; year?: number | null } = {};
@@ -76,10 +87,16 @@ export default function EditAlbum() {
       const n = parseInt(year, 10);
       patch.year = Number.isFinite(n) ? n : null;
     }
-    if (!Object.keys(patch).length) return router.back();
+    if (!Object.keys(patch).length && !orderChanged) return router.back();
     setSaving(true);
     try {
-      const target = await updateAlbum(await openDb(), albumId, patch);
+      const db = await openDb();
+      if (orderChanged)
+        await reorderAlbumTracks(
+          db,
+          songs.map((t) => ({ id: t.id, discNo: t.discNo })),
+        );
+      const target = Object.keys(patch).length ? await updateAlbum(db, albumId, patch) : albumId;
       bumpLibrary();
       await refreshQueue();
       toast(target !== albumId ? 'Merged with existing album' : 'Saved', 'checkmark-circle');
@@ -93,7 +110,7 @@ export default function EditAlbum() {
   const reset = () =>
     confirm({
       title: 'Reset album?',
-      message: 'Restores the original title, artist, year and artwork.',
+      message: 'Restores the original title, artist, year, artwork and song order.',
       confirm: 'Reset',
       destructive: true,
       onConfirm: async () => {
@@ -107,6 +124,34 @@ export default function EditAlbum() {
         if (target !== albumId) router.replace(`/album/${target}`);
       },
     });
+
+  const header = (
+    <View style={styles.body}>
+      <PressableScale
+        onPress={() => void pickArtwork()}
+        style={styles.art}
+        accessibilityLabel="Change artwork"
+      >
+        <Artwork uri={artwork} size={180} seed={title} rounded={radius.xl} icon="disc" />
+        <View style={styles.badge}>
+          <Txt variant="subhead" tone="white" style={{ fontWeight: '700' }}>
+            {artBusy ? 'Saving…' : 'Change'}
+          </Txt>
+        </View>
+      </PressableScale>
+      <Field label="Title" value={title} onChangeText={setTitle} />
+      <Field label="Album artist" value={artist} onChangeText={setArtist} />
+      <Field label="Year" value={year} onChangeText={setYear} keyboardType="number-pad" />
+      {songs.length > 1 && (
+        <View style={styles.sectionHead}>
+          <Txt variant="headline">Song order</Txt>
+          <Txt variant="subhead" tone="secondary">
+            Drag ≡ to reorder
+          </Txt>
+        </View>
+      )}
+    </View>
+  );
 
   return (
     <KeyboardAvoidingView
@@ -123,37 +168,51 @@ export default function EditAlbum() {
           ),
         }}
       />
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        <PressableScale
-          onPress={() => void pickArtwork()}
-          style={styles.art}
-          accessibilityLabel="Change artwork"
-        >
-          <Artwork uri={artwork} size={180} seed={title} rounded={radius.xl} icon="disc" />
-          <View style={styles.badge}>
-            <Txt variant="subhead" tone="white" style={{ fontWeight: '700' }}>
-              {artBusy ? 'Saving…' : 'Change'}
+      <ReorderableList
+        items={songs.length > 1 ? songs : []}
+        keyOf={(t) => String(t.id)}
+        rowHeight={ROW}
+        handleColor={colors.textTertiary}
+        rowColor={colors.elevated}
+        header={header}
+        contentStyle={{ paddingBottom: 60 }}
+        onReorder={(from, to) => setSongs(moveAlbumSong(songs, from, to))}
+        renderItem={(t, i) => (
+          <View style={styles.row}>
+            <Txt variant="callout" tone="tertiary" style={styles.num}>
+              {i + 1}
             </Txt>
+            <View style={{ flex: 1 }}>
+              <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
+                {t.title}
+              </Txt>
+              {!!t.artist && t.artist !== artist && (
+                <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+                  {t.artist}
+                </Txt>
+              )}
+            </View>
           </View>
-        </PressableScale>
-        <Field label="Title" value={title} onChangeText={setTitle} />
-        <Field label="Album artist" value={artist} onChangeText={setArtist} />
-        <Field label="Year" value={year} onChangeText={setYear} keyboardType="number-pad" />
-        <Button
-          title="Reset to original"
-          kind="ghost"
-          icon="refresh"
-          onPress={reset}
-          style={{ marginTop: space.md }}
-        />
-      </ScrollView>
+        )}
+        footer={
+          <View style={{ paddingHorizontal: layout.gutter }}>
+            <Button
+              title="Reset to original"
+              kind="ghost"
+              icon="refresh"
+              onPress={reset}
+              style={{ marginTop: space.lg }}
+            />
+          </View>
+        }
+      />
       <SheetHost />
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  body: { padding: layout.gutter, gap: space.lg, paddingBottom: 60 },
+  body: { padding: layout.gutter, gap: space.lg },
   art: { alignSelf: 'center', marginVertical: space.md },
   badge: {
     position: 'absolute',
@@ -164,4 +223,18 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: radius.full,
   },
+  sectionHead: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginTop: space.md,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingLeft: layout.gutter,
+    height: ROW,
+  },
+  num: { width: 24, textAlign: 'right' },
 });

@@ -15,6 +15,7 @@ import { restoreQueue } from '@/player/engine';
 import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
 import { AppThemeProvider, useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
+import { AlbumDropLayer } from '@/ui/albumDrag';
 import { SheetHost } from '@/ui/sheets';
 import { ToastHost } from '@/ui/ToastHost';
 
@@ -107,6 +108,7 @@ function Shell() {
           <Stack.Screen name="pick/[id]" options={{ ...modal, title: 'Add songs' }} />
         </Stack>
         {!inEditor && <PlayerOverlay bottomOffset={bottomOffset} />}
+        <AlbumDropLayer />
         <ToastHost />
         <SheetHost />
         {Platform.OS === 'android' && <AndroidShareReceiver />}

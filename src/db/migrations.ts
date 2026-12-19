@@ -161,6 +161,11 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE tracks ADD COLUMN artwork_path TEXT;
   ALTER TABLE tracks ADD COLUMN palette TEXT;
   `,
+  // Artist images chosen by the user (NULL = show one of the artist's album covers).
+  `
+  ALTER TABLE artists ADD COLUMN artwork_path TEXT;
+  ALTER TABLE artists ADD COLUMN palette TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -29,6 +29,7 @@ function Row({
   onDrop,
   children,
   handleColor,
+  rowColor,
 }: {
   id: string;
   positions: SharedValue<Positions>;
@@ -37,6 +38,7 @@ function Row({
   onDrop: (id: string, to: number) => void;
   children: ReactNode;
   handleColor: string;
+  rowColor?: string;
 }) {
   const top = useSharedValue((positions.get()[id] ?? 0) * rowHeight);
   const dragging = useSharedValue(false);
@@ -98,7 +100,7 @@ function Row({
   }));
 
   return (
-    <Animated.View style={style}>
+    <Animated.View style={[style, rowColor ? { backgroundColor: rowColor } : null]}>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
         <View style={{ flex: 1 }}>{children}</View>
         <GestureDetector gesture={pan}>
@@ -125,6 +127,7 @@ export function ReorderableList<T>({
   footer,
   contentStyle,
   handleColor = '#888',
+  rowColor,
   scrollEnabled = true,
 }: {
   items: T[];
@@ -136,6 +139,8 @@ export function ReorderableList<T>({
   footer?: ReactNode;
   contentStyle?: StyleProp<ViewStyle>;
   handleColor?: string;
+  /** Opaque row background, so a dragged row covers the ones it passes. */
+  rowColor?: string;
   scrollEnabled?: boolean;
 }) {
   const keys = items.map(keyOf);
@@ -164,6 +169,7 @@ export function ReorderableList<T>({
             rowHeight={rowHeight}
             onDrop={onDrop}
             handleColor={handleColor}
+            rowColor={rowColor}
           >
             {renderItem(item, i)}
           </Row>

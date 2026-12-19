@@ -4,18 +4,24 @@ import {
   cleanupOrphans,
   deleteTracks,
   getAlbum,
+  getArtist,
   getTrack,
   listAlbums,
   listArtists,
   listGenres,
+  listTracks,
+  moveTracksToAlbum,
   queryRules,
   recordPlay,
+  reorderAlbumTracks,
   resetAlbum,
   resetTracks,
   search,
+  setArtistArtwork,
   setFavorite,
   setTrackArtwork,
   trackGenres,
+  undoAlbumMove,
   updateAlbum,
   updateTracks,
 } from '../db/repos/library';
@@ -28,10 +34,13 @@ import {
   manualEntries,
   playlistTracks,
   reorderEntries,
+  updatePlaylist,
 } from '../db/repos/playlists';
 import { getSetting, setSetting } from '../db/repos/settings';
 import { migrate, SCHEMA_VERSION } from '../db/migrations';
 import { importOne, type ImportEnv, metaFromFilename } from '../import/pipeline';
+import { moveAlbumSong } from '../lib/albumOrder';
+import { rankAlbums } from '../lib/albumTargets';
 import { memorySource } from '../lib/bytes';
 import { collectionFromKey, collectionTracks, listCollections } from '../playlists/collections';
 import { apicFrame, cat, id3v2, JPEG, mp3Frames, textFrame, usltFrame } from './fixtures/audio';
@@ -218,6 +227,78 @@ describe('library edits', () => {
     expect(await getTrack(db, a!.id)).toMatchObject({ ownArtwork: null, artwork: album!.artwork });
   });
 
+  it('moves songs into another album and undoes it, restoring emptied albums', async () => {
+    const { db } = await seed();
+    const [first, second] = await listAlbums(db);
+    const firstTracks = await albumTracks(db, first!.id);
+    const ids = firstTracks.map((t) => t.id);
+
+    const { albumId, previous } = await moveTracksToAlbum(db, ids, { albumId: second!.id });
+    expect(albumId).toBe(second!.id);
+    expect(await albumTracks(db, second!.id)).toHaveLength(4);
+    expect(await getAlbum(db, first!.id)).toBeNull();
+    expect((await search(db, 'alpha second')).tracks.map((t) => t.title)).toEqual(['Alpha']);
+
+    await undoAlbumMove(db, previous);
+    const restored = await getAlbum(db, first!.id);
+    expect(restored).toMatchObject({ title: 'First', albumArtist: 'Band A', artwork: 'artwork/0.jpg', trackCount: 2 });
+    expect((await albumTracks(db, second!.id)).map((t) => t.title).sort()).toEqual(['Delta', 'Gamma']);
+  });
+
+  it('moves songs into a new album named by the user', async () => {
+    const { db } = await seed();
+    const lost = (await listTracks(db)).find((t) => t.title === 'Lost Song')!;
+    const { albumId } = await moveTracksToAlbum(db, [lost.id], { newTitle: ' Found ' });
+    expect(await getAlbum(db, albumId)).toMatchObject({ title: 'Found', albumArtist: 'Mystery Artist' });
+    expect((await listAlbums(db)).map((a) => a.title)).not.toContain('Unknown Album');
+  });
+
+  it('reorders album songs and resets the order', async () => {
+    const { db } = await seed();
+    const [, second] = await listAlbums(db);
+    const [delta, gamma] = await albumTracks(db, second!.id);
+    expect([delta!.title, gamma!.title]).toEqual(['Delta', 'Gamma']);
+    await reorderAlbumTracks(db, [
+      { id: gamma!.id, discNo: null },
+      { id: delta!.id, discNo: null },
+    ]);
+    expect((await albumTracks(db, second!.id)).map((t) => [t.title, t.trackNo])).toEqual([
+      ['Gamma', 1],
+      ['Delta', 2],
+    ]);
+    await resetAlbum(db, second!.id);
+    expect((await albumTracks(db, second!.id)).map((t) => t.trackNo)).toEqual([null, null]);
+  });
+
+  it('moves a song into the disc it is dropped in', () => {
+    const songs = [
+      { id: 1, discNo: 1 },
+      { id: 2, discNo: 1 },
+      { id: 3, discNo: 2 },
+      { id: 4, discNo: 2 },
+    ];
+    const ids = (l: { id: number; discNo: number | null }[]) => l.map((s) => `${s.id}:${s.discNo}`);
+    expect(ids(moveAlbumSong(songs, 2, 1))).toEqual(['1:1', '3:1', '2:1', '4:2']);
+    expect(ids(moveAlbumSong(songs, 0, 3))).toEqual(['2:1', '3:2', '4:2', '1:2']);
+    expect(ids(moveAlbumSong(songs, 3, 2))).toEqual(['1:1', '2:1', '4:2', '3:2']);
+    // On the boundary a song keeps its disc.
+    expect(ids(moveAlbumSong(songs, 0, 1))).toEqual(['2:1', '1:1', '3:2', '4:2']);
+  });
+
+  it('gives artists and playlists their own image', async () => {
+    const { db } = await seed();
+    const band = (await listArtists(db)).find((a) => a.name === 'Band A')!;
+    expect(band).toMatchObject({ artwork: 'artwork/0.jpg', ownArtwork: null });
+    await setArtistArtwork(db, band.id, 'artwork/band.jpg', null);
+    expect(await getArtist(db, band.id)).toMatchObject({ artwork: 'artwork/band.jpg', ownArtwork: 'artwork/band.jpg' });
+    await setArtistArtwork(db, band.id, null, null);
+    expect((await getArtist(db, band.id))!.artwork).toBe('artwork/0.jpg');
+
+    const pid = await createPlaylist(db, 'Mix', 'manual');
+    await updatePlaylist(db, pid, { artwork: 'artwork/mix.jpg' });
+    expect((await listPlaylists(db)).find((p) => p.id === pid)!.covers).toEqual(['artwork/mix.jpg']);
+  });
+
   it('bulk-assigns genres, favorites, plays and deletes', async () => {
     const { db, outcomes } = await seed();
     const ids = outcomes.filter((o) => o.status === 'added').map((o) => (o as { trackId: number }).trackId);
@@ -336,5 +417,27 @@ describe('lyrics + settings', () => {
     await setSetting(db, 'theme', 'dark');
     await setSetting(db, 'theme', 'light');
     expect(await getSetting(db, 'theme', 'system')).toBe('light');
+  });
+});
+
+describe('album suggestions', () => {
+  it('ranks same-artist and name-matching albums first and skips the current album', () => {
+    const albums = [
+      { id: 1, title: 'Abbey Road', albumArtist: 'The Beatles' },
+      { id: 2, title: 'Blue Train', albumArtist: 'John Coltrane' },
+      { id: 3, title: 'Unknown Album', albumArtist: 'Unknown Artist' },
+      { id: 4, title: 'Zebra Tales', albumArtist: 'Someone' },
+    ];
+    const track = {
+      albumId: 3,
+      title: 'Moment’s Notice',
+      artist: 'John Coltrane',
+      album: 'Unknown Album',
+      albumArtist: 'Unknown Artist',
+      originalName: '02 Blue Train - Moments Notice.flac',
+    };
+    expect(rankAlbums(albums, [track]).map((a) => a.id)).toEqual([2, 1, 4]);
+    // Songs from different albums: nothing is skipped.
+    expect(rankAlbums(albums, [track, { ...track, albumId: 4 }])).toHaveLength(4);
   });
 });

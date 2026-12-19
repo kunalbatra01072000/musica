@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { View } from 'react-native';
 
 import { albumTracks, getAlbum } from '@/db/repos/library';
 import { useQuery } from '@/hooks/useQuery';
@@ -25,7 +26,14 @@ export default function AlbumScreen() {
   }
 
   if (!loading && !album)
-    return <EmptyState icon="disc-outline" title="Album not found" style={{ flex: 1 }} />;
+    return (
+      <EmptyState
+        icon="disc-outline"
+        title="Album not found"
+        action={{ label: 'Back', icon: 'chevron-back', onPress: () => router.back() }}
+        style={{ flex: 1 }}
+      />
+    );
 
   const meta = album
     ? [album.year, plural(album.trackCount, 'song'), fmtDuration(album.duration)]
@@ -55,11 +63,18 @@ export default function AlbumScreen() {
       }
       right={
         album && (
-          <IconButton
-            name="ellipsis-horizontal"
-            label="Album options"
-            onPress={() => void openAlbumActions(album)}
-          />
+          <View style={{ flexDirection: 'row' }}>
+            <IconButton
+              name="create-outline"
+              label="Edit album"
+              onPress={() => router.push(`/edit/album/${album.id}`)}
+            />
+            <IconButton
+              name="ellipsis-horizontal"
+              label="Album options"
+              onPress={() => void openAlbumActions(album)}
+            />
+          </View>
         )
       }
     />

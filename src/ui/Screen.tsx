@@ -19,6 +19,7 @@ import { useCurrentTrack, usePlayer } from '../player/store';
 import { useTheme } from '../theme/ThemeProvider';
 import { layout, radius, space } from '../theme/tokens';
 import { openTrackActions, queueNext, toggleFavorite } from './actions';
+import { DragToAlbum, useAlbumDrag } from './albumDrag';
 import { SwipeRow, TrackItem } from './items';
 import {
   Button,
@@ -157,6 +158,7 @@ export function CollectionScreen({
   const insets = useSafeAreaInsets();
   const pad = useBottomPad();
   const [scrolled, setScrolled] = useState(false);
+  const lifted = useAlbumDrag((s) => s.lifted);
   const current = useCurrentTrack();
   const playing = usePlayer((s) => s.playing);
   const coverSize = Math.min(width * 0.62, 280);
@@ -210,6 +212,7 @@ export function CollectionScreen({
       <FlashList
         data={tracks}
         keyExtractor={(t, i) => `${t.id}-${i}`}
+        scrollEnabled={!lifted}
         onScroll={onScroll}
         scrollEventThrottle={32}
         ListHeaderComponent={header}
@@ -227,18 +230,22 @@ export function CollectionScreen({
               onTrigger: () => void toggleFavorite([item.id], !item.favorite),
             }}
           >
-            <TrackItem
-              track={item}
-              numbered={numbered}
-              hideArtwork={hideArtwork}
-              active={current?.id === item.id}
-              playing={playing}
-              onPress={() => void playTracks(tracks, index, { context: title })}
+            <DragToAlbum
+              ids={() => [item.id]}
               onLongPress={() =>
                 entryActions ? entryActions(item, index) : openTrackActions(item)
               }
-              onMore={() => (entryActions ? entryActions(item, index) : openTrackActions(item))}
-            />
+            >
+              <TrackItem
+                track={item}
+                numbered={numbered}
+                hideArtwork={hideArtwork}
+                active={current?.id === item.id}
+                playing={playing}
+                onPress={() => void playTracks(tracks, index, { context: title })}
+                onMore={() => (entryActions ? entryActions(item, index) : openTrackActions(item))}
+              />
+            </DragToAlbum>
           </SwipeRow>
         )}
       />

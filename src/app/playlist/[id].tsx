@@ -13,10 +13,12 @@ import {
   updatePlaylist,
 } from '@/db/repos/playlists';
 import { useQuery } from '@/hooks/useQuery';
+import { gcArtwork } from '@/lib/maintenance';
 import { bumpLibrary } from '@/store/library';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
 import { openTrackActions } from '@/ui/actions';
+import { pickArtworkImage } from '@/ui/artworkPicker';
 import { confirmDeletePlaylist, renamePlaylistFlow } from '@/ui/playlistActions';
 import {
   Artwork,
@@ -51,11 +53,18 @@ export default function PlaylistScreen() {
 
   const list = tracks ?? [];
   const smart = playlist?.type === 'smart';
-  const covers = [...new Set(list.map((t) => t.artwork).filter((a): a is string => !!a))].slice(
-    0,
-    4,
-  );
+  const covers = playlist?.artwork
+    ? [playlist.artwork]
+    : [...new Set(list.map((t) => t.artwork).filter((a): a is string => !!a))].slice(0, 4);
   const total = list.reduce((n, t) => n + t.duration, 0);
+  const canReorder = !smart && list.length > 1;
+
+  const setCover = async (path: string | null) => {
+    const db = await openDb();
+    await updatePlaylist(db, pid, { artwork: path });
+    bumpLibrary();
+    void gcArtwork(db);
+  };
 
   const more = () => {
     if (!playlist) return;
@@ -73,12 +82,26 @@ export default function PlaylistScreen() {
               icon: 'add-circle-outline',
               onPress: () => router.push(`/pick/${pid}`),
             },
-        ...(!smart && list.length > 1
+        ...(canReorder
           ? [
               {
                 label: 'Reorder',
                 icon: 'reorder-three-outline' as const,
                 onPress: () => setReordering(true),
+              },
+            ]
+          : []),
+        {
+          label: 'Change cover',
+          icon: 'image-outline',
+          onPress: () => void pickArtworkImage().then((art) => art && setCover(art.path)),
+        },
+        ...(playlist.artwork
+          ? [
+              {
+                label: 'Use song covers',
+                icon: 'albums-outline' as const,
+                onPress: () => void setCover(null),
               },
             ]
           : []),
@@ -118,7 +141,18 @@ export default function PlaylistScreen() {
           rounded={20}
         />
       }
-      right={<IconButton name="ellipsis-horizontal" label="Playlist options" onPress={more} />}
+      right={
+        <View style={{ flexDirection: 'row' }}>
+          {canReorder && (
+            <IconButton
+              name="reorder-three-outline"
+              label="Edit song order"
+              onPress={() => setReordering(true)}
+            />
+          )}
+          <IconButton name="ellipsis-horizontal" label="Playlist options" onPress={more} />
+        </View>
+      }
       entryActions={(t) =>
         openTrackActions(t, smart ? {} : { playlistId: pid, entryId: (t as PlaylistEntry).entryId })
       }
@@ -173,6 +207,7 @@ function Reorder({ playlistId, onDone }: { playlistId: number; onDone: () => voi
         keyOf={(e) => String(e.entryId)}
         rowHeight={64}
         handleColor={colors.textTertiary}
+        rowColor={colors.bg}
         contentStyle={{ paddingBottom: pad }}
         onReorder={(from, to) => {
           const next = list.slice();
