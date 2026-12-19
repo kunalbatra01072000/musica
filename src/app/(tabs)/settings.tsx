@@ -131,19 +131,19 @@ function SmartSection() {
   }, []);
   const analysis = running
     ? `${Math.round((done / Math.max(1, total)) * 100)}%`
-    : pending
-      ? `${pending} new`
-      : total && done + failed >= total
-        ? 'Up to date'
-        : auto
-          ? 'Paused'
-          : 'Off';
+    : total && done + failed >= total
+      ? pending
+        ? `${pending} to review`
+        : 'Up to date'
+      : auto
+        ? 'Paused'
+        : 'Off';
   return (
     <Card>
       <Row
         icon="pricetags"
         color="#12A594"
-        title="Genre suggestions"
+        title="Detect genres"
         value={analysis}
         onPress={() => router.push('/suggestions')}
       />

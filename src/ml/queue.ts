@@ -2,7 +2,7 @@ import { AppState } from 'react-native';
 import { create } from 'zustand';
 
 import { openDb } from '../db/client';
-import { addSuggestions, analysisProgress, saveAnalysis, unanalyzedIds } from '../db/repos/analysis';
+import { addSuggestions, analysisProgress, autoApplyGenres, saveAnalysis, unanalyzedIds } from '../db/repos/analysis';
 import { getTracksByIds } from '../db/repos/library';
 import { getSetting, setSetting } from '../db/repos/settings';
 import { bumpLibrary } from '../store/library';
@@ -19,6 +19,10 @@ interface AnalysisState {
   current: string | null;
   /** True once the user has turned analysis on (new imports are then analysed too). */
   auto: boolean;
+  /** Songs without a genre get their strongest detected genre automatically. */
+  autoGenres: boolean;
+  /** Genres added automatically in this session (shown in Settings). */
+  genresAdded: number;
 }
 
 export const useAnalysis = create<AnalysisState>(() => ({
@@ -28,6 +32,8 @@ export const useAnalysis = create<AnalysisState>(() => ({
   total: 0,
   current: null,
   auto: false,
+  autoGenres: true,
+  genresAdded: 0,
 }));
 
 let stopRequested = false;
@@ -37,7 +43,22 @@ export async function refreshAnalysisProgress(): Promise<void> {
   const db = await openDb();
   const p = await analysisProgress(db);
   const auto = await getSetting(db, 'ml.auto', false);
-  useAnalysis.setState({ ...p, auto });
+  const autoGenres = await getSetting(db, 'ml.autoGenres', true);
+  useAnalysis.setState({ ...p, auto, autoGenres });
+}
+
+/** Turns automatic genres on or off; turning it on also tags songs analysed earlier. */
+export async function setAutoGenres(on: boolean): Promise<void> {
+  useAnalysis.setState({ autoGenres: on });
+  const db = await openDb();
+  await setSetting(db, 'ml.autoGenres', on);
+  if (!on) return;
+  const n = await autoApplyGenres(db);
+  if (n) {
+    useAnalysis.setState((s) => ({ genresAdded: s.genresAdded + n }));
+    bumpLibrary();
+    toast(`Added genres to ${n} song${n > 1 ? 's' : ''}`, 'pricetags');
+  }
 }
 
 /**
@@ -52,6 +73,11 @@ export function startAnalysis(retryFailed = false): void {
   loop = (async () => {
     const db = await openDb();
     await setSetting(db, 'ml.auto', true);
+    // Songs analysed before automatic genres existed (or while it was off).
+    if (await getSetting(db, 'ml.autoGenres', true)) {
+      const n = await autoApplyGenres(db);
+      if (n) useAnalysis.setState((s) => ({ genresAdded: s.genresAdded + n }));
+    }
     let sinceBump = 0;
     try {
       while (!stopRequested) {
@@ -67,7 +93,11 @@ export function startAnalysis(retryFailed = false): void {
         try {
           const r = await analyzeTrack(t);
           await saveAnalysis(db, id, r);
-          if (r.suggestions.length) await addSuggestions(db, id, r.suggestions);
+          if (r.suggestions.length) {
+            await addSuggestions(db, id, r.suggestions);
+            if (useAnalysis.getState().autoGenres && (await autoApplyGenres(db, [id])))
+              useAnalysis.setState((s) => ({ genresAdded: s.genresAdded + 1 }));
+          }
         } catch (e) {
           if (e instanceof ModelUnavailableError) {
             // Don't retry (and fail) on every launch; the user can start it again in Settings.

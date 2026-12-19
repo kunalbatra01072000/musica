@@ -2,6 +2,7 @@ import {
   acceptSuggestion,
   addSuggestions,
   analysisProgress,
+  autoApplyGenres,
   countPendingSuggestions,
   dismissSuggestion,
   loadCandidates,
@@ -164,6 +165,23 @@ describe('analysis store', () => {
     await addSuggestions(db, a, [{ name: 'Indie Rock', score: 0.7 }]);
     expect(await countPendingSuggestions(db)).toBe(0);
     await setTrackGenres(db, a, []);
+  });
+
+  it('adds the strongest genre only to songs that have none', async () => {
+    const db = await testDb();
+    const a = await addTrack(db, 'A', 'LP');
+    const b = await addTrack(db, 'B', 'LP');
+    await setTrackGenres(db, b, ['Jazz']);
+    // Main genre first; a style with the same score must not win the tie.
+    await addSuggestions(db, a, [{ name: 'Electronic', score: 0.7 }, { name: 'Synth-pop', score: 0.7 }]);
+    await addSuggestions(db, b, [{ name: 'Rock', score: 0.9 }]);
+
+    expect(await autoApplyGenres(db)).toBe(1);
+    expect((await trackGenres(db, a)).map((g) => g.name)).toEqual(['Electronic']);
+    expect((await trackGenres(db, b)).map((g) => g.name)).toEqual(['Jazz']);
+    // The finer style stays as an optional suggestion; running again changes nothing.
+    expect((await pendingSuggestions(db, a))[0]!.names.map((n) => n.name)).toEqual(['Synth-pop']);
+    expect(await autoApplyGenres(db)).toBe(0);
   });
 });
 

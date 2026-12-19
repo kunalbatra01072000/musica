@@ -176,6 +176,29 @@ export async function acceptSuggestion(db: Db, trackIds: number[], name: string)
 export const dismissSuggestion = (db: Db, trackIds: number[], name: string) =>
   setStatus(db, trackIds, name, 'dismissed');
 
+/**
+ * Gives songs that have no genre at all their strongest suggested genre (the main genre, e.g.
+ * "Electronic"; finer styles stay as suggestions). Songs you've tagged yourself are untouched.
+ * `trackIds` limits it to those songs. Returns how many songs got a genre.
+ */
+export async function autoApplyGenres(db: Db, trackIds?: number[]): Promise<number> {
+  const filter = trackIds?.length ? `AND s.track_id IN (${trackIds.map(() => '?').join(',')})` : '';
+  // Suggestions are stored main genres first, so rowid breaks score ties in their favour.
+  const rows = await db.all<{ trackId: number; name: string }>(
+    `SELECT s.track_id AS trackId, s.name FROM genre_suggestions s
+     WHERE s.status = 'pending' ${filter}
+       AND NOT EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = s.track_id)
+       AND s.rowid = (SELECT s2.rowid FROM genre_suggestions s2
+         WHERE s2.track_id = s.track_id AND s2.status = 'pending'
+         ORDER BY s2.score DESC, s2.rowid ASC LIMIT 1)`,
+    trackIds ?? [],
+  );
+  const byName = new Map<string, number[]>();
+  for (const r of rows) byName.set(r.name, [...(byName.get(r.name) ?? []), r.trackId]);
+  for (const [name, ids] of byName) await acceptSuggestion(db, ids, name);
+  return rows.length;
+}
+
 async function setStatus(db: Db, trackIds: number[], name: string, status: 'accepted' | 'dismissed') {
   await db.tx(async () => {
     for (const id of trackIds)

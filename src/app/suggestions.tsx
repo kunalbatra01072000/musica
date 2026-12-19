@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 
 import { openDb } from '@/db/client';
@@ -13,7 +13,13 @@ import {
 } from '@/db/repos/analysis';
 import { useQuery } from '@/hooks/useQuery';
 import { analysisAvailable } from '@/ml/analyzer';
-import { refreshAnalysisProgress, startAnalysis, stopAnalysis, useAnalysis } from '@/ml/queue';
+import {
+  refreshAnalysisProgress,
+  setAutoGenres,
+  startAnalysis,
+  stopAnalysis,
+  useAnalysis,
+} from '@/ml/queue';
 import { refreshQueue } from '@/player/engine';
 import { bumpLibrary } from '@/store/library';
 import { toast } from '@/store/toast';
@@ -37,7 +43,7 @@ async function dismiss(ids: number[], name: string) {
 
 export function AnalysisCard() {
   const { colors } = useTheme();
-  const { running, done, failed, total, current } = useAnalysis();
+  const { running, done, failed, total, current, autoGenres, genresAdded } = useAnalysis();
   useEffect(() => {
     void refreshAnalysisProgress();
   }, []);
@@ -63,18 +69,18 @@ export function AnalysisCard() {
               ? 'Listening to your music…'
               : complete
                 ? done
-                  ? 'Library analysed'
+                  ? 'All songs listened to'
                   : 'Couldn’t analyse your music'
-                : 'Analyse your music'}
+                : 'Detect genres'}
           </Txt>
-          <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+          <Txt variant="subhead" tone="secondary" numberOfLines={2}>
             {running && current
               ? current
               : complete
                 ? done
-                  ? 'New songs are analysed as you add them'
+                  ? 'New songs are listened to as you add them'
                   : 'Try again, or re-import the files'
-                : 'On this phone, nothing is uploaded'}
+                : 'musica listens to each song on this phone. Nothing is uploaded.'}
           </Txt>
         </View>
         {(!complete || failed > 0 || running) && (
@@ -94,9 +100,30 @@ export function AnalysisCard() {
           <Txt variant="caption" tone="tertiary" style={{ letterSpacing: 0 }}>
             {done.toLocaleString()} of {plural(total, 'song')}
             {failed ? ` · ${failed.toLocaleString()} couldn’t be read` : ''}
+            {genresAdded ? ` · genres added to ${plural(genresAdded, 'song')}` : ''}
           </Txt>
         </View>
       )}
+      <View style={[styles.row, styles.autoRow, { borderTopColor: colors.separator }]}>
+        <View style={{ flex: 1 }}>
+          <Txt variant="callout" style={{ fontWeight: '600' }}>
+            Add genres automatically
+          </Txt>
+          <Txt variant="subhead" tone="secondary">
+            Songs without a genre get the one heard. Songs you’ve tagged stay as they are.
+          </Txt>
+        </View>
+        <Switch
+          value={autoGenres}
+          onValueChange={(v) => {
+            haptic.tap();
+            void setAutoGenres(v);
+          }}
+          trackColor={{ true: colors.accent }}
+          thumbColor="#FFFFFF"
+          accessibilityLabel="Add genres automatically"
+        />
+      </View>
     </Card>
   );
 }
@@ -177,7 +204,10 @@ export default function Suggestions() {
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: pad }} showsVerticalScrollIndicator={false}>
-      <PageHeader title="Genre suggestions" subtitle="Heard on your phone. Tap to add, × to skip." />
+      <PageHeader
+        title="Genres"
+        subtitle="Detected on your phone. Extra suggestions below: tap to add, × to skip."
+      />
       <View style={styles.body}>
         <AnalysisCard />
         {!!groups?.length && (
@@ -202,6 +232,7 @@ const styles = StyleSheet.create({
   card: { padding: space.lg, gap: space.md },
   group: { padding: space.lg, gap: space.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  autoRow: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: space.md },
   icon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   track: { height: 6, borderRadius: 3, overflow: 'hidden' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
