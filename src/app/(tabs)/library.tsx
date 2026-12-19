@@ -134,7 +134,7 @@ export default function Library() {
             {(tab === 'songs' || tab === 'albums') && (
               <IconButton name="swap-vertical" label="Sort" filled onPress={openSort} />
             )}
-            <IconButton name="add" label="Import music" filled onPress={openImportSheet} />
+            <IconButton name="add" label="Import music" filled onPress={() => openImportSheet()} />
           </>
         }
       />
@@ -198,7 +198,7 @@ function Songs() {
       <EmptyState
         icon="musical-notes"
         title="No songs yet"
-        action={{ label: 'Import', onPress: openImportSheet }}
+        action={{ label: 'Import', onPress: () => openImportSheet() }}
         style={{ marginTop: 60 }}
       />
     );

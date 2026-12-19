@@ -6,7 +6,7 @@ import { useQuery } from '@/hooks/useQuery';
 import { backdrop, type Palette } from '@/lib/color';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius } from '@/theme/tokens';
-import { openAlbumActions } from '@/ui/actions';
+import { openAlbumActions, openImportSheet } from '@/ui/actions';
 import { Artwork, EmptyState, fmtDuration, IconButton, plural } from '@/ui/primitives';
 import { CollectionScreen } from '@/ui/Screen';
 
@@ -64,6 +64,13 @@ export default function AlbumScreen() {
       right={
         album && (
           <View style={{ flexDirection: 'row' }}>
+            <IconButton
+              name="add"
+              label="Add music to this album"
+              onPress={() =>
+                openImportSheet({ kind: 'album', albumId: album.id, name: album.title })
+              }
+            />
             <IconButton
               name="create-outline"
               label="Edit album"

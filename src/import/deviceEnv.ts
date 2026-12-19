@@ -3,11 +3,14 @@ import { File, Paths } from 'expo-file-system';
 import { openDb } from '../db/client';
 import { deleteQuietly, MUSIC, relPath, stagingDir, uuid } from '../lib/paths';
 import { openSource, storeArtwork } from '../lib/device';
+import type { ImportDestination } from './destination';
 import type { ImportEnv, ImportItem } from './pipeline';
 
 export interface DeviceImportItem extends ImportItem {
   /** Source is a temporary copy we own (picker cache, iOS Inbox) — move instead of copy. */
   temporary?: boolean;
+  /** Album, artist or playlist the song should land in. */
+  dest?: ImportDestination;
 }
 
 export async function deviceEnv(): Promise<ImportEnv> {

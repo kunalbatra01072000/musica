@@ -38,6 +38,7 @@ import {
 } from '../db/repos/playlists';
 import { getSetting, setSetting } from '../db/repos/settings';
 import { migrate, SCHEMA_VERSION } from '../db/migrations';
+import { placeImported } from '../import/destination';
 import { importOne, type ImportEnv, metaFromFilename } from '../import/pipeline';
 import { moveAlbumSong } from '../lib/albumOrder';
 import { rankAlbums } from '../lib/albumTargets';
@@ -439,5 +440,36 @@ describe('album suggestions', () => {
     expect(rankAlbums(albums, [track]).map((a) => a.id)).toEqual([2, 1, 4]);
     // Songs from different albums: nothing is skipped.
     expect(rankAlbums(albums, [track, { ...track, albumId: 4 }])).toHaveLength(4);
+  });
+});
+
+describe('import destinations', () => {
+  it('places imported songs into an album, an artist or a playlist', async () => {
+    const { db, env, outcomes } = await seed();
+    const lost = outcomes[6] as { status: 'added'; trackId: number };
+    const [, second] = await listAlbums(db);
+
+    // Album: the song joins it; an album without a cover adopts the song's.
+    expect(await placeImported(db, lost.trackId, { kind: 'album', albumId: second!.id, name: 'Second' })).toBe(true);
+    expect((await getTrack(db, lost.trackId))!.album).toBe('Second');
+    await placeImported(db, (outcomes[0] as { trackId: number }).trackId, { kind: 'album', albumId: second!.id, name: 'Second' });
+    expect((await getAlbum(db, second!.id))!.artwork).toBe('artwork/0.jpg');
+
+    // Artist: the song takes the artist.
+    const bandB = (await listArtists(db)).find((a) => a.name === 'Band B')!;
+    await placeImported(db, lost.trackId, { kind: 'artist', artistId: bandB.id, name: 'Band B' });
+    expect((await getTrack(db, lost.trackId))!.artist).toBe('Band B');
+
+    // Playlist: a re-imported duplicate is added once.
+    const pid = await createPlaylist(db, 'Mix', 'manual');
+    const dup = await importOne(env, { uri: 'dup.mp3', name: 'dup.mp3' });
+    expect(dup).toMatchObject({ status: 'duplicate', trackId: (outcomes[0] as { trackId: number }).trackId });
+    const dest = { kind: 'playlist' as const, playlistId: pid, name: 'Mix' };
+    await placeImported(db, (dup as { trackId: number }).trackId, dest);
+    await placeImported(db, (dup as { trackId: number }).trackId, dest);
+    expect(await manualEntries(db, pid)).toHaveLength(1);
+
+    // Gone destinations are reported.
+    expect(await placeImported(db, lost.trackId, { kind: 'album', albumId: 9999, name: 'x' })).toBe(false);
   });
 });

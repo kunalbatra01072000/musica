@@ -17,7 +17,7 @@ import { gcArtwork } from '@/lib/maintenance';
 import { bumpLibrary } from '@/store/library';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
-import { openTrackActions } from '@/ui/actions';
+import { openImportSheet, openTrackActions } from '@/ui/actions';
 import { pickArtworkImage } from '@/ui/artworkPicker';
 import { confirmDeletePlaylist, renamePlaylistFlow } from '@/ui/playlistActions';
 import {
@@ -143,6 +143,21 @@ export default function PlaylistScreen() {
       }
       right={
         <View style={{ flexDirection: 'row' }}>
+          {!smart && playlist && (
+            <IconButton
+              name="add"
+              label="Add music to this playlist"
+              onPress={() =>
+                openImportSheet({ kind: 'playlist', playlistId: pid, name: playlist.name }, [
+                  {
+                    label: 'Add from library',
+                    icon: 'library-outline',
+                    onPress: () => router.push(`/pick/${pid}`),
+                  },
+                ])
+              }
+            />
+          )}
           {canReorder && (
             <IconButton
               name="reorder-three-outline"

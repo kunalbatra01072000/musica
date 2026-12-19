@@ -12,7 +12,7 @@ import { useCurrentTrack, usePlayer } from '@/player/store';
 import { bumpLibrary } from '@/store/library';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
-import { openAlbumActions, openTrackActions } from '@/ui/actions';
+import { openAlbumActions, openImportSheet, openTrackActions } from '@/ui/actions';
 import { DragToAlbum, useAlbumDrag } from '@/ui/albumDrag';
 import { pickArtworkImage } from '@/ui/artworkPicker';
 import { AlbumTile, TrackItem } from '@/ui/items';
@@ -165,11 +165,22 @@ export default function ArtistScreen() {
         title={name}
         visible={scrolled}
         right={
-          <IconButton
-            name="shuffle"
-            label="Shuffle"
-            onPress={() => void playTracks(all, 0, { shuffle: true, context: name })}
-          />
+          <View style={{ flexDirection: 'row' }}>
+            {artist && (
+              <IconButton
+                name="add"
+                label="Add music by this artist"
+                onPress={() =>
+                  openImportSheet({ kind: 'artist', artistId: artist.id, name: artist.name })
+                }
+              />
+            )}
+            <IconButton
+              name="shuffle"
+              label="Shuffle"
+              onPress={() => void playTracks(all, 0, { shuffle: true, context: name })}
+            />
+          </View>
         }
       />
     </View>
