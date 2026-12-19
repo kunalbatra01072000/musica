@@ -73,16 +73,15 @@ function Shell() {
     };
   }, [isDark, colors]);
 
+  // Page-sheet modals: iOS formSheets don't lay content out below a native header.
   const modal = {
-    presentation: Platform.OS === 'ios' ? ('formSheet' as const) : ('modal' as const),
+    presentation: 'modal' as const,
     headerShown: true,
     headerShadowVisible: false,
     headerStyle: { backgroundColor: colors.elevated },
     contentStyle: { backgroundColor: colors.elevated },
     headerTintColor: colors.accent,
     headerTitleStyle: { color: colors.text },
-    sheetGrabberVisible: true,
-    sheetAllowedDetents: [1],
   };
 
   return (

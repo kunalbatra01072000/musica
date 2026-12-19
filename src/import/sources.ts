@@ -48,7 +48,8 @@ export const isLyricsName = (name: string) => ['lrc', 'txt'].includes(extOf(name
 
 export async function pickAudioFiles(): Promise<void> {
   const res = await DocumentPicker.getDocumentAsync({
-    type: Platform.OS === 'ios' ? ['public.audio', 'org.xiph.flac'] : ['audio/*'],
+    // expo-document-picker takes MIME types (it maps them to UTTypes on iOS).
+    type: Platform.OS === 'ios' ? ['audio/*', 'audio/flac'] : ['audio/*'],
     multiple: true,
     copyToCacheDirectory: true,
   });

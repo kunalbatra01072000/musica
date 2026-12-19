@@ -107,18 +107,34 @@ export function SheetHost() {
   const y = useSharedValue(height);
   const backdrop = useSharedValue(0);
   const pending = useRef<(() => void) | null>(null);
+  const afterDismiss = useRef<(() => void) | null>(null);
+  // iOS: keeps the (hidden) Modal mounted until it reports onDismiss.
+  const [lingering, setLingering] = useState(false);
 
   useEffect(() => {
     useHosts.setState((s) => ({ ids: [...s.ids, hostId] }));
     return () => useHosts.setState((s) => ({ ids: s.ids.filter((x) => x !== hostId) }));
   }, [hostId]);
 
+  const runAfterDismiss = useCallback(() => {
+    setLingering(false);
+    const fn = afterDismiss.current;
+    afterDismiss.current = null;
+    fn?.();
+  }, []);
+
   const finishClose = useCallback(() => {
     setVisible(null);
     const fn = pending.current;
     pending.current = null;
-    fn?.();
-  }, []);
+    if (!fn) return;
+    if (Platform.OS !== 'ios') return fn();
+    // iOS can't present pickers, alerts or share sheets while this modal is still dismissing:
+    // run the action from onDismiss (with a fallback in case it never fires).
+    afterDismiss.current = fn;
+    setLingering(true);
+    setTimeout(runAfterDismiss, 800);
+  }, [runAfterDismiss]);
 
   // Drive open/close animations from store changes (outside of render/effects).
   useEffect(
@@ -172,53 +188,56 @@ export function SheetHost() {
   const panelStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }));
   const backdropStyle = useAnimatedStyle(() => ({ opacity: backdrop.get() }));
 
-  if (!visible) return null;
+  if (!visible && !lingering) return null;
 
   return (
     <Modal
       transparent
-      visible
+      visible={!!visible}
+      onDismiss={runAfterDismiss}
       animationType="none"
       statusBarTranslucent
       navigationBarTranslucent
       onRequestClose={() => close()}
     >
       {/* Modals are separate native windows on Android: gestures need their own root. */}
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        <Animated.View
-          style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }, backdropStyle]}
-        >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => close()}
-            accessibilityLabel="Close"
-          />
-        </Animated.View>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.anchor}
-          pointerEvents="box-none"
-        >
+      {visible && (
+        <GestureHandlerRootView style={{ flex: 1 }}>
           <Animated.View
-            style={[
-              styles.panel,
-              {
-                backgroundColor: colors.elevated,
-                paddingBottom: insets.bottom + space.md,
-                maxHeight: height * 0.85,
-              },
-              panelStyle,
-            ]}
+            style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }, backdropStyle]}
           >
-            <GestureDetector gesture={pan}>
-              <View style={styles.grabArea}>
-                <View style={[styles.grabber, { backgroundColor: colors.fillStrong }]} />
-              </View>
-            </GestureDetector>
-            <SheetBody content={visible} close={close} />
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => close()}
+              accessibilityLabel="Close"
+            />
           </Animated.View>
-        </KeyboardAvoidingView>
-      </GestureHandlerRootView>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.anchor}
+            pointerEvents="box-none"
+          >
+            <Animated.View
+              style={[
+                styles.panel,
+                {
+                  backgroundColor: colors.elevated,
+                  paddingBottom: insets.bottom + space.md,
+                  maxHeight: height * 0.85,
+                },
+                panelStyle,
+              ]}
+            >
+              <GestureDetector gesture={pan}>
+                <View style={styles.grabArea}>
+                  <View style={[styles.grabber, { backgroundColor: colors.fillStrong }]} />
+                </View>
+              </GestureDetector>
+              <SheetBody content={visible} close={close} />
+            </Animated.View>
+          </KeyboardAvoidingView>
+        </GestureHandlerRootView>
+      )}
     </Modal>
   );
 }

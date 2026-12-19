@@ -75,6 +75,9 @@ export function SwipeRow({
     },
   });
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  // Backgrounds only show while swiping, so translucent press highlights stay neutral.
+  const leftBgStyle = useAnimatedStyle(() => ({ opacity: x.get() > 0 ? 1 : 0 }));
+  const rightBgStyle = useAnimatedStyle(() => ({ opacity: x.get() < 0 ? 1 : 0 }));
   const leftStyle = useAnimatedStyle(() => ({
     opacity: interpolate(x.value, [0, 30, SWIPE], [0, 0.6, 1], 'clamp'),
     transform: [{ scale: interpolate(x.value, [0, SWIPE], [0.6, 1], 'clamp') }],
@@ -87,22 +90,30 @@ export function SwipeRow({
     <View>
       <View style={StyleSheet.absoluteFill}>
         {left && (
-          <View
-            style={[styles.swipeBg, { backgroundColor: left.color, justifyContent: 'flex-start' }]}
+          <Animated.View
+            style={[
+              styles.swipeBg,
+              { backgroundColor: left.color, justifyContent: 'flex-start' },
+              leftBgStyle,
+            ]}
           >
             <Animated.View style={leftStyle}>
               <Ionicons name={left.icon} size={22} color="#fff" />
             </Animated.View>
-          </View>
+          </Animated.View>
         )}
         {right && (
-          <View
-            style={[styles.swipeBg, { backgroundColor: right.color, justifyContent: 'flex-end' }]}
+          <Animated.View
+            style={[
+              styles.swipeBg,
+              { backgroundColor: right.color, justifyContent: 'flex-end' },
+              rightBgStyle,
+            ]}
           >
             <Animated.View style={rightStyle}>
               <Ionicons name={right.icon} size={22} color="#fff" />
             </Animated.View>
-          </View>
+          </Animated.View>
         )}
       </View>
       <GestureDetector gesture={pan}>

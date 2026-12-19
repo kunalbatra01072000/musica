@@ -1,3 +1,4 @@
+import * as ImagePicker from 'expo-image-picker';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -6,6 +7,7 @@ import { openDb } from '@/db/client';
 import {
   getTracksByIds,
   resetTracks,
+  setTrackArtwork,
   trackGenres,
   type TrackPatch,
   type TrackRow,
@@ -13,12 +15,14 @@ import {
 } from '@/db/repos/library';
 import { getLyrics, removeLyrics } from '@/db/repos/lyrics';
 import { attachLyrics } from '@/import/sources';
+import { storeArtwork } from '@/lib/device';
+import { gcArtwork } from '@/lib/maintenance';
 import { refreshQueue } from '@/player/engine';
 import { bumpLibrary } from '@/store/library';
 import { toast } from '@/store/toast';
-import { layout, space } from '@/theme/tokens';
+import { layout, radius, space } from '@/theme/tokens';
 import { Field, FieldRow } from '@/ui/Field';
-import { Artwork, Button, Card, IconButton, plural, Txt } from '@/ui/primitives';
+import { Artwork, Button, Card, IconButton, plural, PressableScale, Txt } from '@/ui/primitives';
 import { confirm, SheetHost } from '@/ui/sheets';
 
 type Form = Record<
@@ -61,12 +65,17 @@ export default function EditTrack() {
   const [form, setForm] = useState<Form>(EMPTY);
   const [lyrics, setLyrics] = useState<'synced' | 'plain' | 'none'>('none');
   const [saving, setSaving] = useState(false);
+  const [artwork, setArtwork] = useState<string | null>(null);
+  const [ownArt, setOwnArt] = useState(false);
+  const [artBusy, setArtBusy] = useState(false);
 
   useEffect(() => {
     void (async () => {
       const db = await openDb();
       const rows = await getTracksByIds(db, ids);
       setTracks(rows);
+      setArtwork(same(rows.map((r) => r.artwork)) ?? null);
+      setOwnArt(rows.some((r) => r.ownArtwork));
       const genreLists = await Promise.all(
         rows.map((r) => trackGenres(db, r.id).then((g) => g.map((x) => x.name).join(', '))),
       );
@@ -96,6 +105,42 @@ export default function EditTrack() {
 
   const set = (k: keyof Form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
   const changed = (k: keyof Form) => form[k] !== initial[k];
+
+  const artworkChanged = async (db: Awaited<ReturnType<typeof openDb>>) => {
+    const rows = await getTracksByIds(db, ids);
+    setArtwork(same(rows.map((r) => r.artwork)) ?? null);
+    setOwnArt(rows.some((r) => r.ownArtwork));
+    bumpLibrary();
+    void refreshQueue();
+    void gcArtwork(db);
+  };
+
+  const pickArtwork = async () => {
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 1,
+    });
+    if (res.canceled || !res.assets[0]) return;
+    setArtBusy(true);
+    try {
+      const db = await openDb();
+      const art = await storeArtwork({ uri: res.assets[0].uri });
+      await setTrackArtwork(db, ids, art.path, art.palette);
+      await artworkChanged(db);
+    } catch {
+      toast("Couldn't use that image", 'alert-circle');
+    } finally {
+      setArtBusy(false);
+    }
+  };
+
+  const revertToAlbumArtwork = async () => {
+    const db = await openDb();
+    await setTrackArtwork(db, ids, null, null);
+    await artworkChanged(db);
+  };
 
   const save = async () => {
     const patch: TrackPatch = {};
@@ -132,7 +177,9 @@ export default function EditTrack() {
       confirm: 'Reset',
       destructive: true,
       onConfirm: async () => {
-        await resetTracks(await openDb(), ids);
+        const db = await openDb();
+        await resetTracks(db, ids);
+        void gcArtwork(db);
         bumpLibrary();
         await refreshQueue();
         toast('Reset to original', 'refresh');
@@ -159,18 +206,52 @@ export default function EditTrack() {
           ),
         }}
       />
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        {first && !bulk && (
+      <ScrollView
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+        contentInsetAdjustmentBehavior="automatic"
+      >
+        {first && (
           <View style={styles.head}>
-            <Artwork uri={first.artwork} size={64} seed={first.album ?? first.title} />
-            <View style={{ flex: 1 }}>
-              <Txt variant="headline" numberOfLines={1}>
-                {first.title}
-              </Txt>
-              <Txt variant="subhead" tone="secondary">
-                {first.format.toUpperCase()}
-                {first.bitrate ? ` · ${first.bitrate} kbps` : ''}
-              </Txt>
+            <PressableScale
+              onPress={() => void pickArtwork()}
+              accessibilityLabel={bulk ? 'Change artwork for these songs' : 'Change song artwork'}
+            >
+              <Artwork
+                uri={artwork}
+                size={96}
+                seed={first.album ?? first.title}
+                rounded={radius.lg}
+              />
+              <View style={styles.badge}>
+                <Txt variant="subhead" tone="white" style={{ fontWeight: '700', fontSize: 12 }}>
+                  {artBusy ? 'Savingâ€¦' : 'Change'}
+                </Txt>
+              </View>
+            </PressableScale>
+            <View style={{ flex: 1, gap: space.xs }}>
+              {bulk ? (
+                <Txt variant="headline">{plural(ids.length, 'song')}</Txt>
+              ) : (
+                <>
+                  <Txt variant="headline" numberOfLines={2}>
+                    {first.title}
+                  </Txt>
+                  <Txt variant="subhead" tone="secondary">
+                    {first.format.toUpperCase()}
+                    {first.bitrate ? ` Â· ${first.bitrate} kbps` : ''}
+                  </Txt>
+                </>
+              )}
+              {ownArt && (
+                <Button
+                  title="Use album artwork"
+                  kind="ghost"
+                  icon="disc-outline"
+                  onPress={() => void revertToAlbumArtwork()}
+                  style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }}
+                />
+              )}
             </View>
           </View>
         )}
@@ -281,6 +362,15 @@ export default function EditTrack() {
 
 const styles = StyleSheet.create({
   body: { padding: layout.gutter, gap: space.lg, paddingBottom: 60 },
-  head: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginBottom: space.xs },
+  head: { flexDirection: 'row', alignItems: 'center', gap: space.lg, marginBottom: space.xs },
+  badge: {
+    position: 'absolute',
+    bottom: 6,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+  },
   lyrics: { flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.lg },
 });

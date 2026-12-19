@@ -156,6 +156,11 @@ export const MIGRATIONS: string[] = [
     WHERE rowid IN (SELECT track_id FROM track_genres WHERE genre_id = NEW.id);
   END;
   `,
+  // Per-song artwork that overrides the album's (NULL = use the album artwork).
+  `
+  ALTER TABLE tracks ADD COLUMN artwork_path TEXT;
+  ALTER TABLE tracks ADD COLUMN palette TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
