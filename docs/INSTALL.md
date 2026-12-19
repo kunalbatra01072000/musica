@@ -120,6 +120,21 @@ Leave musica running in the background. A force-quit app can't be resumed from t
 
 Free-Apple-ID sideloading can't carry that entitlement, so it isn't built in.
 
+## Siri
+
+musica adds Siri phrases through **App Shortcuts** (App Intents), which need no entitlement, so they work with a free Apple ID:
+
+- "Hey Siri, **play** *Wildfire* **in musica**": any song, album, artist or playlist by name. A song plays within its album.
+- "Hey Siri, **shuffle musica**" or "**play music in musica**": shuffles everything.
+- "Hey Siri, **search musica**": Siri asks "What should I play?" and plays the best match.
+
+Notes:
+- Open musica once after installing so Siri learns your library's names. They refresh each time musica goes to the background.
+- musica comes to the foreground to start playing, so the phone has to be unlocked.
+- Siri's "pause", "next" and "previous" work any time, through Now Playing.
+- The same commands appear in the **Shortcuts** app (search "musica") for automations and the Action button.
+- If Siri doesn't recognise a name, say it as it appears in musica, or use "search musica".
+
 ## Wi‑Fi transfer
 
 Add music from a PC without cables: **Settings → Wi‑Fi transfer** (or **Import → From a computer (Wi‑Fi)**).

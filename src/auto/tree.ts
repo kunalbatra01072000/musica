@@ -3,6 +3,7 @@ import {
   artistTracks,
   getAlbum,
   getArtist,
+  getTrack,
   listAlbums,
   listArtists,
   listTracks,
@@ -255,6 +256,26 @@ export async function resolvePlay(
           );
   }
   return { tracks, index: start, shuffle: !!shuffle && index === undefined, context: name };
+}
+
+/** Siri (plugins/ios/MusicaSiri.swift): a list ID or song:<trackId>, or a spoken search. */
+export async function resolveSiri(
+  db: Db,
+  cmd: { action?: string; id?: string; query?: string },
+): Promise<PlayRequest | null> {
+  if (cmd.action === 'search') return resolveVoice(db, cmd.query ?? '');
+  const id = cmd.id ?? 'shuffle';
+  if (id.startsWith('song:')) {
+    // A song plays within its album, starting from that song.
+    const t = await getTrack(db, num(id.slice(5)));
+    if (!t) return null;
+    const album = t.albumId ? await albumTracks(db, t.albumId) : [];
+    const index = album.findIndex((x) => x.id === t.id);
+    return index >= 0
+      ? { tracks: album, index, shuffle: false, context: t.album ?? t.title }
+      : { tracks: [t], index: 0, shuffle: false, context: t.title };
+  }
+  return resolvePlay(db, id);
 }
 
 /** Voice search ("play X"): exact album/artist, else matching songs; empty query → shuffle all. */

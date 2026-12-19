@@ -2,6 +2,8 @@ import { type NativeModule, requireOptionalNativeModule } from 'expo';
 
 type Events = {
   onUpload(e: { name: string; uri: string; size: number }): void;
+  /** iOS: Siri ran a musica shortcut; call takeSiriCommand(). */
+  onSiri(): void;
 };
 
 declare class MusicaMediaModule extends NativeModule<Events> {
@@ -20,6 +22,8 @@ declare class MusicaMediaModule extends NativeModule<Events> {
   startServer(port: number, dir: string, page: string): Promise<{ ip?: string | null; port: number }>;
   stopServer(): void;
   setKeepAwake(on: boolean): void;
+  /** iOS only: the pending Siri command (and clears it), or null. */
+  takeSiriCommand?(): Record<string, string> | null;
 }
 
 /** modules/musica-media. Null in Jest and in builds made before the module existed. */

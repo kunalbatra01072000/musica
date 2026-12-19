@@ -13,11 +13,29 @@ internal final class DecodeException: GenericException<String> {
 /// Audio decoding for on-device analysis, plus the Wi-Fi transfer server. See src/native/media.ts.
 public class MusicaMediaModule: Module {
   private var server: TransferServer?
+  private var siriObserver: NSObjectProtocol?
 
   public func definition() -> ModuleDefinition {
     Name("MusicaMedia")
 
-    Events("onUpload")
+    Events("onUpload", "onSiri")
+
+    // Siri & Shortcuts (MusicaSiri.swift in the app target) store a pending command and post this
+    // notification; JS then takes the command. Constants must match MusicaSiri.swift.
+    OnCreate {
+      self.siriObserver = NotificationCenter.default.addObserver(
+        forName: Notification.Name("MusicaSiriCommand"), object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.sendEvent("onSiri", [:])
+      }
+    }
+
+    Function("takeSiriCommand") { () -> [String: String]? in
+      let key = "musica.siri.pending"
+      guard let cmd = UserDefaults.standard.dictionary(forKey: key) as? [String: String] else { return nil }
+      UserDefaults.standard.removeObject(forKey: key)
+      return cmd
+    }
 
     AsyncFunction("decodePcm") { (uri: String, outPath: String, start: Double, duration: Double, format: String) throws -> Double in
       do {
@@ -57,6 +75,8 @@ public class MusicaMediaModule: Module {
     OnDestroy {
       self.server?.stop()
       self.server = nil
+      if let o = self.siriObserver { NotificationCenter.default.removeObserver(o) }
+      self.siriObserver = nil
     }
   }
 }

@@ -21,6 +21,7 @@ import { layout, space } from '@/theme/tokens';
 import { AlbumDropLayer } from '@/ui/albumDrag';
 import { SheetHost } from '@/ui/sheets';
 import { ToastHost } from '@/ui/ToastHost';
+import { startSiri } from '@/siri';
 
 void SplashScreen.preventAutoHideAsync();
 SplashScreen.setOptions({ fade: true, duration: 250 });
@@ -39,6 +40,7 @@ export default function RootLayout() {
         void loadOnline().catch(() => {});
         // Resume on-device analysis if the user turned it on.
         void analyzeNewTracks().catch(() => {});
+        startSiri();
       } finally {
         setReady(true);
         void SplashScreen.hideAsync();

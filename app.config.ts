@@ -140,6 +140,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-font',
     'react-native-fast-tflite',
     ['./plugins/withMusicaWidgets', WIDGETS_PLUGIN],
+    './plugins/withMusicaSiri',
   ],
   extra: { ...config.extra, iosWidget: IOS_WIDGET },
 });

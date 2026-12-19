@@ -1,8 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import {
   childrenOf,
   itemFor,
   parseId,
   resolvePlay,
+  resolveSiri,
   resolveVoice,
   searchItems,
   trackChildId,
@@ -140,5 +144,43 @@ describe('auto browse tree', () => {
     expect((await resolveVoice(db, 'band b'))!.context).toBe('Band B');
     expect((await resolveVoice(db, ''))!.shuffle).toBe(true);
     expect(await resolveVoice(db, 'zzz')).toBeNull();
+  });
+
+  it('resolves Siri commands', async () => {
+    const { db, a2, b1 } = await seed();
+    // A song plays within its album, starting at that song.
+    const song = await resolveSiri(db, { action: 'play', id: `song:${a2.id}` });
+    expect(song).toMatchObject({ context: 'Alpha', index: 1, shuffle: false });
+    expect(song!.tracks.map((t) => t.title)).toEqual(['First', 'Second']);
+    expect((await resolveSiri(db, { action: 'play', id: `album:${b1.albumId}` }))!.context).toBe('Beta');
+    expect((await resolveSiri(db, { action: 'play', id: 'shuffle' }))!.shuffle).toBe(true);
+    expect((await resolveSiri(db, { action: 'search', query: 'ocean' }))!.tracks[0]!.title).toBe(
+      'Ocean | Waves',
+    );
+    expect(await resolveSiri(db, { action: 'play', id: 'song:999' })).toBeNull();
+  });
+
+  it("lists what Siri can play with the Swift side's SQL", async () => {
+    const { db, a1 } = await seed();
+    await createPlaylist(db, 'Road Trip', 'manual');
+    const swift = readFileSync(join(__dirname, '../../plugins/ios/MusicaSiri.swift'), 'utf8');
+    const all = /static let all = """\r?\n([\s\S]*?)\r?\n\s*"""/.exec(swift)![1]!;
+    const rows = await db.all<{ id: string; name: string; kind: string }>(
+      `SELECT id, name, kind FROM (${all}) ORDER BY rank, name COLLATE NOCASE`,
+    );
+    expect(rows.map((r) => `${r.kind}:${r.name}`)).toEqual([
+      'Playlist:Road Trip',
+      'Album:Alpha',
+      'Album:Beta',
+      'Artist:Band A',
+      'Artist:Band B',
+      'Song:First',
+      'Song:Ocean | Waves',
+      'Song:Second',
+    ]);
+    // Every ID resolves to something playable.
+    for (const r of rows.filter((x) => x.kind !== 'Playlist'))
+      expect(await resolveSiri(db, { action: 'play', id: r.id })).not.toBeNull();
+    expect(rows.find((r) => r.name === 'First')!.id).toBe(`song:${a1.id}`);
   });
 });
