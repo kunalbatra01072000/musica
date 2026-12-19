@@ -11,6 +11,10 @@ on:
         type: choice
         options: [release, development]
         default: release
+      ios_widget:
+        description: Experimental home-screen widget (adds an App Group + second App ID; may not sign with a free Apple ID)
+        type: boolean
+        default: false
 
 concurrency:
   group: ios-${{ github.ref }}-${{ inputs.variant }}
@@ -23,6 +27,7 @@ jobs:
     env:
       APP_VARIANT: ${{ inputs.variant }}
       MUSICA_BUNDLE_ID: ${{ vars.MUSICA_BUNDLE_ID }}
+      MUSICA_IOS_WIDGET: ${{ inputs.ios_widget && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -51,7 +56,7 @@ jobs:
           path: |
             ios/Pods
             ~/Library/Caches/CocoaPods
-          key: pods-${{ runner.os }}-${{ inputs.variant }}-${{ hashFiles('package-lock.json') }}
+          key: pods-${{ runner.os }}-${{ inputs.variant }}-widget${{ inputs.ios_widget }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install pods
         run: cd ios && pod install

@@ -120,6 +120,28 @@ Leave musica running in the background. A force-quit app can't be resumed from t
 
 Free-Apple-ID sideloading can't carry that entitlement, so it isn't built in.
 
+## Wi‑Fi transfer
+
+Add music from a PC without cables: **Settings → Wi‑Fi transfer** (or **Import → From a computer (Wi‑Fi)**).
+
+1. Connect the phone and the PC to the same Wi‑Fi network.
+2. Open the address shown on the phone (for example `http://192.168.1.23:8080`) in any PC browser.
+3. Drag songs and `.lrc` files onto the page. They're imported as they arrive.
+
+Keep musica open while transferring; the screen stays on until you leave the page. There's no password, so only use it on networks you trust. To test on the emulator, run `adb forward tcp:8080 tcp:8080` and open `http://localhost:8080`.
+
+## Home-screen widget
+
+**Android:** long-press the home screen → **Widgets** → **musica** → **Now Playing**. It shows the current song with play/pause and skip, and a tap opens the app.
+
+**iOS (experimental, off by default):** iOS widgets need an App Group and a second App ID for the widget extension. A free Apple ID might not allow that, and your 3-app sideload limit counts App IDs. To try it, run the iOS workflow with **ios_widget** checked, then sideload that IPA. If Sideloadly fails to sign it, go back to a normal build. Your library is safe because the main bundle ID doesn't change.
+
+## On-device models
+
+- **Genre suggestions** use the Discogs-EffNet model bundled with the app (9 MB, `assets/models/`). Analysis runs only while the app is open; check its progress in **Settings → Genre suggestions**. Audiobooks and long tracks are skipped.
+- **Lyrics transcription** uses Whisper models you download on first use: *Standard* (142 MB, faster) or *Accurate* (466 MB). Delete them in **Settings → Lyrics transcription**. A 4-minute song takes about 1–3 minutes on a recent phone. Expect rough timing, so check it in the sync editor afterwards.
+- **Online lookups** are off until you turn on **Settings → Internet lookups**. Lyrics come from LRCLIB and artwork from iTunes and the Cover Art Archive. Nothing else is sent.
+
 ## Troubleshooting
 
 - **"Unable to verify app" / app won't open (iOS):** the 7-day signature expired. Re-sideload it.

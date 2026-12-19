@@ -1,7 +1,9 @@
 import { Asset } from 'expo-asset';
 import {
+  type AudioPlayer,
   type AudioPlaylist,
   type AudioPlaylistStatus,
+  createAudioPlayer,
   createAudioPlaylist,
   requestNotificationPermissionsAsync,
   setAudioModeAsync,
@@ -11,15 +13,21 @@ import { AppState, Platform } from 'react-native';
 import nowPlayingFallback from '../../assets/now-playing.jpg';
 import { openDb } from '../db/client';
 import {
+  finishPlayEvent,
   getTracksByIds,
-  markPlayCompleted,
   recordPlayEvent,
+  saveResumePosition,
   type TrackRow,
   updateDuration,
 } from '../db/repos/library';
 import { getSetting, setSetting } from '../db/repos/settings';
+import { openSource } from '../lib/device';
 import { absUri } from '../lib/paths';
 import { bumpLibrary } from '../store/library';
+import { toast } from '../store/toast';
+import { type Chapter, chapterAt, readChapters } from '../tags/chapters';
+import type { AudioFormat } from '../tags/types';
+import { fadeGains, shouldCrossfade } from './crossfade';
 import {
   insertAt,
   move as moveItem,
@@ -55,6 +63,12 @@ let structural: Promise<unknown> = Promise.resolve();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let restoring: Promise<void> | null = null;
 let restored = false;
+/** Track the play tracker belongs to (for long-form resume points). */
+let tracked: TrackRow | null = null;
+/** Whether the lock screen currently shows ±seek buttons (long-form). */
+let lockLongForm = false;
+const chapterCache = new Map<number, Chapter[]>();
+let prefsLoaded: Promise<void> | null = null;
 
 const set = (p: Partial<PlayerState>) => usePlayer.setState(p);
 const get = () => usePlayer.getState();
@@ -83,6 +97,39 @@ function lockMeta(t: TrackRow) {
   };
 }
 
+const lockOptions = (longForm: boolean) => ({
+  showNextTrack: true,
+  showPreviousTrack: true,
+  showSeekForward: longForm,
+  showSeekBackward: longForm,
+});
+
+const clock = (s: number) => {
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(Math.floor(s % 60)).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+};
+
+/** Where a long-form track should continue from (0 = start). */
+function resumePoint(t: TrackRow): number {
+  const r = t.resumePosition ?? 0;
+  if (!t.longForm || r < 5) return 0;
+  if (t.duration > 0 && r >= t.duration - 15) return 0;
+  return r;
+}
+
+function loadPrefs(): Promise<void> {
+  prefsLoaded ??= (async () => {
+    const db = await openDb();
+    const rate = await getSetting(db, 'player.rate', 1);
+    const crossfade = await getSetting(db, 'player.crossfade', 0);
+    const smartShuffle = await getSetting(db, 'player.smartShuffle', true);
+    set({ rate, crossfade, smartShuffle });
+  })().catch(() => undefined);
+  return prefsLoaded;
+}
+
 /** Runs structural native mutations one at a time. */
 function serial<T>(fn: () => Promise<T>): Promise<T> {
   const run = structural.then(fn);
@@ -93,6 +140,7 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
 function ensurePlaylist(): Promise<AudioPlaylist> {
   if (playlist) return Promise.resolve(playlist);
   init ??= (async () => {
+    await loadPrefs();
     await setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: true,
@@ -133,6 +181,7 @@ function rebuild(index: number, opts: { play: boolean; position?: number }) {
 
 async function rebuildImpl(index: number, opts: { play: boolean; position?: number }) {
   const p = await ensurePlaylist();
+  cancelFade();
   const { queue, repeat } = get();
   if (!queue.length) {
     p.clear();
@@ -148,15 +197,16 @@ async function rebuildImpl(index: number, opts: { play: boolean; position?: numb
   for (let i = winStart; i < end; i++) p.add(source(queue[i]!));
   p.loop = nativeLoop(repeat, queue.length);
   p.skipTo(idx - winStart);
-  set({ index: idx, position: opts.position ?? 0, duration: queue[idx]!.duration });
-  startTracking(queue[idx]!, opts.position ?? 0);
-  if (opts.position) await p.seekTo(opts.position);
-  p.setActiveForLockScreen(true, lockMeta(queue[idx]!), {
-    showNextTrack: true,
-    showPreviousTrack: true,
-    showSeekForward: false,
-    showSeekBackward: false,
-  });
+  const t = queue[idx]!;
+  const resumed = opts.position === undefined ? resumePoint(t) : 0;
+  const position = opts.position ?? resumed;
+  set({ index: idx, position, duration: t.duration });
+  startTracking(t, position);
+  if (position) await p.seekTo(position);
+  lockLongForm = !!t.longForm;
+  p.setActiveForLockScreen(true, lockMeta(t), lockOptions(lockLongForm));
+  onTrackStart(t);
+  if (resumed) toast(`Resuming at ${clock(resumed)}`, 'play-circle');
   if (opts.play) p.play();
   persistSoon();
 }
@@ -180,15 +230,152 @@ function startTracking(t: TrackRow, position = 0) {
   finishTracking();
   tracker = new PlayTracker(t.id, t.duration);
   tracker.sample(position, false);
+  tracked = t;
   lastPos = position;
 }
 
 function finishTracking() {
   const t = tracker;
+  const row = tracked;
   tracker = null;
+  tracked = null;
   const event = t && trackerEvents.get(t);
-  if (t?.counted && t.completed && event)
-    void event.then(async (id) => markPlayCompleted(await openDb(), id)).catch(() => undefined);
+  if (t?.counted && event) {
+    const { listened, completed } = t;
+    void event
+      .then(async (id) => finishPlayEvent(await openDb(), id, listened, completed))
+      .catch(() => undefined);
+  }
+  if (row?.longForm) rememberPosition(row, lastPos);
+}
+
+/** Saves (or clears, near the end) where a long-form track was left. */
+function rememberPosition(row: TrackRow, position: number) {
+  const finished = row.duration > 0 && position >= row.duration - 30;
+  const value = finished || position < 5 ? null : Math.round(position);
+  if ((row.resumePosition ?? null) === value) return;
+  row.resumePosition = value;
+  void openDb()
+    .then((db) => saveResumePosition(db, row.id, value))
+    .catch(() => undefined);
+}
+
+// ---------- Per-track setup (speed, chapters) ----------
+
+function applyRate(t: TrackRow | undefined) {
+  const p = playlist;
+  if (!p) return;
+  const want = t?.longForm ? get().rate : 1;
+  // Only touch the native rate when it changes, so plain music playback is never affected.
+  if (Math.abs(p.playbackRate - want) > 0.001) p.playbackRate = want;
+}
+
+async function loadChapters(t: TrackRow) {
+  let chapters: Chapter[] = [];
+  try {
+    const src = openSource(absUri(t.filePath)!);
+    try {
+      chapters = await readChapters(src, t.format as AudioFormat);
+    } finally {
+      src.close();
+    }
+  } catch {
+    chapters = [];
+  }
+  chapterCache.set(t.id, chapters);
+  if (currentTrack(get())?.id === t.id) set({ chapters });
+}
+
+function onTrackStart(t: TrackRow) {
+  applyRate(t);
+  set({ chapters: chapterCache.get(t.id) ?? [] });
+  if (t.longForm && !chapterCache.has(t.id)) void loadChapters(t);
+}
+
+// ---------- Crossfade ----------
+
+/** A second player that plays the end of the outgoing track while the playlist fades in the next. */
+let fade: { tail: AudioPlayer; timer?: ReturnType<typeof setInterval>; startedAt: number } | null = null;
+let prep: { trackId: number; tail: AudioPlayer } | null = null;
+
+function releaseTail(tail: AudioPlayer) {
+  try {
+    tail.pause();
+    tail.remove();
+  } catch {
+    // already released
+  }
+}
+
+function cancelFade() {
+  if (prep) releaseTail(prep.tail);
+  prep = null;
+  if (fade) {
+    if (fade.timer) clearInterval(fade.timer);
+    releaseTail(fade.tail);
+    fade = null;
+  }
+  if (playlist && playlist.volume < 1) playlist.volume = 1;
+}
+
+function checkCrossfade(s: AudioPlaylistStatus, state: PlayerState) {
+  const secs = state.crossfade;
+  if (!secs || fade || !s.playing || s.duration <= 0 || !playlist) return;
+  const cur = state.queue[state.index];
+  const nxt = state.queue[state.index + 1];
+  const nextInWindow = state.index + 1 < winStart + winLen;
+  if (!cur || !nxt || state.repeat === 'one' || !nextInWindow || !shouldCrossfade(cur, nxt, secs)) {
+    if (prep) cancelFade();
+    return;
+  }
+  const remaining = s.duration - s.currentTime;
+  if (remaining > secs + 5) {
+    if (prep && prep.trackId !== cur.id) cancelFade();
+    return;
+  }
+  if (!prep || prep.trackId !== cur.id) {
+    if (prep) releaseTail(prep.tail);
+    // Load the outgoing track a few seconds early so the handover is instant.
+    const tail = createAudioPlayer(source(cur), { updateInterval: 1000, keepAudioSessionActive: true });
+    tail.volume = 1;
+    void tail.seekTo(Math.max(0, s.duration - secs)).catch(() => undefined);
+    prep = { trackId: cur.id, tail };
+  }
+  if (remaining <= secs) void startFade(remaining);
+}
+
+async function startFade(remaining: number) {
+  const p = playlist;
+  const pr = prep;
+  if (!p || !pr) return;
+  prep = null;
+  const tail = pr.tail;
+  const current: NonNullable<typeof fade> = { tail, startedAt: Date.now() };
+  fade = current;
+  try {
+    await tail.seekTo(p.currentTime + 0.05);
+  } catch {
+    // keep going from wherever the tail is
+  }
+  if (fade !== current) return; // cancelled while seeking
+  tail.play();
+  p.volume = 0;
+  p.next();
+  const ms = Math.max(500, remaining * 1000);
+  const start = Date.now();
+  current.startedAt = start;
+  current.timer = setInterval(() => {
+    const k = (Date.now() - start) / ms;
+    const [out, inc] = fadeGains(k);
+    tail.volume = out;
+    if (playlist) playlist.volume = inc;
+    if (k >= 1 && fade === current) {
+      clearInterval(current.timer);
+      releaseTail(tail);
+      fade = null;
+      if (playlist) playlist.volume = 1;
+    }
+  }, 50);
 }
 
 // ---------- Native events ----------
@@ -201,9 +388,18 @@ function syncIndex() {
   const state = get();
   const t = state.queue[index];
   if (!t || index === state.index) return;
-  set({ index, position: 0, duration: t.duration });
-  startTracking(t);
-  p.updateLockScreenMetadata(lockMeta(t));
+  const resumed = resumePoint(t);
+  set({ index, position: resumed, duration: t.duration });
+  startTracking(t, resumed);
+  if (!!t.longForm !== lockLongForm) {
+    lockLongForm = !!t.longForm;
+    p.setActiveForLockScreen(true, lockMeta(t), lockOptions(lockLongForm));
+  } else p.updateLockScreenMetadata(lockMeta(t));
+  onTrackStart(t);
+  if (resumed) {
+    void p.seekTo(resumed);
+    toast(`Resuming at ${clock(resumed)}`, 'play-circle');
+  }
   refill();
   persistSoon();
 }
@@ -223,7 +419,10 @@ function onStatus(s: AudioPlaylistStatus) {
       : {}),
   });
   if (wasPlaying && !s.playing) persistSoon();
+  // Paused from the lock screen / headphones mid-fade: stop the outgoing tail too.
+  if (fade && !s.playing && !s.isBuffering && Date.now() - fade.startedAt > 1500) cancelFade();
   if (!valid || !t) return;
+  checkCrossfade(s, state);
 
   if (s.duration > 0 && t.duration <= 0) {
     t.duration = s.duration;
@@ -280,8 +479,10 @@ export async function togglePlay(): Promise<void> {
   const p = await ensurePlaylist();
   const s = get();
   if (!s.queue.length) return;
-  if (p.playing) p.pause();
-  else if (!inSync() || p.trackCount === 0)
+  if (p.playing) {
+    cancelFade();
+    p.pause();
+  } else if (!inSync() || p.trackCount === 0)
     await rebuild(s.index, { play: true, position: s.position });
   else {
     // The queue finished: start the current song again instead of doing nothing.
@@ -291,6 +492,7 @@ export async function togglePlay(): Promise<void> {
 }
 
 export async function pause(): Promise<void> {
+  cancelFade();
   playlist?.pause();
 }
 
@@ -308,6 +510,7 @@ export function setShuffle(enabled: boolean): void {
 export async function next(): Promise<void> {
   const { index, queue, repeat } = get();
   if (!playlist || !queue.length) return;
+  cancelFade();
   if (index >= queue.length - 1) {
     if (repeat === 'all') await rebuild(0, { play: true });
     return;
@@ -319,6 +522,7 @@ export async function next(): Promise<void> {
 export async function previous(): Promise<void> {
   const { index, position, queue } = get();
   if (!playlist || !queue.length) return;
+  cancelFade();
   if (position > 3 || index === 0) {
     await playlist.seekTo(0);
     return;
@@ -328,14 +532,64 @@ export async function previous(): Promise<void> {
 }
 
 export async function seek(seconds: number): Promise<void> {
+  cancelFade();
   set({ position: seconds });
   lastPos = seconds;
   await playlist?.seekTo(seconds);
 }
 
+/** Jumps forward/back within the current track (±15/30 s buttons). */
+export async function skipBy(delta: number): Promise<void> {
+  const { position, duration } = get();
+  const max = duration > 0 ? Math.max(0, duration - 1) : position + Math.max(0, delta);
+  await seek(Math.max(0, Math.min(position + delta, max)));
+}
+
+/** Next/previous chapter; "previous" restarts the current chapter after its first 3 seconds. */
+export async function jumpChapter(dir: 1 | -1): Promise<void> {
+  const { chapters, position } = get();
+  if (!chapters.length) return;
+  const i = chapterAt(chapters, position);
+  const target =
+    dir > 0
+      ? chapters[i + 1]
+      : i >= 0 && position - chapters[i]!.start > 3
+        ? chapters[i]
+        : chapters[Math.max(0, i - 1)];
+  if (target) await seek(target.start);
+}
+
+/** Speed for long-form tracks (music always plays at 1×). */
+export function setRate(rate: number): void {
+  set({ rate });
+  applyRate(currentTrack(get()));
+  void openDb()
+    .then((db) => setSetting(db, 'player.rate', rate))
+    .catch(() => undefined);
+}
+
+export function setCrossfade(seconds: number): void {
+  set({ crossfade: seconds });
+  if (!seconds) cancelFade();
+  void openDb()
+    .then((db) => setSetting(db, 'player.crossfade', seconds))
+    .catch(() => undefined);
+}
+
+export function setSmartShuffle(on: boolean): void {
+  set({ smartShuffle: on });
+  void openDb()
+    .then((db) => setSetting(db, 'player.smartShuffle', on))
+    .catch(() => undefined);
+}
+
+/** Loads saved playback preferences (crossfade, speed) for settings screens. */
+export const loadPlayerPrefs = loadPrefs;
+
 export async function jumpTo(index: number): Promise<void> {
   const { queue } = get();
   if (index < 0 || index >= queue.length) return;
+  cancelFade();
   if (playlist && inSync() && index >= winStart && index < winStart + winLen) {
     playlist.skipTo(index - winStart);
     playlist.play();
@@ -448,6 +702,7 @@ export function moveInQueue(from: number, to: number): void {
 }
 
 export function clearQueue(): void {
+  cancelFade();
   playlist?.pause();
   playlist?.clear();
   playlist?.clearLockScreenControls();
@@ -461,6 +716,7 @@ export function clearQueue(): void {
     position: 0,
     duration: 0,
     context: null,
+    chapters: [],
   });
   persistSoon();
 }
@@ -487,7 +743,11 @@ export async function refreshQueue(): Promise<void> {
     set({ index: index - removedBefore });
     await rebuildInPlace(index - removedBefore);
   } else if (cur) {
-    playlist?.updateLockScreenMetadata(lockMeta(fresh.get(cur.id)!));
+    const row = fresh.get(cur.id)!;
+    playlist?.updateLockScreenMetadata(lockMeta(row));
+    // Long-form may have been switched on/off for the current track.
+    if (tracked?.id === row.id) tracked = row;
+    if (!!row.longForm !== !!cur.longForm) onTrackStart(row);
   }
 }
 
@@ -525,6 +785,15 @@ async function persist() {
     context: s.context,
   };
   await setSetting(db, 'player.queue', saved).catch(() => undefined);
+  const cur = currentTrack(s);
+  if (cur?.longForm && tracked?.id === cur.id) rememberPosition(cur, s.position);
+  // Keep listening time current in case the app is closed mid-song.
+  const t = tracker;
+  const event = t && trackerEvents.get(t);
+  if (t?.counted && event)
+    void event
+      .then((id) => finishPlayEvent(db, id, t.listened, t.completed))
+      .catch(() => undefined);
 }
 
 // Save progress periodically while playing.

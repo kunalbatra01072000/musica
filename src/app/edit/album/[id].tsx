@@ -13,6 +13,7 @@ import {
   updateAlbum,
 } from '@/db/repos/library';
 import { gcArtwork } from '@/lib/maintenance';
+import { openArtworkSearch } from '@/online/ArtworkSearch';
 import { moveAlbumSong } from '@/lib/albumOrder';
 import { refreshQueue } from '@/player/engine';
 import { bumpLibrary } from '@/store/library';
@@ -142,7 +143,21 @@ export default function EditAlbum() {
       <Field label="Title" value={title} onChangeText={setTitle} />
       <Field label="Album artist" value={artist} onChangeText={setArtist} />
       <Field label="Year" value={year} onChangeText={setYear} keyboardType="number-pad" />
-      {songs.length > 1 && (
+      <Button
+        title="Find artwork online"
+        kind="secondary"
+        icon="cloud-download-outline"
+        onPress={() =>
+          void openArtworkSearch(
+            { id: albumId, title: title || initial.title, albumArtist: artist || initial.artist || null },
+            () => {
+              void openDb()
+                .then((db) => getAlbum(db, albumId))
+                .then((a) => setArtwork(a?.artwork ?? null));
+            },
+          )
+        }
+      />      {songs.length > 1 && (
         <View style={styles.sectionHead}>
           <Txt variant="headline">Song order</Txt>
           <Txt variant="subhead" tone="secondary">

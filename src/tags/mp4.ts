@@ -3,13 +3,13 @@ import { decodeUtf8 } from '../lib/text';
 import { genreByIndex } from './genres';
 import { type RawTags, parseYear, splitGenres } from './types';
 
-interface Atom {
+export interface Atom {
   type: string;
   start: number; // content start (after header)
   end: number;
 }
 
-function* atoms(b: Uint8Array, from: number, to: number): Generator<Atom> {
+export function* atoms(b: Uint8Array, from: number, to: number): Generator<Atom> {
   let p = from;
   while (p + 8 <= to) {
     let size = u32be(b, p);
@@ -25,13 +25,13 @@ function* atoms(b: Uint8Array, from: number, to: number): Generator<Atom> {
   }
 }
 
-const child = (b: Uint8Array, parent: Atom, type: string, skip = 0) => {
+export const child = (b: Uint8Array, parent: Atom, type: string, skip = 0) => {
   for (const a of atoms(b, parent.start + skip, parent.end)) if (a.type === type) return a;
   return undefined;
 };
 
 /** Reads the `moov` atom without loading `mdat` (which can be anywhere in the file). */
-async function findMoov(src: ByteSource): Promise<Uint8Array | undefined> {
+export async function findMoov(src: ByteSource): Promise<Uint8Array | undefined> {
   let p = 0;
   for (let guard = 0; guard < 64 && p + 8 <= src.size; guard++) {
     const h = await src.read(p, 16);
@@ -141,7 +141,7 @@ export async function readMp4(src: ByteSource, tags: RawTags): Promise<void> {
   if (tags.duration) tags.bitrate = Math.round((src.size * 8) / tags.duration / 1000);
 }
 
-function findPath(b: Uint8Array, from: Atom, path: string[]): Atom | undefined {
+export function findPath(b: Uint8Array, from: Atom, path: string[]): Atom | undefined {
   let cur: Atom | undefined = from;
   for (const t of path) {
     cur = cur && child(b, cur, t);

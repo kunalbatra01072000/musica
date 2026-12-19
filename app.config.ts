@@ -7,6 +7,37 @@ const IS_DEV = process.env.APP_VARIANT === 'development';
 const BASE_ID = process.env.MUSICA_BUNDLE_ID || 'com.musica.player';
 const BUNDLE_ID = IS_DEV ? `${BASE_ID}.dev` : BASE_ID;
 
+// The iOS home-screen widget needs an App Group and a second App ID, which a free Apple ID
+// may not grant. Off unless MUSICA_IOS_WIDGET=1 (ios.yml "ios_widget" input).
+const IOS_WIDGET = process.env.MUSICA_IOS_WIDGET === '1' || process.env.MUSICA_IOS_WIDGET === 'true';
+
+const NOW_PLAYING_WIDGET = {
+  name: 'NowPlaying',
+  displayName: 'Now Playing',
+  description: 'What’s playing, with play/pause and skip.',
+  android: {
+    targetCellWidth: 4,
+    targetCellHeight: 2,
+    minWidth: 250,
+    minHeight: 110,
+    resizeMode: 'horizontal',
+    initialLayout: 'src/widgets/NowPlayingWidget.android.tsx',
+  },
+  ios: IOS_WIDGET
+    ? {
+        supportedFamilies: ['systemSmall', 'systemMedium'],
+        initialLayout: 'src/widgets/NowPlayingWidget.ios.tsx',
+      }
+    : null,
+};
+
+/**
+ * Widget plugin props. expo-widgets always configures iOS (App Group entitlement + widget
+ * target) once a bundle ID is set, which breaks free-Apple-ID signing, so
+ * plugins/withMusicaWidgets.js applies only its Android half unless the flag is on.
+ */
+const WIDGETS_PLUGIN = { ios: IOS_WIDGET, enableAndroid: true, widgets: [NOW_PLAYING_WIDGET] };
+
 const AUDIO_UTIS = [
   'public.audio',
   'public.mp3',
@@ -21,7 +52,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: IS_DEV ? 'musica dev' : 'musica',
   slug: 'musica',
-  version: '1.0.0',
+  version: '2.0.0',
   platforms: ['ios', 'android'],
   scheme: IS_DEV ? 'musica-dev' : 'musica',
   orientation: 'portrait',
@@ -107,5 +138,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     'expo-font',
+    'react-native-fast-tflite',
+    ['./plugins/withMusicaWidgets', WIDGETS_PLUGIN],
   ],
+  extra: { ...config.extra, iosWidget: IOS_WIDGET },
 });

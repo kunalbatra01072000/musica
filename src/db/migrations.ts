@@ -166,6 +166,50 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE artists ADD COLUMN artwork_path TEXT;
   ALTER TABLE artists ADD COLUMN palette TEXT;
   `,
+  // v2: more lyrics sources, long-form (audiobook) playback, listening time.
+  `
+  CREATE TABLE lyrics_v2 (
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    source TEXT NOT NULL CHECK (source IN ('embedded', 'lrc', 'user', 'online', 'generated')),
+    synced INTEGER NOT NULL DEFAULT 0,
+    content TEXT NOT NULL,
+    PRIMARY KEY (track_id, source)
+  );
+  INSERT INTO lyrics_v2 (track_id, source, synced, content)
+    SELECT track_id, source, synced, content FROM lyrics;
+  DROP TABLE lyrics;
+  ALTER TABLE lyrics_v2 RENAME TO lyrics;
+
+  -- NULL = automatic (long tracks / audiobook genres), 1 = always, 0 = never.
+  ALTER TABLE tracks ADD COLUMN long_form INTEGER;
+  ALTER TABLE tracks ADD COLUMN resume_position REAL;
+
+  -- Seconds actually listened during the play (NULL for plays logged before v2).
+  ALTER TABLE play_events ADD COLUMN listened REAL;
+  CREATE INDEX play_events_time ON play_events(played_at);
+  `,
+  // v2: on-device audio analysis (genre suggestions, "sounds like" radio).
+  `
+  CREATE TABLE track_analysis (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    analyzed_at INTEGER NOT NULL,
+    -- Projected, quantised audio embedding (base64 int8); NULL when analysis failed.
+    embedding TEXT,
+    -- Top styles as JSON [[labelIndex, score], ...].
+    styles TEXT,
+    error TEXT
+  );
+
+  CREATE TABLE genre_suggestions (
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    score REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'dismissed')),
+    PRIMARY KEY (track_id, name)
+  );
+  CREATE INDEX genre_suggestions_status ON genre_suggestions(status, name);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

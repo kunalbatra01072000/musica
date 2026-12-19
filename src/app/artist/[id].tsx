@@ -9,6 +9,7 @@ import type { Palette } from '@/lib/color';
 import { gcArtwork } from '@/lib/maintenance';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
+import { shufflePlay, startRadio } from '@/radio/start';
 import { bumpLibrary } from '@/store/library';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
@@ -18,6 +19,7 @@ import { pickArtworkImage } from '@/ui/artworkPicker';
 import { AlbumTile, TrackItem } from '@/ui/items';
 import {
   Artwork,
+  Button,
   EmptyState,
   IconButton,
   plural,
@@ -104,6 +106,16 @@ export default function ArtistScreen() {
             </Txt>
           )}
           <PlayShuffle tracks={all} context={name} />
+          {all.length > 0 && (
+            <Button
+              title="Artist radio"
+              icon="radio-outline"
+              kind="ghost"
+              onPress={() =>
+                void startRadio({ title: name, seedTracks: all.slice(0, 12), artistId, lead: 1 })
+              }
+            />
+          )}
         </View>
 
         {all.length > 0 && (
@@ -178,7 +190,7 @@ export default function ArtistScreen() {
             <IconButton
               name="shuffle"
               label="Shuffle"
-              onPress={() => void playTracks(all, 0, { shuffle: true, context: name })}
+              onPress={() => void shufflePlay(all, name)}
             />
           </View>
         }

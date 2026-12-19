@@ -26,6 +26,7 @@ import {
 import { useQuery } from '@/hooks/useQuery';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
+import { shufflePlay } from '@/radio/start';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
 import {
@@ -242,7 +243,7 @@ function Songs() {
               <>
                 <PressableScale
                   style={[styles.shuffle, { backgroundColor: colors.accentSoft }]}
-                  onPress={() => void playTracks(tracks, 0, { shuffle: true, context: ctx })}
+                  onPress={() => void shufflePlay(tracks, ctx)}
                   hapticOnPress
                 >
                   <Ionicons name="shuffle" size={16} color={colors.accent} />

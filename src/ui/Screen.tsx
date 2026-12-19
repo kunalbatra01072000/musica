@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TrackRow } from '../db/repos/library';
 import { playTracks } from '../player/engine';
 import { useCurrentTrack, usePlayer } from '../player/store';
+import { shufflePlay } from '../radio/start';
 import { useTheme } from '../theme/ThemeProvider';
 import { layout, radius, space } from '../theme/tokens';
 import { openTrackActions, queueNext, toggleFavorite } from './actions';
@@ -48,6 +49,37 @@ export function ScreenHeader({ title, right }: { title: string; right?: ReactNod
         {title}
       </Txt>
       <View style={{ flexDirection: 'row', gap: space.xs }}>{right}</View>
+    </View>
+  );
+}
+
+/** Header for pushed (non-tab) screens: back button row, then a large title. */
+export function PageHeader({
+  title,
+  subtitle,
+  right,
+}: {
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={{ paddingTop: insets.top + space.xs }}>
+      <View style={styles.pageBar}>
+        <IconButton name="chevron-back" label="Back" filled onPress={() => router.back()} />
+        <View style={{ flexDirection: 'row', gap: space.xs }}>{right}</View>
+      </View>
+      <View style={{ paddingHorizontal: layout.gutter, paddingTop: space.sm, paddingBottom: space.md }}>
+        <Txt variant="display" accessibilityRole="header" numberOfLines={1}>
+          {title}
+        </Txt>
+        {subtitle && (
+          <Txt variant="callout" tone="secondary" style={{ marginTop: 2 }}>
+            {subtitle}
+          </Txt>
+        )}
+      </View>
     </View>
   );
 }
@@ -111,7 +143,7 @@ export function PlayShuffle({ tracks, context }: { tracks: TrackRow[]; context: 
         kind="secondary"
         style={{ flex: 1 }}
         disabled={!tracks.length}
-        onPress={() => void playTracks(tracks, 0, { shuffle: true, context })}
+        onPress={() => void shufflePlay(tracks, context)}
       />
     </View>
   );
@@ -260,6 +292,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: layout.gutter,
     paddingBottom: space.md,
+  },
+  pageBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: space.sm,
+    height: 48,
   },
   floating: { position: 'absolute', top: 0, left: 0, right: 0 },
   floatingRow: {

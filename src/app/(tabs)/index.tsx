@@ -1,3 +1,5 @@
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -7,6 +9,8 @@ import { listAlbums, type AlbumRow } from '@/db/repos/library';
 import { useQuery } from '@/hooks/useQuery';
 import { useImport } from '@/import/queue';
 import { listCollections } from '@/playlists/collections';
+import { fmtListening, hasWrapped, overview, periodRange, rangeFor } from '@/stats/stats';
+import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
 import { openImportSheet } from '@/ui/actions';
 import { AlbumTile } from '@/ui/items';
@@ -14,6 +18,7 @@ import {
   EmptyState,
   IconButton,
   Mosaic,
+  plural,
   PressableScale,
   SectionHeader,
   Skeleton,
@@ -42,6 +47,7 @@ const greeting = (now = new Date()) => {
 export default function Home() {
   const [title] = useState(() => greeting());
   const { width } = useWindowDimensions();
+  const { colors } = useTheme();
   const pad = useBottomPad();
   const importing = useImport((s) => s.running);
   const { data: collections, loading } = useQuery((db) => listCollections(db));
@@ -60,6 +66,14 @@ export default function Home() {
   const cardW = (width - layout.gutter * 2 - space.md) / 2;
   const tileW = Math.min(150, width * 0.38);
   const empty = !loading && !collections?.length && !importing;
+  const { data: listening } = useQuery(async (db) => {
+    const week = await overview(db, rangeFor('week'));
+    const now = new Date();
+    // Wrapped season: December shows this year, January shows last year.
+    const wrapYear = now.getMonth() === 11 ? now.getFullYear() : now.getMonth() === 0 ? now.getFullYear() - 1 : null;
+    const wrap = wrapYear && (await hasWrapped(db, periodRange(String(wrapYear))!)) ? wrapYear : null;
+    return { week, wrap };
+  });
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: pad }} showsVerticalScrollIndicator={false}>
@@ -83,6 +97,50 @@ export default function Home() {
             <Skeleton key={i} width={cardW} height={cardW + 44} rounded={radius.lg} />
           ))}
         </View>
+      )}
+
+      {listening?.wrap && (
+        <PressableScale
+          style={styles.banner}
+          onPress={() => router.push(`/wrapped/${listening.wrap}`)}
+        >
+          <LinearGradient
+            colors={['#6B4EFF', '#E5484D']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.bannerInner}
+          >
+            <Ionicons name="sparkles" size={24} color="#fff" />
+            <View style={{ flex: 1 }}>
+              <Txt variant="headline" tone="white">
+                Your {listening.wrap} Wrapped
+              </Txt>
+              <Txt variant="subhead" tone="white" style={{ opacity: 0.85 }}>
+                Your year in music is ready
+              </Txt>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#fff" />
+          </LinearGradient>
+        </PressableScale>
+      )}
+
+      {!!listening?.week.plays && (
+        <PressableScale style={styles.banner} onPress={() => router.push('/stats')}>
+          <View style={[styles.bannerInner, { backgroundColor: colors.surface }]}>
+            <View style={[styles.statIcon, { backgroundColor: colors.accentSoft }]}>
+              <Ionicons name="stats-chart" size={18} color={colors.accent} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Txt variant="callout" style={{ fontWeight: '700' }}>
+                {fmtListening(listening.week.seconds)} this week
+              </Txt>
+              <Txt variant="subhead" tone="secondary">
+                {plural(listening.week.tracks, 'song')} · {plural(listening.week.artists, 'artist')}
+              </Txt>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+          </View>
+        </PressableScale>
       )}
 
       {!!played?.length && (
@@ -175,4 +233,13 @@ function HorizontalAlbums({ albums, width }: { albums: AlbumRow[]; width: number
 const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, paddingHorizontal: layout.gutter },
   mosaicShade: { backgroundColor: 'rgba(0,0,0,0.08)' },
+  banner: { marginHorizontal: layout.gutter, marginTop: space.md },
+  bannerInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.lg,
+    borderRadius: radius.xl,
+  },
+  statIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
 });

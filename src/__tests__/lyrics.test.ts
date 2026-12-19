@@ -1,3 +1,12 @@
+import {
+  linesFromLyrics,
+  linesFromText,
+  nudge,
+  stamp,
+  syncedCount,
+  timeTag,
+  toLrc,
+} from '../lyrics/editor';
 import { activeLineIndex, parseLyrics } from '../lyrics/lrc';
 
 describe('parseLyrics', () => {
@@ -36,4 +45,30 @@ describe('activeLineIndex', () => {
     [100, 3],
   ])('t=%s → %s', (t, idx) => expect(activeLineIndex(lines, t)).toBe(idx));
   it('handles empty', () => expect(activeLineIndex([], 3)).toBe(-1));
+});
+
+describe('lyrics editor', () => {
+  it('stamps lines in order and round-trips through LRC', () => {
+    let lines = linesFromText('  One \n\nTwo\r\n[00:01.00]Three');
+    expect(lines.map((l) => l.text)).toEqual(['One', 'Two', 'Three']);
+    lines = stamp(lines, 0, 1.234);
+    lines = stamp(lines, 1, 0.5); // earlier than line 1: kept after it
+    lines = nudge(lines, 0, -0.1);
+    expect(lines.map((l) => l.time)).toEqual([1.13, 1.28, null]);
+    expect(syncedCount(lines)).toBe(2);
+
+    const lrc = toLrc(lines, { title: 'Song', artist: 'Ana' });
+    expect(lrc).toBe('[ti:Song]\n[ar:Ana]\n[by:musica]\n[00:01.13]One\n[00:01.28]Two\n[00:01.28]Three');
+    const back = linesFromLyrics(lrc);
+    expect(back.map((l) => [l.time, l.text])).toEqual([
+      [1.13, 'One'],
+      [1.28, 'Two'],
+      [1.28, 'Three'],
+    ]);
+    expect(timeTag(75.5)).toBe('[01:15.50]');
+  });
+
+  it('saves plain text when nothing is synced', () => {
+    expect(toLrc(linesFromText('a\nb'))).toBe('a\nb');
+  });
 });

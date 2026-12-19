@@ -9,8 +9,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { openDb } from '@/db/client';
 import { handleIncomingFiles } from '@/import/sources';
+import { useImport } from '@/import/queue';
 import { clearStaging, gcArtwork } from '@/lib/maintenance';
 import { ensureDirs } from '@/lib/paths';
+import { analyzeNewTracks } from '@/ml/queue';
+import { loadOnline } from '@/online/settings';
 import { restoreQueue } from '@/player/engine';
 import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
 import { AppThemeProvider, useTheme } from '@/theme/ThemeProvider';
@@ -33,6 +36,9 @@ export default function RootLayout() {
         const db = await openDb();
         void gcArtwork(db).catch(() => {});
         void restoreQueue().catch(() => {});
+        void loadOnline().catch(() => {});
+        // Resume on-device analysis if the user turned it on.
+        void analyzeNewTracks().catch(() => {});
       } finally {
         setReady(true);
         void SplashScreen.hideAsync();
@@ -56,7 +62,7 @@ function Shell() {
   const segments = useSegments();
   const inTabs = segments[0] === '(tabs)';
   // Editors are full-screen modals; on Android they share the window with the mini player.
-  const inEditor = ['edit', 'smart', 'pick'].includes(segments[0] as string);
+  const inEditor = ['edit', 'smart', 'pick', 'lyrics', 'wrapped'].includes(segments[0] as string);
   const bottomOffset = insets.bottom + (inTabs ? layout.tabBarHeight : 0) + space.sm;
 
   const navTheme = useMemo(() => {
@@ -73,6 +79,15 @@ function Shell() {
       },
     };
   }, [isDark, colors]);
+
+  // New songs join the analysis queue once an import finishes.
+  useEffect(
+    () =>
+      useImport.subscribe((s, prev) => {
+        if (prev.running && !s.running && s.added) void analyzeNewTracks().catch(() => {});
+      }),
+    [],
+  );
 
   // Page-sheet modals: iOS formSheets don't lay content out below a native header.
   const modal = {
@@ -102,8 +117,18 @@ function Shell() {
           <Stack.Screen name="genre/[id]" />
           <Stack.Screen name="playlist/[id]" />
           <Stack.Screen name="collection/[key]" />
+          <Stack.Screen name="stats" />
+          <Stack.Screen name="suggestions" />
+          <Stack.Screen name="transfer" />
+          <Stack.Screen name="health/index" />
+          <Stack.Screen name="health/[check]" />
+          <Stack.Screen
+            name="wrapped/[period]"
+            options={{ presentation: 'fullScreenModal', animation: 'fade' }}
+          />
           <Stack.Screen name="edit/track" options={{ ...modal, title: 'Edit info' }} />
           <Stack.Screen name="edit/album/[id]" options={{ ...modal, title: 'Edit album' }} />
+          <Stack.Screen name="lyrics/[id]" options={{ ...modal, title: 'Lyrics' }} />
           <Stack.Screen name="smart/[id]" options={{ ...modal, title: 'Smart playlist' }} />
           <Stack.Screen name="pick/[id]" options={{ ...modal, title: 'Add songs' }} />
         </Stack>

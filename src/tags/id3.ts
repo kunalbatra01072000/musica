@@ -46,7 +46,7 @@ function termEnd(enc: number, b: Uint8Array, from: number): [number, number] {
   return [b.length, b.length];
 }
 
-function textValues(data: Uint8Array): string[] {
+export function textValues(data: Uint8Array): string[] {
   if (data.length < 1) return [];
   const enc = data[0]!;
   const text = decodeText(enc, data.subarray(1));
@@ -97,22 +97,15 @@ const V22: Record<string, string> = {
   TYE: 'TYER', TCM: 'TCOM', COM: 'COMM', ULT: 'USLT', PIC: 'PIC',
 };
 
-/** Parses an ID3v2.2/2.3/2.4 tag starting at `offset` into `tags` (only fills missing fields). */
-export async function readId3v2(src: ByteSource, tags: RawTags, offset = 0): Promise<number> {
-  const len = await id3v2Length(src, offset);
-  if (!len || len > MAX_TAG) return len;
-  const all = await src.read(offset, len);
-  const ver = all[3]!;
-  const flags = all[5]!;
-  let body = all.subarray(10, len);
-  if (ver < 4 && flags & 0x80) body = removeUnsync(body);
-  let p = 0;
-  if (flags & 0x40 && ver >= 3) p = ver === 3 ? u32be(body, 0) + 4 : syncsafe(body, 0);
+export interface Id3Frame {
+  id: string;
+  data: Uint8Array;
+}
 
-  const genres: string[] = [];
-  let bestPic: { type: number; mime: string; data: Uint8Array } | undefined;
-  let year: number | undefined;
-
+/** Splits an ID3v2 frame area (a tag body, or the sub-frames of a CHAP frame) into frames. */
+export function parseFrames(body: Uint8Array, ver: number, start = 0): Id3Frame[] {
+  const frames: Id3Frame[] = [];
+  let p = start;
   const hdr = ver === 2 ? 6 : 10;
   while (p + hdr <= body.length) {
     const rawId = ascii(body, p, ver === 2 ? 3 : 4);
@@ -137,8 +130,38 @@ export async function readId3v2(src: ByteSource, tags: RawTags, offset = 0): Pro
       if (f & 0xc0) continue;
       if (f & 0x20) data = data.subarray(1);
     }
+    frames.push({ id: ver === 2 ? (V22[rawId] ?? rawId) : rawId, data });
+  }
+  return frames;
+}
 
-    const id = ver === 2 ? V22[rawId] ?? rawId : rawId;
+/** Loads the ID3v2 tag at `offset`: its total length, version and de-unsynchronized frames. */
+export async function loadId3v2(
+  src: ByteSource,
+  offset = 0,
+): Promise<{ len: number; ver: number; frames: Id3Frame[] } | { len: number; ver?: undefined }> {
+  const len = await id3v2Length(src, offset);
+  if (!len || len > MAX_TAG) return { len };
+  const all = await src.read(offset, len);
+  const ver = all[3]!;
+  const flags = all[5]!;
+  let body = all.subarray(10, len);
+  if (ver < 4 && flags & 0x80) body = removeUnsync(body);
+  let p = 0;
+  if (flags & 0x40 && ver >= 3) p = ver === 3 ? u32be(body, 0) + 4 : syncsafe(body, 0);
+  return { len, ver, frames: parseFrames(body, ver, p) };
+}
+
+/** Parses an ID3v2.2/2.3/2.4 tag starting at `offset` into `tags` (only fills missing fields). */
+export async function readId3v2(src: ByteSource, tags: RawTags, offset = 0): Promise<number> {
+  const tag = await loadId3v2(src, offset);
+  if (tag.ver === undefined) return tag.len;
+
+  const genres: string[] = [];
+  let bestPic: { type: number; mime: string; data: Uint8Array } | undefined;
+  let year: number | undefined;
+
+  for (const { id, data } of tag.frames) {
     switch (id) {
       case 'TIT2':
         tags.title ??= clean(textValues(data)[0]);
@@ -197,7 +220,7 @@ export async function readId3v2(src: ByteSource, tags: RawTags, offset = 0): Pro
   if (genres.length && !tags.genres.length) tags.genres = splitGenres(genres);
   tags.year ??= year;
   if (bestPic && !tags.picture) tags.picture = { mime: bestPic.mime, data: bestPic.data };
-  return len;
+  return tag.len;
 }
 
 /** Reads a trailing ID3v1 tag (fallback only). Returns true when present. */
