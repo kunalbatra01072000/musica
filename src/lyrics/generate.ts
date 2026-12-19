@@ -93,6 +93,19 @@ let current: { stop: () => Promise<void> } | null = null;
 
 export const cancelGeneration = () => void current?.stop();
 
+/** Thrown by transcribeTrack; the message says which step failed. */
+export class TranscribeError extends Error {}
+
+const reason = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error:\s*/, '');
+
+async function step<T>(label: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    throw new TranscribeError(`${label}: ${reason(e)}`);
+  }
+}
+
 /**
  * Transcribes a song on this phone and stores the result as `generated` lyrics.
  * Returns the number of lines.
@@ -100,24 +113,42 @@ export const cancelGeneration = () => void current?.stop();
 export async function transcribeTrack(t: TrackRow, onProgress?: (f: number) => void): Promise<number> {
   const media = MusicaMedia;
   const kind = installedModel();
-  if (!media || !kind) throw new Error('Speech model not installed');
+  if (!media || !kind) throw new TranscribeError('Speech model not installed');
   const wav = new File(Paths.cache, 'lyrics.wav');
   try {
     onProgress?.(0.02);
-    await media.decodePcm(absUri(t.filePath)!, wav.uri, 0, 0, 'wav');
-    // Required lazily: the native module loads on import.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { initWhisper } = require('whisper.rn/index') as WhisperModule;
-    if (!ctx || ctx.kind !== kind) {
-      await ctx?.context.release();
-      ctx = { kind, context: await initWhisper({ filePath: modelFile(kind).uri.replace(/^file:\/\//, '') }) };
-    }
-    const job = ctx.context.transcribe(wav.uri.replace(/^file:\/\//, ''), {
-      language: 'auto',
-      onProgress: (p: number) => onProgress?.(0.05 + (p / 100) * 0.95),
+    await step("Couldn't read the song", async () => {
+      const samples = await media.decodePcm(absUri(t.filePath)!, wav.uri, 0, 0, 'wav');
+      if (!samples) throw new Error('no audio found');
     });
-    current = job;
-    const res = await job.promise;
+    const context = await step("Couldn't load the speech model", async () => {
+      // Required lazily: the native module loads on import.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { initWhisper } = require('whisper.rn/index') as WhisperModule;
+      if (!ctx || ctx.kind !== kind) {
+        const old = ctx;
+        ctx = null;
+        await old?.context.release().catch(() => {});
+        ctx = { kind, context: await initWhisper({ filePath: modelFile(kind).uri.replace(/^file:\/\//, '') }) };
+      }
+      return ctx.context;
+    });
+    const res = await step('Transcription failed', async () => {
+      const job = context.transcribe(wav.uri.replace(/^file:\/\//, ''), {
+        language: 'auto',
+        onProgress: (p: number) => onProgress?.(0.05 + (p / 100) * 0.95),
+      });
+      current = job;
+      try {
+        return await job.promise;
+      } catch (e) {
+        // Start from a fresh context next time in case this one is unusable.
+        const old = ctx;
+        ctx = null;
+        void old?.context.release().catch(() => {});
+        throw e;
+      }
+    });
     const lines = segmentsToLines(res.segments);
     if (lines.length) {
       await setLyrics(await openDb(), t.id, 'generated', toLrc(lines, { title: t.title, artist: t.artist, album: t.album }));

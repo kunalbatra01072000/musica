@@ -6,6 +6,10 @@ private func pathURL(_ uriOrPath: String) -> URL {
   return URL(fileURLWithPath: uriOrPath)
 }
 
+internal final class DecodeException: GenericException<String> {
+  override var reason: String { param }
+}
+
 /// Audio decoding for on-device analysis, plus the Wi-Fi transfer server. See src/native/media.ts.
 public class MusicaMediaModule: Module {
   private var server: TransferServer?
@@ -16,8 +20,12 @@ public class MusicaMediaModule: Module {
     Events("onUpload")
 
     AsyncFunction("decodePcm") { (uri: String, outPath: String, start: Double, duration: Double, format: String) throws -> Double in
-      let count = try PcmDecoder.decode(url: pathURL(uri), out: pathURL(outPath), start: start, duration: duration, format: format)
-      return Double(count)
+      do {
+        let count = try PcmDecoder.decode(url: pathURL(uri), out: pathURL(outPath), start: start, duration: duration, format: format)
+        return Double(count)
+      } catch {
+        throw DecodeException(PcmDecoder.message(for: error))
+      }
     }
 
     Function("lanAddress") { () -> String? in

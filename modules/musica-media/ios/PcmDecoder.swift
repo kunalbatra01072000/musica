@@ -64,8 +64,16 @@ final class SampleWriter {
 }
 
 enum PcmDecoder {
-  struct DecodeError: Error, CustomStringConvertible {
+  struct DecodeError: LocalizedError, CustomStringConvertible {
     let description: String
+    var errorDescription: String? { description }
+  }
+
+  /// A readable message for any decode error, keeping NSError domain/code for diagnosis.
+  static func message(for error: Error) -> String {
+    if let e = error as? DecodeError { return e.description }
+    let ns = error as NSError
+    return "\(ns.localizedDescription) (\(ns.domain) \(ns.code))"
   }
 
   /// Decodes [start, start + duration) (duration <= 0: to the end) to 16 kHz mono; returns samples written.
