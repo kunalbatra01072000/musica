@@ -156,6 +156,28 @@ export const MIGRATIONS: string[] = [
     WHERE rowid IN (SELECT track_id FROM track_genres WHERE genre_id = NEW.id);
   END;
   `,
+  // v2: more lyrics sources, long-form (audiobook) playback, listening time.
+  `
+  CREATE TABLE lyrics_v2 (
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    source TEXT NOT NULL CHECK (source IN ('embedded', 'lrc', 'user', 'online', 'generated')),
+    synced INTEGER NOT NULL DEFAULT 0,
+    content TEXT NOT NULL,
+    PRIMARY KEY (track_id, source)
+  );
+  INSERT INTO lyrics_v2 (track_id, source, synced, content)
+    SELECT track_id, source, synced, content FROM lyrics;
+  DROP TABLE lyrics;
+  ALTER TABLE lyrics_v2 RENAME TO lyrics;
+
+  -- NULL = automatic (long tracks / audiobook genres), 1 = always, 0 = never.
+  ALTER TABLE tracks ADD COLUMN long_form INTEGER;
+  ALTER TABLE tracks ADD COLUMN resume_position REAL;
+
+  -- Seconds actually listened during the play (NULL for plays logged before v2).
+  ALTER TABLE play_events ADD COLUMN listened REAL;
+  CREATE INDEX play_events_time ON play_events(played_at);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

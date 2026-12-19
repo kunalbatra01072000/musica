@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import type { TrackRow } from '../db/repos/library';
+import type { Chapter } from '../tags/chapters';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -17,6 +18,12 @@ export interface PlayerState {
   repeat: RepeatMode;
   /** Name of the source (album, playlist…) for the "Playing from" label. */
   context: string | null;
+  /** Playback speed for long-form (audiobook) tracks; music always plays at 1×. */
+  rate: number;
+  /** Crossfade length in seconds (0 = off). */
+  crossfade: number;
+  /** Chapters of the current track (long-form only). */
+  chapters: Chapter[];
 }
 
 export const usePlayer = create<PlayerState>(() => ({
@@ -30,6 +37,9 @@ export const usePlayer = create<PlayerState>(() => ({
   shuffle: false,
   repeat: 'off',
   context: null,
+  rate: 1,
+  crossfade: 0,
+  chapters: [],
 }));
 
 export const currentTrack = (s: PlayerState): TrackRow | undefined => s.queue[s.index];

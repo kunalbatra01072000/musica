@@ -1,10 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
+import { type ReactNode, useEffect } from 'react';
+import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { exportBackup, pickAndRestore } from '@/backup/backup';
+import { openDb } from '@/db/client';
+import { tracksWithoutLyrics } from '@/health/health';
+import { findLyricsBulk } from '@/health/actions';
 import { useQuery } from '@/hooks/useQuery';
 import { pickAudioFiles, pickFolder, pickLyricsFiles } from '@/import/sources';
+import { setOnline, useOnline } from '@/online/settings';
+import { CROSSFADE_OPTIONS, fmtRate, SPEEDS } from '@/player/crossfade';
+import { loadPlayerPrefs, setCrossfade, setRate } from '@/player/engine';
+import { usePlayer } from '@/player/store';
 import { toast, useToast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type ThemeMode } from '@/theme/tokens';
@@ -25,12 +34,14 @@ function Row({
   title,
   value,
   onPress,
+  right,
 }: {
   icon: IconName;
   color: string;
   title: string;
   value?: string;
   onPress?: () => void;
+  right?: ReactNode;
 }) {
   const { colors } = useTheme();
   return (
@@ -51,8 +62,107 @@ function Row({
           {value}
         </Txt>
       )}
-      {onPress && <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />}
+      {right}
+      {onPress && !right && <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />}
     </Pressable>
+  );
+}
+
+function PlaybackSection() {
+  const crossfade = usePlayer((s) => s.crossfade);
+  const rate = usePlayer((s) => s.rate);
+  useEffect(() => {
+    void loadPlayerPrefs();
+  }, []);
+  return (
+    <Card>
+      <Row
+        icon="git-merge"
+        color="#E5484D"
+        title="Crossfade"
+        value={crossfade ? `${crossfade} s` : 'Off'}
+        onPress={() =>
+          showActions({
+            title: 'Crossfade',
+            subtitle: 'Blends songs together. Albums played in order stay gapless.',
+            actions: CROSSFADE_OPTIONS.map((s) => ({
+              label: s ? `${s} seconds` : 'Off',
+              icon: s ? 'git-merge-outline' : 'remove-circle-outline',
+              selected: s === crossfade,
+              onPress: () => setCrossfade(s),
+            })),
+          })
+        }
+      />
+      <Divider inset={56} />
+      <Row
+        icon="book"
+        color="#F76B15"
+        title="Audiobook speed"
+        value={fmtRate(rate)}
+        onPress={() =>
+          showActions({
+            title: 'Audiobook speed',
+            subtitle: 'For long tracks and audiobooks; music always plays at 1×',
+            actions: SPEEDS.map((r) => ({
+              label: fmtRate(r),
+              icon: 'speedometer-outline',
+              selected: Math.abs(r - rate) < 0.01,
+              onPress: () => setRate(r),
+            })),
+          })
+        }
+      />
+    </Card>
+  );
+}
+
+function InternetSection() {
+  const { colors } = useTheme();
+  const online = useOnline((s) => s.enabled);
+  return (
+    <>
+      <Card>
+        <Row
+          icon="globe"
+          color="#3E63DD"
+          title="Internet lookups"
+          right={
+            <Switch
+              value={online}
+              onValueChange={(v) => {
+                haptic.tap();
+                void setOnline(v);
+              }}
+              trackColor={{ true: colors.accent }}
+              accessibilityLabel="Allow internet lookups"
+            />
+          }
+        />
+        {online && (
+          <>
+            <Divider inset={56} />
+            <Row
+              icon="document-text"
+              color="#D6409F"
+              title="Find missing lyrics"
+              onPress={async () => findLyricsBulk(await tracksWithoutLyrics(await openDb()))}
+            />
+            <Divider inset={56} />
+            <Row
+              icon="image"
+              color="#F76B15"
+              title="Find missing covers"
+              onPress={() => router.push('/health/artwork')}
+            />
+          </>
+        )}
+      </Card>
+      <Txt variant="subhead" tone="tertiary" style={styles.note}>
+        Only used to find lyrics (LRCLIB) and album covers (iTunes, Cover Art Archive) when you ask.
+        Song titles are sent; nothing else leaves your phone.
+      </Txt>
+    </>
   );
 }
 
@@ -154,6 +264,30 @@ export default function Settings() {
         <ThemePicker />
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
+          PLAYBACK
+        </Txt>
+        <PlaybackSection />
+
+        <Txt variant="caption" tone="secondary" style={styles.label}>
+          INSIGHTS
+        </Txt>
+        <Card>
+          <Row
+            icon="stats-chart"
+            color="#6B4EFF"
+            title="Listening stats"
+            onPress={() => router.push('/stats')}
+          />
+          <Divider inset={56} />
+          <Row
+            icon="medkit"
+            color="#12A594"
+            title="Library health"
+            onPress={() => router.push('/health')}
+          />
+        </Card>
+
+        <Txt variant="caption" tone="secondary" style={styles.label}>
           LIBRARY
         </Txt>
         <Card>
@@ -194,6 +328,11 @@ export default function Settings() {
         </Card>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
+          INTERNET
+        </Txt>
+        <InternetSection />
+
+        <Txt variant="caption" tone="secondary" style={styles.label}>
           BACKUP
         </Txt>
         <Card>
@@ -224,7 +363,7 @@ export default function Settings() {
         </Card>
 
         <Txt variant="caption" tone="tertiary" style={styles.footer}>
-          musica {Constants.expoConfig?.version ?? ''} · Everything stays on this device
+          musica {Constants.expoConfig?.version ?? ''} · Your music stays on this device
         </Txt>
       </View>
     </ScrollView>
@@ -257,4 +396,5 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 1 },
   },
   footer: { textAlign: 'center', marginTop: space.xxxl, letterSpacing: 0 },
+  note: { marginTop: space.sm, marginHorizontal: space.xs, lineHeight: 18 },
 });

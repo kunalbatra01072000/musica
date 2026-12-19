@@ -7,6 +7,7 @@ import { openDb } from '@/db/client';
 import { getAlbum, resetAlbum, setAlbumArtwork, updateAlbum } from '@/db/repos/library';
 import { storeArtwork } from '@/lib/device';
 import { gcArtwork } from '@/lib/maintenance';
+import { openArtworkSearch } from '@/online/ArtworkSearch';
 import { refreshQueue } from '@/player/engine';
 import { bumpLibrary } from '@/store/library';
 import { toast } from '@/store/toast';
@@ -139,6 +140,21 @@ export default function EditAlbum() {
         <Field label="Title" value={title} onChangeText={setTitle} />
         <Field label="Album artist" value={artist} onChangeText={setArtist} />
         <Field label="Year" value={year} onChangeText={setYear} keyboardType="number-pad" />
+        <Button
+          title="Find artwork online"
+          kind="secondary"
+          icon="cloud-download-outline"
+          onPress={() =>
+            void openArtworkSearch(
+              { id: albumId, title: title || initial.title, albumArtist: artist || initial.artist || null },
+              () => {
+                void openDb()
+                  .then((db) => getAlbum(db, albumId))
+                  .then((a) => setArtwork(a?.artwork ?? null));
+              },
+            )
+          }
+        />
         <Button
           title="Reset to original"
           kind="ghost"

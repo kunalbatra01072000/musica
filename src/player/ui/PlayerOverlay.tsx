@@ -27,11 +27,12 @@ import { openTrackActions, toggleFavorite } from '../../ui/actions';
 import { Artwork, Glass, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
 import { cycleRepeat, next, previous, togglePlay, toggleShuffle } from '../engine';
 import { LyricsPanel } from './LyricsPanel';
+import { ChaptersPanel, SkipButton, SpeedButton, useCurrentChapter } from './LongForm';
 import { QueuePanel } from './QueuePanel';
 import { Scrubber } from './Scrubber';
 import { useCurrentTrack, usePlayer } from '../store';
 
-type Panel = 'art' | 'lyrics' | 'queue';
+type Panel = 'art' | 'lyrics' | 'queue' | 'chapters';
 
 const rgba = (hex: string, a: number) => {
   const [r, g, b] = parseHex(hex);
@@ -49,6 +50,8 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   const p = useSharedValue(0); // 0 = mini, 1 = full
   const [expanded, setExpanded] = useState(false);
   const [panel, setPanel] = useState<Panel>('art');
+  const chapter = useCurrentChapter();
+  const longForm = !!track?.longForm;
 
   let palette: Palette | null = null;
   try {
@@ -130,7 +133,9 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   if (!track) return null;
 
   const artSize = Math.min(width - space.xxl * 2, height * 0.42);
-  const showArt = panel === 'art';
+  // The chapters panel only exists for long-form tracks.
+  const shown: Panel = panel === 'chapters' && !longForm ? 'art' : panel;
+  const showArt = shown === 'art';
 
   return (
     <>
@@ -250,7 +255,19 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                   </Txt>
                 </View>
               </View>
-              {panel === 'lyrics' ? <LyricsPanel trackId={track.id} /> : <QueuePanel />}
+              {shown === 'lyrics' ? (
+                <LyricsPanel
+                  track={track}
+                  onEdit={() => {
+                    close();
+                    router.push(`/lyrics/${track.id}`);
+                  }}
+                />
+              ) : shown === 'chapters' ? (
+                <ChaptersPanel />
+              ) : (
+                <QueuePanel />
+              )}
             </Animated.View>
           )}
         </View>
@@ -271,7 +288,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                   {track.title}
                 </Txt>
                 <Txt variant="callout" tone="white" numberOfLines={1} style={{ opacity: 0.7 }}>
-                  {track.artist}
+                  {longForm && chapter.title ? chapter.title : track.artist}
                 </Txt>
               </Pressable>
               <IconButton
@@ -283,19 +300,28 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
             </View>
           )}
           <Scrubber color="#fff" />
-          <Transport />
+          <Transport longForm={longForm} />
           <View style={styles.bottomRow}>
+            {longForm && <SpeedButton />}
             <IconButton
-              name={panel === 'lyrics' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
+              name={shown === 'lyrics' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
               label="Lyrics"
               color="#fff"
-              onPress={() => setPanel(panel === 'lyrics' ? 'art' : 'lyrics')}
+              onPress={() => setPanel(shown === 'lyrics' ? 'art' : 'lyrics')}
             />
+            {longForm && chapter.count > 0 && (
+              <IconButton
+                name={shown === 'chapters' ? 'bookmarks' : 'bookmarks-outline'}
+                label="Chapters"
+                color="#fff"
+                onPress={() => setPanel(shown === 'chapters' ? 'art' : 'chapters')}
+              />
+            )}
             <IconButton
-              name={panel === 'queue' ? 'list-circle' : 'list'}
+              name={shown === 'queue' ? 'list-circle' : 'list'}
               label="Queue"
               color="#fff"
-              onPress={() => setPanel(panel === 'queue' ? 'art' : 'queue')}
+              onPress={() => setPanel(shown === 'queue' ? 'art' : 'queue')}
             />
           </View>
         </View>
@@ -304,20 +330,24 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   );
 }
 
-function Transport() {
+function Transport({ longForm }: { longForm: boolean }) {
   const playing = usePlayer((s) => s.playing);
   const shuffle = usePlayer((s) => s.shuffle);
   const repeat = usePlayer((s) => s.repeat);
   const dim = 'rgba(255,255,255,0.5)';
   return (
     <View style={styles.transport}>
-      <IconButton
-        name="shuffle"
-        size={22}
-        label={shuffle ? 'Shuffle on' : 'Shuffle off'}
-        color={shuffle ? '#fff' : dim}
-        onPress={() => void toggleShuffle()}
-      />
+      {longForm ? (
+        <SkipButton seconds={-15} />
+      ) : (
+        <IconButton
+          name="shuffle"
+          size={22}
+          label={shuffle ? 'Shuffle on' : 'Shuffle off'}
+          color={shuffle ? '#fff' : dim}
+          onPress={() => void toggleShuffle()}
+        />
+      )}
       <IconButton
         name="play-back"
         size={34}
@@ -349,22 +379,26 @@ function Transport() {
         color="#fff"
         onPress={() => void next()}
       />
-      <View>
-        <IconButton
-          name="repeat"
-          size={22}
-          label={`Repeat ${repeat}`}
-          color={repeat === 'off' ? dim : '#fff'}
-          onPress={() => void cycleRepeat()}
-        />
-        {repeat === 'one' && (
-          <View style={styles.badge}>
-            <Txt variant="caption" style={{ color: '#111', fontSize: 9, lineHeight: 11 }}>
-              1
-            </Txt>
-          </View>
-        )}
-      </View>
+      {longForm ? (
+        <SkipButton seconds={30} />
+      ) : (
+        <View>
+          <IconButton
+            name="repeat"
+            size={22}
+            label={`Repeat ${repeat}`}
+            color={repeat === 'off' ? dim : '#fff'}
+            onPress={() => void cycleRepeat()}
+          />
+          {repeat === 'one' && (
+            <View style={styles.badge}>
+              <Txt variant="caption" style={{ color: '#111', fontSize: 9, lineHeight: 11 }}>
+                1
+              </Txt>
+            </View>
+          )}
+        </View>
+      )}
     </View>
   );
 }

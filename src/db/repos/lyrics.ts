@@ -2,13 +2,19 @@ import { parseLyrics } from '../../lyrics/lrc';
 import type { Db } from '../types';
 import { normKey } from './library';
 
+/**
+ * Where lyrics came from. `user` is written by the sync editor, `online` by LRCLIB,
+ * `generated` by on-device transcription.
+ */
+export type LyricsSource = 'embedded' | 'lrc' | 'user' | 'online' | 'generated';
+
 export interface LyricsRow {
-  source: 'embedded' | 'lrc';
+  source: LyricsSource;
   synced: number;
   content: string;
 }
 
-export async function setLyrics(db: Db, trackId: number, source: 'embedded' | 'lrc', content: string): Promise<void> {
+export async function setLyrics(db: Db, trackId: number, source: LyricsSource, content: string): Promise<void> {
   const parsed = parseLyrics(content);
   await db.run(
     `INSERT INTO lyrics (track_id, source, synced, content) VALUES (?, ?, ?, ?)
@@ -17,17 +23,31 @@ export async function setLyrics(db: Db, trackId: number, source: 'embedded' | 'l
   );
 }
 
-export async function removeLyrics(db: Db, trackId: number, source: 'embedded' | 'lrc'): Promise<void> {
+export async function removeLyrics(db: Db, trackId: number, source: LyricsSource): Promise<void> {
   await db.run('DELETE FROM lyrics WHERE track_id = ? AND source = ?', [trackId, source]);
 }
 
-/** Imported .lrc wins over embedded lyrics; synced wins over unsynced. */
+export async function removeAllLyrics(db: Db, trackId: number): Promise<void> {
+  await db.run('DELETE FROM lyrics WHERE track_id = ?', [trackId]);
+}
+
+/** Your own edits win; then synced over plain; then imported .lrc, online, embedded, generated. */
 export function getLyrics(db: Db, trackId: number): Promise<LyricsRow | null> {
   return db.get<LyricsRow>(
     `SELECT source, synced, content FROM lyrics WHERE track_id = ?
-     ORDER BY synced DESC, CASE source WHEN 'lrc' THEN 0 ELSE 1 END LIMIT 1`,
+     ORDER BY source = 'user' DESC, synced DESC,
+       CASE source WHEN 'lrc' THEN 0 WHEN 'online' THEN 1 WHEN 'embedded' THEN 2 ELSE 3 END
+     LIMIT 1`,
     [trackId],
   );
+}
+
+/** Track ids that have no lyrics at all. */
+export async function tracksWithoutLyrics(db: Db): Promise<number[]> {
+  const rows = await db.all<{ id: number }>(
+    'SELECT id FROM tracks WHERE id NOT IN (SELECT DISTINCT track_id FROM lyrics) ORDER BY id',
+  );
+  return rows.map((r) => r.id);
 }
 
 const stem = (name: string) => normKey(name.replace(/\.[^.]+$/, ''));

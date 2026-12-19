@@ -11,8 +11,8 @@ import {
   type TrackRow,
   updateTracks,
 } from '@/db/repos/library';
-import { getLyrics, removeLyrics } from '@/db/repos/lyrics';
-import { attachLyrics } from '@/import/sources';
+import { getLyrics, removeAllLyrics } from '@/db/repos/lyrics';
+import { useQuery } from '@/hooks/useQuery';
 import { refreshQueue } from '@/player/engine';
 import { bumpLibrary } from '@/store/library';
 import { toast } from '@/store/toast';
@@ -59,7 +59,6 @@ export default function EditTrack() {
   const [tracks, setTracks] = useState<TrackRow[]>([]);
   const [initial, setInitial] = useState<Form>(EMPTY);
   const [form, setForm] = useState<Form>(EMPTY);
-  const [lyrics, setLyrics] = useState<'synced' | 'plain' | 'none'>('none');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -87,12 +86,11 @@ export default function EditTrack() {
       };
       setInitial(f);
       setForm(f);
-      if (!bulk && rows[0]) {
-        const l = await getLyrics(db, rows[0].id);
-        setLyrics(!l ? 'none' : l.synced ? 'synced' : 'plain');
-      }
     })();
   }, [ids, bulk]);
+
+  const { data: lyricsRow } = useQuery((db) => (bulk || !ids[0] ? Promise.resolve(null) : getLyrics(db, ids[0])), [ids[0], bulk]);
+  const lyrics = !lyricsRow ? 'none' : lyricsRow.synced ? 'synced' : 'plain';
 
   const set = (k: keyof Form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
   const changed = (k: keyof Form) => form[k] !== initial[k];
@@ -246,22 +244,15 @@ export default function EditTrack() {
                 kind="ghost"
                 onPress={async () => {
                   const db = await openDb();
-                  await removeLyrics(db, first.id, 'lrc');
-                  await removeLyrics(db, first.id, 'embedded');
-                  setLyrics('none');
+                  await removeAllLyrics(db, first.id);
                   bumpLibrary();
                 }}
               />
             )}
             <Button
-              title={lyrics === 'none' ? 'Add' : 'Replace'}
+              title={lyrics === 'none' ? 'Add' : 'Edit'}
               kind="secondary"
-              onPress={async () => {
-                if (await attachLyrics(first.id)) {
-                  const l = await getLyrics(await openDb(), first.id);
-                  setLyrics(!l ? 'none' : l.synced ? 'synced' : 'plain');
-                }
-              }}
+              onPress={() => router.push(`/lyrics/${first.id}`)}
             />
           </Card>
         )}

@@ -141,6 +141,10 @@ export const TrackItem = memo(function TrackItem({
   const subtitle = numbered
     ? track.artist
     : [track.artist, track.album].filter(Boolean).join(' · ');
+  const left =
+    track.longForm && track.resumePosition && track.duration > 0
+      ? Math.max(1, Math.round((track.duration - track.resumePosition) / 60))
+      : 0;
   return (
     <Pressable
       onPress={onPress}
@@ -199,7 +203,8 @@ export const TrackItem = memo(function TrackItem({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
           {!!track.favorite && <Ionicons name="heart" size={11} color={colors.accent} />}
           <Txt variant="subhead" tone="secondary" numberOfLines={1} style={{ flexShrink: 1 }}>
-            {subtitle || fmtTime(track.duration)}
+            {[subtitle, left ? `${left} min left` : ''].filter(Boolean).join(' · ') ||
+              fmtTime(track.duration)}
           </Txt>
         </View>
       </View>

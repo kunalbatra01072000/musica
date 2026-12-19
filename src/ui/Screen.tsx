@@ -51,6 +51,37 @@ export function ScreenHeader({ title, right }: { title: string; right?: ReactNod
   );
 }
 
+/** Header for pushed (non-tab) screens: back button row, then a large title. */
+export function PageHeader({
+  title,
+  subtitle,
+  right,
+}: {
+  title: string;
+  subtitle?: string;
+  right?: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={{ paddingTop: insets.top + space.xs }}>
+      <View style={styles.pageBar}>
+        <IconButton name="chevron-back" label="Back" filled onPress={() => router.back()} />
+        <View style={{ flexDirection: 'row', gap: space.xs }}>{right}</View>
+      </View>
+      <View style={{ paddingHorizontal: layout.gutter, paddingTop: space.sm, paddingBottom: space.md }}>
+        <Txt variant="display" accessibilityRole="header" numberOfLines={1}>
+          {title}
+        </Txt>
+        {subtitle && (
+          <Txt variant="callout" tone="secondary" style={{ marginTop: 2 }}>
+            {subtitle}
+          </Txt>
+        )}
+      </View>
+    </View>
+  );
+}
+
 export function FloatingBar({
   title,
   visible,
@@ -253,6 +284,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: layout.gutter,
     paddingBottom: space.md,
+  },
+  pageBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: space.sm,
+    height: 48,
   },
   floating: { position: 'absolute', top: 0, left: 0, right: 0 },
   floatingRow: {

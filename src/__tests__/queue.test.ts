@@ -1,3 +1,4 @@
+import { fadeGains, nextSpeed, shouldCrossfade } from '../player/crossfade';
 import { insertAt, move, PlayTracker, removeAt, shuffleUpcoming, unshuffle } from '../player/queue';
 
 const seq = (n: number) => Array.from({ length: n }, (_, i) => i);
@@ -51,5 +52,34 @@ describe('PlayTracker', () => {
     for (let i = 0; i < 40; i++) if (t.sample((pos += 0.5), true)) hits.push(pos);
     expect(hits).toEqual([10]);
     expect(t.completed).toBe(true);
+  });
+});
+
+describe('crossfade', () => {
+  const t = (o: Partial<Parameters<typeof shouldCrossfade>[0]> = {}) => ({
+    albumId: 1,
+    trackNo: 1,
+    discNo: 1,
+    longForm: 0,
+    duration: 200,
+    ...o,
+  });
+
+  it('keeps albums played in order gapless and never fades spoken word', () => {
+    expect(shouldCrossfade(t(), t({ trackNo: 2 }), 6)).toBe(false);
+    expect(shouldCrossfade(t(), t({ trackNo: 5 }), 6)).toBe(true);
+    expect(shouldCrossfade(t(), t({ albumId: 2 }), 6)).toBe(true);
+    expect(shouldCrossfade(t({ longForm: 1 }), t({ albumId: 2 }), 6)).toBe(false);
+    expect(shouldCrossfade(t({ duration: 10 }), t({ albumId: 2 }), 6)).toBe(false);
+    expect(shouldCrossfade(t(), t({ albumId: 2 }), 0)).toBe(false);
+  });
+
+  it('uses equal-power gains and cycles speeds', () => {
+    expect(fadeGains(0)).toEqual([1, 0]);
+    const [a, b] = fadeGains(0.5);
+    expect(a * a + b * b).toBeCloseTo(1);
+    expect(fadeGains(2)[1]).toBe(1);
+    expect(nextSpeed(1)).toBe(1.25);
+    expect(nextSpeed(3)).toBe(0.75);
   });
 });

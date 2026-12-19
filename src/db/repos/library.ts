@@ -28,6 +28,12 @@ export interface TrackRow {
   format: string;
   originalName: string;
   bitrate: number | null;
+  /** 1 when the track plays in long-form (audiobook) mode, computed from `longFormPref` or heuristics. */
+  longForm: number;
+  /** User override: null = automatic, 1 = always, 0 = never. */
+  longFormPref: number | null;
+  /** Saved position (seconds) for long-form tracks. */
+  resumePosition: number | null;
 }
 
 export interface AlbumRow {
@@ -58,12 +64,25 @@ export interface GenreRow {
   artwork: string | null;
 }
 
+/** Tracks at least this long play in long-form mode automatically. */
+export const LONG_FORM_SECONDS = 20 * 60;
+export const LONG_FORM_GENRES = ['audiobook', 'audiobooks', 'podcast', 'podcasts', 'spoken word', 'speech'];
+
+const LONG_FORM_SQL = `CASE
+    WHEN t.long_form IS NOT NULL THEN t.long_form
+    WHEN t.duration >= ${LONG_FORM_SECONDS} THEN 1
+    WHEN lower(t.original_name) LIKE '%.m4b' THEN 1
+    WHEN EXISTS (SELECT 1 FROM track_genres tg JOIN genres g ON g.id = tg.genre_id
+      WHERE tg.track_id = t.id AND g.name_key IN (${LONG_FORM_GENRES.map((g) => `'${g}'`).join(', ')})) THEN 1
+    ELSE 0 END`;
+
 export const TRACK_SELECT = `
   SELECT t.id, t.title, t.duration, t.track_no AS trackNo, t.disc_no AS discNo, t.year,
     t.composer, t.favorite, t.rating, t.play_count AS playCount, t.last_played_at AS lastPlayedAt,
     t.added_at AS addedAt, t.file_path AS filePath, t.format, t.original_name AS originalName,
     t.bitrate, t.artist_id AS artistId, ar.name AS artist, t.album_id AS albumId, al.title AS album,
-    aa.name AS albumArtist, al.artwork_path AS artwork, al.palette
+    aa.name AS albumArtist, al.artwork_path AS artwork, al.palette,
+    ${LONG_FORM_SQL} AS longForm, t.long_form AS longFormPref, t.resume_position AS resumePosition
   FROM tracks t
   LEFT JOIN artists ar ON ar.id = t.artist_id
   LEFT JOIN albums al ON al.id = t.album_id
@@ -429,9 +448,33 @@ export async function markPlayCompleted(db: Db, eventId: number): Promise<void> 
   await db.run('UPDATE play_events SET completed = 1 WHERE id = ?', [eventId]);
 }
 
+/** Stores how long the play lasted (and whether it reached the end) when the track changes. */
+export async function finishPlayEvent(db: Db, eventId: number, listened: number, completed: boolean): Promise<void> {
+  await db.run('UPDATE play_events SET listened = ?, completed = MAX(completed, ?) WHERE id = ?', [
+    Math.round(listened),
+    completed ? 1 : 0,
+    eventId,
+  ]);
+}
+
 export async function updateDuration(db: Db, trackId: number, duration: number): Promise<void> {
   await db.run('UPDATE tracks SET duration = ? WHERE id = ? AND (duration IS NULL OR duration <= 0)', [
     duration,
+    trackId,
+  ]);
+}
+
+/** Long-form override for tracks: null = automatic. */
+export async function setLongForm(db: Db, ids: number[], pref: 0 | 1 | null): Promise<void> {
+  await db.tx(async () => {
+    for (const id of ids) await db.run('UPDATE tracks SET long_form = ? WHERE id = ?', [pref, id]);
+  });
+}
+
+/** Remembers where a long-form track was left (null clears it, e.g. after finishing). */
+export async function saveResumePosition(db: Db, trackId: number, position: number | null): Promise<void> {
+  await db.run('UPDATE tracks SET resume_position = ? WHERE id = ?', [
+    position === null ? null : Math.round(position),
     trackId,
   ]);
 }

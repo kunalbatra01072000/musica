@@ -7,6 +7,7 @@ import {
   deleteTracks,
   getTracksByIds,
   setFavorite,
+  setLongForm,
   type TrackRow,
 } from '../db/repos/library';
 import { addToPlaylist, createPlaylist, listPlaylists, removeEntries } from '../db/repos/playlists';
@@ -129,6 +130,24 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
       label: 'Edit info',
       icon: 'create-outline',
       onPress: () => router.push({ pathname: '/edit/track', params: { ids: String(t.id) } }),
+    },
+    {
+      label: t.longForm ? 'Play as music' : 'Play as audiobook',
+      icon: t.longForm ? 'musical-note-outline' : 'book-outline',
+      onPress: async () => {
+        await setLongForm(await openDb(), [t.id], t.longForm ? 0 : 1);
+        bumpLibrary();
+        await refreshQueue();
+        toast(
+          t.longForm ? 'Plays as music' : 'Plays as audiobook · remembers your place',
+          t.longForm ? 'musical-note' : 'book',
+        );
+      },
+    },
+    {
+      label: 'Edit lyrics',
+      icon: 'chatbubble-ellipses-outline',
+      onPress: () => router.push(`/lyrics/${t.id}`),
     },
     {
       label: 'Add lyrics file',
