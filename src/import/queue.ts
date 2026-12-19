@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { bumpLibrary } from '../store/library';
 import { useToast } from '../store/toast';
 import { deviceEnv, type DeviceImportItem } from './deviceEnv';
+import { placeImported } from './destination';
 import { importOne, type ImportEnv } from './pipeline';
 
 export interface ImportState {
@@ -54,6 +55,7 @@ export function enqueueImport(items: DeviceImportItem[]): void {
 
 async function run() {
   const t = useToast.getState();
+  const placed = new Map<string, { name: string; count: number }>();
   toastId = t.show({ message: 'Importing…', icon: 'download', progress: 0, sticky: true });
   try {
     // Fresh env per run: a backup restore may have reopened the database since the last import.
@@ -63,6 +65,16 @@ async function run() {
       const item = pending.shift()!;
       useImport.setState({ current: item.name });
       const out = await importOne(env, item);
+      if (item.dest && (out.status === 'added' || out.status === 'duplicate')) {
+        try {
+          if (await placeImported(env.db, out.trackId, item.dest)) {
+            const key = `${item.dest.kind}:${item.dest.name}`;
+            placed.set(key, { name: item.dest.name, count: (placed.get(key)?.count ?? 0) + 1 });
+          }
+        } catch {
+          // The song is still in the library, just not placed.
+        }
+      }
       useImport.setState((s) => ({
         processed: s.processed + 1,
         added: s.added + (out.status === 'added' ? 1 : 0),
@@ -94,10 +106,18 @@ async function run() {
     bumpLibrary();
     if (toastId) useToast.getState().hide(toastId);
     toastId = null;
+    const into = [...placed.values()];
+    const skipped = s.failed.length + s.unsupported;
+    const message =
+      into.length === 1
+        ? `${into[0]!.count} song${into[0]!.count > 1 ? 's' : ''} added to ${into[0]!.name}${
+            skipped ? ` · ${skipped} skipped` : ''
+          }`
+        : summarize(s);
     useToast
       .getState()
       .show(
-        { message: summarize(s), icon: s.added ? 'checkmark-circle' : 'information-circle' },
+        { message, icon: s.added || into.length ? 'checkmark-circle' : 'information-circle' },
         3200,
       );
   }

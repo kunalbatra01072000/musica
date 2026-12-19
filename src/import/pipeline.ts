@@ -22,7 +22,7 @@ export interface ImportItem {
 
 export type ImportOutcome =
   | { status: 'added'; trackId: number; albumId: number }
-  | { status: 'duplicate' }
+  | { status: 'duplicate'; trackId: number }
   | { status: 'unsupported' }
   | { status: 'failed'; error: string };
 
@@ -80,9 +80,10 @@ export async function importOne(env: ImportEnv, item: ImportItem): Promise<Impor
   try {
     staged = await env.stage(item);
     const hash = await env.hash(staged.uri);
-    if (await findTrackByHash(env.db, hash)) {
+    const existing = await findTrackByHash(env.db, hash);
+    if (existing) {
       env.discard(staged.uri);
-      return { status: 'duplicate' };
+      return { status: 'duplicate', trackId: existing };
     }
 
     const src = await env.open(staged.uri);

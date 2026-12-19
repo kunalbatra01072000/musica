@@ -8,6 +8,7 @@ import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
 import { EXT_FORMAT, extOf } from '../tags/types';
 import type { DeviceImportItem } from './deviceEnv';
+import type { ImportDestination } from './destination';
 import { enqueueImport } from './queue';
 
 const MIME_EXT: Record<string, string> = {
@@ -46,7 +47,7 @@ export function nameFor(uri: string, name?: string | null, mime?: string | null)
 export const isAudioName = (name: string) => !!EXT_FORMAT[extOf(name)];
 export const isLyricsName = (name: string) => ['lrc', 'txt'].includes(extOf(name));
 
-export async function pickAudioFiles(): Promise<void> {
+export async function pickAudioFiles(dest?: ImportDestination): Promise<void> {
   const res = await DocumentPicker.getDocumentAsync({
     // expo-document-picker takes MIME types (it maps them to UTTypes on iOS).
     type: Platform.OS === 'ios' ? ['audio/*', 'audio/flac'] : ['audio/*'],
@@ -55,7 +56,12 @@ export async function pickAudioFiles(): Promise<void> {
   });
   if (res.canceled) return;
   enqueueImport(
-    res.assets.map((a) => ({ uri: a.uri, name: nameFor(a.uri, a.name, a.mimeType), temporary: true })),
+    res.assets.map((a) => ({
+      uri: a.uri,
+      name: nameFor(a.uri, a.name, a.mimeType),
+      temporary: true,
+      dest,
+    })),
   );
 }
 
@@ -71,7 +77,7 @@ function collectAudio(dir: Directory, out: DeviceImportItem[], depth = 0) {
 }
 
 /** Folder scan via the system directory picker (Android SAF; iOS where supported). */
-export async function pickFolder(): Promise<void> {
+export async function pickFolder(dest?: ImportDestination): Promise<void> {
   let dir: Directory;
   try {
     dir = await Directory.pickDirectoryAsync();
@@ -79,7 +85,7 @@ export async function pickFolder(): Promise<void> {
     const msg = (e as Error).message ?? '';
     if (/cancel/i.test(msg)) return;
     toast('Folders unavailable — pick files instead', 'folder-open');
-    return pickAudioFiles();
+    return pickAudioFiles(dest);
   }
   const items: DeviceImportItem[] = [];
   try {
@@ -92,7 +98,7 @@ export async function pickFolder(): Promise<void> {
     toast('No music in that folder', 'musical-note');
     return;
   }
-  enqueueImport(items);
+  enqueueImport(dest ? items.map((i) => ({ ...i, dest })) : items);
 }
 
 async function readText(uri: string): Promise<string> {

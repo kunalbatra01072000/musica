@@ -12,6 +12,7 @@ import {
 } from '../db/repos/library';
 import { addToPlaylist, createPlaylist, listPlaylists, removeEntries } from '../db/repos/playlists';
 import { attachLyrics, pickAudioFiles, pickFolder, pickLyricsFiles } from '../import/sources';
+import type { ImportDestination } from '../import/destination';
 import { openMoveToAlbum } from './albumMove';
 import { gcArtwork } from '../lib/maintenance';
 import { deleteQuietly } from '../lib/paths';
@@ -203,7 +204,18 @@ export async function tracksFor(ids: number[]) {
   return getTracksByIds(await openDb(), ids);
 }
 
-export function openImportSheet() {
+export function openImportSheet(dest?: ImportDestination, extra: SheetAction[] = []) {
+  if (dest) {
+    showActions({
+      title: `Add to ${dest.name}`,
+      actions: [
+        ...extra,
+        { label: 'Import files', icon: 'document-outline', onPress: () => void pickAudioFiles(dest) },
+        { label: 'Import folder', icon: 'folder-open-outline', onPress: () => void pickFolder(dest) },
+      ],
+    });
+    return;
+  }
   showActions({
     title: 'Import',
     actions: [

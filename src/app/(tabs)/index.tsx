@@ -79,14 +79,14 @@ export default function Home() {
     <ScrollView contentContainerStyle={{ paddingBottom: pad }} showsVerticalScrollIndicator={false}>
       <ScreenHeader
         title={title}
-        right={<IconButton name="add" label="Import music" filled onPress={openImportSheet} />}
+        right={<IconButton name="add" label="Import music" filled onPress={() => openImportSheet()} />}
       />
 
       {empty && (
         <EmptyState
           icon="musical-notes"
           title="Bring your music"
-          action={{ label: 'Import', icon: 'download-outline', onPress: openImportSheet }}
+          action={{ label: 'Import', icon: 'download-outline', onPress: () => openImportSheet() }}
           style={{ marginTop: 80 }}
         />
       )}
