@@ -34,7 +34,7 @@ export async function listPlaylists(db: Db): Promise<PlaylistSummary[]> {
       out.push({
         ...p,
         trackCount: rules ? await countRules(db, rules) : 0,
-        covers: uniqueCovers(tracks),
+        covers: p.artwork ? [p.artwork] : uniqueCovers(tracks),
       });
     } else {
       const count = await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM playlist_tracks WHERE playlist_id = ?', [p.id]);
@@ -44,7 +44,7 @@ export async function listPlaylists(db: Db): Promise<PlaylistSummary[]> {
          ORDER BY pt.position LIMIT 4`,
         [p.id],
       );
-      out.push({ ...p, trackCount: count?.n ?? 0, covers: covers.map((c) => c.a) });
+      out.push({ ...p, trackCount: count?.n ?? 0, covers: p.artwork ? [p.artwork] : covers.map((c) => c.a) });
     }
   }
   return out;

@@ -12,6 +12,7 @@ import {
 } from '../db/repos/library';
 import { addToPlaylist, createPlaylist, listPlaylists, removeEntries } from '../db/repos/playlists';
 import { attachLyrics, pickAudioFiles, pickFolder, pickLyricsFiles } from '../import/sources';
+import { openMoveToAlbum } from './albumMove';
 import { gcArtwork } from '../lib/maintenance';
 import { deleteQuietly } from '../lib/paths';
 import { generateLyricsFlow } from '../lyrics/generateFlow';
@@ -133,6 +134,11 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
       onPress: () => router.push(`/artist/${t.artistId}`),
     });
   actions.push(
+    {
+      label: 'Move to album…',
+      icon: 'albums-outline',
+      onPress: () => void openMoveToAlbum([t.id]),
+    },
     {
       label: 'Edit info',
       icon: 'create-outline',

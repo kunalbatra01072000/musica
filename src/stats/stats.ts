@@ -141,9 +141,9 @@ export function topArtists(db: Db, r: Range, limit = 10): Promise<TopArtist[]> {
   return db.all<TopArtist>(
     `${PLAYS}
      SELECT ar.id, ar.name, COUNT(*) AS plays, SUM(pe.secs) AS seconds,
-       (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
+       COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
          WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL
-         ORDER BY t2.play_count DESC LIMIT 1) AS artwork
+         ORDER BY t2.play_count DESC LIMIT 1)) AS artwork
      FROM pe JOIN tracks t ON t.id = pe.track_id JOIN artists ar ON ar.id = t.artist_id
      GROUP BY ar.id ORDER BY seconds DESC, plays DESC LIMIT ?`,
     [r.from, r.to, limit],

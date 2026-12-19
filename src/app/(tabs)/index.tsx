@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
@@ -25,18 +26,26 @@ import {
 } from '@/ui/primitives';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 
-const greeting = () => {
-  const h = new Date().getHours();
-  return h < 5
-    ? 'Good night'
-    : h < 12
-      ? 'Good morning'
-      : h < 18
-        ? 'Good afternoon'
-        : 'Good evening';
+/** A short music-flavoured title that suits the time of day; a fresh pick on each launch. */
+const greeting = (now = new Date()) => {
+  const h = now.getHours();
+  const pool =
+    h < 5
+      ? ['After hours', 'Midnight mix', 'Night grooves']
+      : h < 12
+        ? ['Rise & rhythm', 'Morning tunes', 'Fresh beats']
+        : h < 17
+          ? ['Afternoon jams', 'Hit play', 'Keep it rolling']
+          : h < 22
+            ? ['Golden hour', 'Evening grooves', 'Wind-down tunes']
+            : ['Night grooves', 'Midnight mix', 'Night spins'];
+  const weekend = now.getDay() === 0 || now.getDay() === 6;
+  const all = weekend && h >= 9 ? [...pool, 'Weekend groove', 'Turn it up'] : pool;
+  return all[Math.floor(Math.random() * all.length)]!;
 };
 
 export default function Home() {
+  const [title] = useState(() => greeting());
   const { width } = useWindowDimensions();
   const { colors } = useTheme();
   const pad = useBottomPad();
@@ -69,7 +78,7 @@ export default function Home() {
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: pad }} showsVerticalScrollIndicator={false}>
       <ScreenHeader
-        title={greeting()}
+        title={title}
         right={<IconButton name="add" label="Import music" filled onPress={openImportSheet} />}
       />
 

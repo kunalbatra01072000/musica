@@ -1,16 +1,34 @@
+import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import { artistAlbums, artistTracks, getArtist } from '@/db/repos/library';
+import { openDb } from '@/db/client';
+import { artistAlbums, artistTracks, getArtist, setArtistArtwork } from '@/db/repos/library';
 import { useQuery } from '@/hooks/useQuery';
+import type { Palette } from '@/lib/color';
+import { gcArtwork } from '@/lib/maintenance';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import { shufflePlay, startRadio } from '@/radio/start';
+import { bumpLibrary } from '@/store/library';
+import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
 import { openAlbumActions, openTrackActions } from '@/ui/actions';
+import { DragToAlbum, useAlbumDrag } from '@/ui/albumDrag';
+import { pickArtworkImage } from '@/ui/artworkPicker';
 import { AlbumTile, TrackItem } from '@/ui/items';
-import { Artwork, Button, EmptyState, IconButton, plural, SectionHeader, Txt } from '@/ui/primitives';
+import {
+  Artwork,
+  Button,
+  EmptyState,
+  IconButton,
+  plural,
+  PressableScale,
+  SectionHeader,
+  Txt,
+} from '@/ui/primitives';
 import { FloatingBar, PlayShuffle, useBottomPad } from '@/ui/Screen';
+import { showActions } from '@/ui/sheets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useState } from 'react';
 
@@ -20,8 +38,10 @@ export default function ArtistScreen() {
   const insets = useSafeAreaInsets();
   const pad = useBottomPad();
   const [scrolled, setScrolled] = useState(false);
+  const lifted = useAlbumDrag((s) => s.lifted);
   const current = useCurrentTrack();
   const playing = usePlayer((s) => s.playing);
+  const { colors } = useTheme();
   const { data: artist, loading } = useQuery((db) => getArtist(db, artistId), [artistId]);
   const { data: tracks } = useQuery((db) => artistTracks(db, artistId), [artistId]);
   const { data: albums } = useQuery((db) => artistAlbums(db, artistId), [artistId]);
@@ -31,15 +51,52 @@ export default function ArtistScreen() {
   const all = tracks ?? [];
   const name = artist?.name ?? '';
 
+  const setImage = async (art: { path: string; palette: Palette | null } | null) => {
+    const db = await openDb();
+    await setArtistArtwork(db, artistId, art?.path ?? null, art?.palette ?? null);
+    bumpLibrary();
+    void gcArtwork(db);
+  };
+  const editImage = () =>
+    showActions({
+      title: name,
+      actions: [
+        {
+          label: artist?.ownArtwork ? 'Choose another photo' : 'Choose photo',
+          icon: 'image-outline',
+          onPress: () => void pickArtworkImage().then((art) => art && setImage(art)),
+        },
+        ...(artist?.ownArtwork
+          ? [
+              {
+                label: 'Use album artwork',
+                icon: 'disc-outline' as const,
+                onPress: () => void setImage(null),
+              },
+            ]
+          : []),
+      ],
+    });
+
   return (
     <View style={{ flex: 1 }}>
       <ScrollView
+        scrollEnabled={!lifted}
         onScroll={(e) => setScrolled(e.nativeEvent.contentOffset.y > 160)}
         scrollEventThrottle={32}
         contentContainerStyle={{ paddingBottom: pad }}
       >
         <View style={[styles.hero, { paddingTop: insets.top + 56 }]}>
-          <Artwork uri={artist?.artwork} size={168} seed={name} rounded={84} icon="person" />
+          <PressableScale
+            onPress={editImage}
+            disabled={!artist}
+            accessibilityLabel="Change artist image"
+          >
+            <Artwork uri={artist?.artwork} size={168} seed={name} rounded={84} icon="person" />
+            <View style={[styles.camera, { backgroundColor: colors.elevated }]}>
+              <Ionicons name="camera" size={16} color={colors.text} />
+            </View>
+          </PressableScale>
           <Txt variant="display" style={{ textAlign: 'center' }} numberOfLines={2}>
             {name}
           </Txt>
@@ -65,15 +122,15 @@ export default function ArtistScreen() {
           <>
             <SectionHeader title="Top songs" />
             {all.slice(0, 5).map((t, i) => (
-              <TrackItem
-                key={t.id}
-                track={t}
-                active={current?.id === t.id}
-                playing={playing}
-                onPress={() => void playTracks(all, i, { context: name })}
-                onLongPress={() => openTrackActions(t)}
-                onMore={() => openTrackActions(t)}
-              />
+              <DragToAlbum key={t.id} ids={() => [t.id]} onLongPress={() => openTrackActions(t)}>
+                <TrackItem
+                  track={t}
+                  active={current?.id === t.id}
+                  playing={playing}
+                  onPress={() => void playTracks(all, i, { context: name })}
+                  onMore={() => openTrackActions(t)}
+                />
+              </DragToAlbum>
             ))}
           </>
         )}
@@ -103,15 +160,15 @@ export default function ArtistScreen() {
           <>
             <SectionHeader title="All songs" />
             {all.slice(5).map((t, i) => (
-              <TrackItem
-                key={t.id}
-                track={t}
-                active={current?.id === t.id}
-                playing={playing}
-                onPress={() => void playTracks(all, i + 5, { context: name })}
-                onLongPress={() => openTrackActions(t)}
-                onMore={() => openTrackActions(t)}
-              />
+              <DragToAlbum key={t.id} ids={() => [t.id]} onLongPress={() => openTrackActions(t)}>
+                <TrackItem
+                  track={t}
+                  active={current?.id === t.id}
+                  playing={playing}
+                  onPress={() => void playTracks(all, i + 5, { context: name })}
+                  onMore={() => openTrackActions(t)}
+                />
+              </DragToAlbum>
             ))}
           </>
         )}
@@ -133,4 +190,19 @@ export default function ArtistScreen() {
 
 const styles = StyleSheet.create({
   hero: { alignItems: 'center', gap: space.sm, paddingHorizontal: layout.gutter },
+  camera: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
 });

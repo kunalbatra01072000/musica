@@ -57,7 +57,9 @@ export interface ArtistRow {
   name: string;
   trackCount: number;
   albumCount: number;
+  /** The artist's own image if set, else one of their album covers. */
   artwork: string | null;
+  ownArtwork: string | null;
 }
 
 export interface GenreRow {
@@ -174,6 +176,32 @@ export async function setTrackArtwork(
 ): Promise<void> {
   const p = path && palette ? JSON.stringify(palette) : null;
   for (const id of ids) await db.run('UPDATE tracks SET artwork_path = ?, palette = ? WHERE id = ?', [path, p, id]);
+}
+
+/** Sets (or with `path` null, clears) an artist's image. */
+export async function setArtistArtwork(
+  db: Db,
+  artistId: number,
+  path: string | null,
+  palette: Palette | null,
+): Promise<void> {
+  await db.run('UPDATE artists SET artwork_path = ?, palette = ? WHERE id = ?', [
+    path,
+    path && palette ? JSON.stringify(palette) : null,
+    artistId,
+  ]);
+}
+
+/** Renumbers an album's songs in the given order (DB only; "Reset to original" restores tags). */
+export async function reorderAlbumTracks(db: Db, ordered: { id: number; discNo: number | null }[]): Promise<void> {
+  await db.tx(async () => {
+    const perDisc = new Map<number | null, number>();
+    for (const t of ordered) {
+      const n = (perDisc.get(t.discNo) ?? 0) + 1;
+      perDisc.set(t.discNo, n);
+      await db.run('UPDATE tracks SET track_no = ?, disc_no = ? WHERE id = ?', [n, t.discNo, t.id]);
+    }
+  });
 }
 
 export interface TrackInsert {
@@ -356,8 +384,8 @@ export function albumTracks(db: Db, albumId: number): Promise<TrackRow[]> {
 export function listArtists(db: Db): Promise<ArtistRow[]> {
   return db.all<ArtistRow>(`
     SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
-      (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
-        WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1) AS artwork
+      COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
+        WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1)) AS artwork, ar.artwork_path AS ownArtwork
     FROM artists ar JOIN tracks t ON t.artist_id = ar.id
     GROUP BY ar.id ORDER BY ar.name COLLATE NOCASE`);
 }
@@ -365,8 +393,8 @@ export function listArtists(db: Db): Promise<ArtistRow[]> {
 export function getArtist(db: Db, id: number): Promise<ArtistRow | null> {
   return db.get<ArtistRow>(
     `SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
-      (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
-        WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1) AS artwork
+      COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
+        WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1)) AS artwork, ar.artwork_path AS ownArtwork
      FROM artists ar LEFT JOIN tracks t ON t.artist_id = ar.id WHERE ar.id = ? GROUP BY ar.id`,
     [id],
   );
@@ -580,6 +608,76 @@ export async function resetTracks(db: Db, ids: number[]): Promise<void> {
   }
 }
 
+/** What Undo needs to put a song back: its previous album row (recreated if it was removed). */
+export interface AlbumMove {
+  trackId: number;
+  album: ({ id: number; album_key: string } & Record<string, Param>) | null;
+  albumArtist: string | null;
+}
+
+/** Moves songs into an existing album, or into a new one titled `newTitle`. */
+export async function moveTracksToAlbum(
+  db: Db,
+  ids: number[],
+  target: { albumId: number } | { newTitle: string },
+): Promise<{ albumId: number; previous: AlbumMove[] }> {
+  return db.tx(async () => {
+    const rows = await getTracksByIds(db, ids);
+    const previous: AlbumMove[] = [];
+    for (const r of rows) {
+      const album = r.albumId
+        ? await db.get<AlbumMove['album'] & object>('SELECT * FROM albums WHERE id = ?', [r.albumId])
+        : null;
+      previous.push({ trackId: r.id, album: album ?? null, albumArtist: r.albumArtist });
+    }
+    let albumId: number;
+    if ('albumId' in target) albumId = target.albumId;
+    else {
+      const first = rows[0];
+      albumId = (
+        await upsertAlbum(db, {
+          title: target.newTitle.trim() || UNKNOWN_ALBUM,
+          albumArtist: first?.artist || UNKNOWN_ARTIST,
+          year: first?.year ?? undefined,
+          addedAt: Date.now(),
+        })
+      ).id;
+    }
+    for (const r of rows) await db.run('UPDATE tracks SET album_id = ? WHERE id = ?', [albumId, r.id]);
+    await cleanupOrphans(db);
+    return { albumId, previous };
+  });
+}
+
+/** Undoes `moveTracksToAlbum`, recreating albums that were removed because they became empty. */
+export async function undoAlbumMove(db: Db, previous: AlbumMove[]): Promise<void> {
+  await db.tx(async () => {
+    for (const p of previous) {
+      let albumId: number | null = null;
+      if (p.album) {
+        const row = p.album;
+        const byId = await db.get<{ album_key: string }>('SELECT album_key FROM albums WHERE id = ?', [row.id]);
+        const byKey = await db.get<{ id: number }>('SELECT id FROM albums WHERE album_key = ?', [row.album_key]);
+        if (byId?.album_key === row.album_key) albumId = row.id;
+        else if (byKey) albumId = byKey.id;
+        else {
+          const values: Record<string, Param> = { ...row };
+          if (byId) delete values.id;
+          if (p.albumArtist) values.album_artist_id = await upsertArtist(db, p.albumArtist);
+          const cols = Object.keys(values);
+          const r = await db.run(
+            `INSERT INTO albums (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+            cols.map((c) => values[c] ?? null),
+          );
+          albumId = byId ? r.lastInsertRowId : row.id;
+        }
+      }
+      await db.run('UPDATE tracks SET album_id = ? WHERE id = ?', [albumId, p.trackId]);
+    }
+    await cleanupOrphans(db);
+  });
+}
+
 export interface AlbumPatch {
   title?: string;
   albumArtist?: string;
@@ -638,6 +736,18 @@ export async function resetAlbum(db: Db, albumId: number): Promise<number> {
   };
   const target = await updateAlbum(db, albumId, { title: o.title, albumArtist: o.albumArtist, year: o.year });
   if (o.artwork !== undefined) await setAlbumArtwork(db, target, o.artwork ?? null, o.palette ?? null);
+  const songs = await db.all<{ id: number; original_tags: string }>(
+    'SELECT id, original_tags FROM tracks WHERE album_id = ?',
+    [target],
+  );
+  for (const s of songs) {
+    const tags = JSON.parse(s.original_tags) as OriginalTags;
+    await db.run('UPDATE tracks SET track_no = ?, disc_no = ? WHERE id = ?', [
+      tags.trackNo ?? null,
+      tags.discNo ?? null,
+      s.id,
+    ]);
+  }
   return target;
 }
 
@@ -709,8 +819,8 @@ export async function search(db: Db, input: string, limit = 30): Promise<SearchR
     ),
     db.all<ArtistRow>(
       `SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
-         (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
-           WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1) AS artwork
+         COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
+           WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1)) AS artwork, ar.artwork_path AS ownArtwork
        FROM artists ar JOIN tracks t ON t.artist_id = ar.id
        WHERE ar.name LIKE ? ESCAPE '\\' GROUP BY ar.id ORDER BY ar.name COLLATE NOCASE LIMIT ?`,
       [like, 12],

@@ -39,6 +39,7 @@ import {
   queueNext,
   toggleFavorite,
 } from '@/ui/actions';
+import { DragToAlbum, useAlbumDrag } from '@/ui/albumDrag';
 import { AlbumTile, GenreTile, ListRow, SwipeRow, TrackItem } from '@/ui/items';
 import {
   Artwork,
@@ -170,6 +171,7 @@ function Songs() {
   const current = useCurrentTrack();
   const playing = usePlayer((s) => s.playing);
   const [selected, setSelected] = useState<Set<number> | null>(null);
+  const lifted = useAlbumDrag((s) => s.lifted);
   const tracks = data ?? [];
 
   useEffect(() => {
@@ -209,6 +211,7 @@ function Songs() {
         data={tracks}
         keyExtractor={(t) => String(t.id)}
         extraData={[selected, current?.id, playing]}
+        scrollEnabled={!lifted}
         contentContainerStyle={{ paddingBottom: pad + (selected ? 80 : 0) }}
         ListHeaderComponent={
           <View style={styles.listHeader}>
@@ -274,18 +277,22 @@ function Songs() {
               onTrigger: () => void toggleFavorite([item.id], !item.favorite),
             }}
           >
-            <TrackItem
-              track={item}
-              active={current?.id === item.id}
-              playing={playing}
-              selecting={!!selected}
-              selected={selected?.has(item.id)}
-              onPress={() =>
-                selected ? toggle(item.id) : void playTracks(tracks, index, { context: ctx })
-              }
+            <DragToAlbum
+              ids={() => (selected?.has(item.id) ? [...selected] : [item.id])}
               onLongPress={() => (selected ? toggle(item.id) : setSelected(new Set([item.id])))}
-              onMore={() => openTrackActions(item)}
-            />
+            >
+              <TrackItem
+                track={item}
+                active={current?.id === item.id}
+                playing={playing}
+                selecting={!!selected}
+                selected={selected?.has(item.id)}
+                onPress={() =>
+                  selected ? toggle(item.id) : void playTracks(tracks, index, { context: ctx })
+                }
+                onMore={() => openTrackActions(item)}
+              />
+            </DragToAlbum>
           </SwipeRow>
         )}
       />
