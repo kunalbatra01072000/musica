@@ -24,10 +24,13 @@ export default function AlbumScreen() {
     tint = undefined;
   }
 
-  if (!loading && !album) return <EmptyState icon="disc-outline" title="Album not found" style={{ flex: 1 }} />;
+  if (!loading && !album)
+    return <EmptyState icon="disc-outline" title="Album not found" style={{ flex: 1 }} />;
 
   const meta = album
-    ? [album.year, plural(album.trackCount, 'song'), fmtDuration(album.duration)].filter(Boolean).join(' · ')
+    ? [album.year, plural(album.trackCount, 'song'), fmtDuration(album.duration)]
+        .filter(Boolean)
+        .join(' · ')
     : undefined;
   const multiDisc = new Set((tracks ?? []).map((t) => t.discNo ?? 1)).size > 1;
 
@@ -41,8 +44,24 @@ export default function AlbumScreen() {
       tracks={tracks ?? []}
       loading={!tracks}
       numbered={!multiDisc}
-      cover={<Artwork uri={album?.artwork} size="100%" seed={album?.title ?? ''} rounded={radius.xl} icon="disc" />}
-      right={album && <IconButton name="ellipsis-horizontal" label="Album options" onPress={() => void openAlbumActions(album)} />}
+      cover={
+        <Artwork
+          uri={album?.artwork}
+          size="100%"
+          seed={album?.title ?? ''}
+          rounded={radius.xl}
+          icon="disc"
+        />
+      }
+      right={
+        album && (
+          <IconButton
+            name="ellipsis-horizontal"
+            label="Album options"
+            onPress={() => void openAlbumActions(album)}
+          />
+        )
+      }
     />
   );
 }

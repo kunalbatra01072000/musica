@@ -1,5 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutDown, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,16 +6,22 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useToast } from '../store/toast';
 import { useTheme } from '../theme/ThemeProvider';
 import { radius, space } from '../theme/tokens';
-import { type IconName, Txt } from './primitives';
+import { Glass, type IconName, Txt } from './primitives';
 
 export function ToastHost() {
   const t = useToast((s) => s.toast);
   const hide = useToast((s) => s.hide);
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   if (!t) return null;
   return (
-    <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { justifyContent: 'flex-start', paddingTop: insets.top + space.sm }]}>
+    <View
+      pointerEvents="box-none"
+      style={[
+        StyleSheet.absoluteFill,
+        { justifyContent: 'flex-start', paddingTop: insets.top + space.sm },
+      ]}
+    >
       <Animated.View
         key={t.id}
         entering={FadeInUp.springify().damping(18)}
@@ -24,7 +29,7 @@ export function ToastHost() {
         layout={LinearTransition}
         style={styles.wrap}
       >
-        <BlurView intensity={60} tint={isDark ? 'dark' : 'light'} style={[styles.toast, { borderColor: colors.separator }]}>
+        <Glass intensity={60} style={[styles.toast, { borderColor: colors.separator }]}>
           {t.icon && <Ionicons name={t.icon as IconName} size={18} color={colors.accent} />}
           <Txt variant="callout" style={{ flex: 1 }} numberOfLines={2}>
             {t.message}
@@ -44,10 +49,15 @@ export function ToastHost() {
           )}
           {t.progress !== undefined && (
             <View style={[styles.track, { backgroundColor: colors.fillStrong }]}>
-              <View style={[styles.fill, { width: `${Math.round(t.progress * 100)}%`, backgroundColor: colors.accent }]} />
+              <View
+                style={[
+                  styles.fill,
+                  { width: `${Math.round(t.progress * 100)}%`, backgroundColor: colors.accent },
+                ]}
+              />
             </View>
           )}
-        </BlurView>
+        </Glass>
       </Animated.View>
     </View>
   );

@@ -1,5 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
@@ -25,7 +24,7 @@ import { absUri } from '../../lib/paths';
 import { useTheme } from '../../theme/ThemeProvider';
 import { layout, motion, radius, space } from '../../theme/tokens';
 import { openTrackActions, toggleFavorite } from '../../ui/actions';
-import { Artwork, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
+import { Artwork, Glass, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
 import { cycleRepeat, next, previous, togglePlay, toggleShuffle } from '../engine';
 import { LyricsPanel } from './LyricsPanel';
 import { QueuePanel } from './QueuePanel';
@@ -136,12 +135,29 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   return (
     <>
       {/* Mini player */}
-      <Animated.View style={[styles.miniWrap, { bottom: bottomOffset }, miniStyle]} pointerEvents={expanded ? 'none' : 'auto'}>
+      <Animated.View
+        style={[styles.miniWrap, { bottom: bottomOffset }, miniStyle]}
+        pointerEvents={expanded ? 'none' : 'auto'}
+      >
         <GestureDetector gesture={miniPan}>
-          <Pressable onPress={open} accessibilityRole="button" accessibilityLabel={`Now playing ${track.title}. Open player`}>
-            <BlurView intensity={70} tint={isDark ? 'dark' : 'light'} style={[styles.mini, { borderColor: colors.separator }]}>
-              <View style={[StyleSheet.absoluteFill, { backgroundColor: rgba(tint, isDark ? 0.35 : 0.12) }]} />
-              <Artwork uri={track.artwork} size={44} seed={track.album ?? track.title} rounded={radius.md} />
+          <Pressable
+            onPress={open}
+            accessibilityRole="button"
+            accessibilityLabel={`Now playing ${track.title}. Open player`}
+          >
+            <Glass intensity={70} style={[styles.mini, { borderColor: colors.separator }]}>
+              <View
+                style={[
+                  StyleSheet.absoluteFill,
+                  { backgroundColor: rgba(tint, isDark ? 0.35 : 0.12) },
+                ]}
+              />
+              <Artwork
+                uri={track.artwork}
+                size={44}
+                seed={track.album ?? track.title}
+                rounded={radius.md}
+              />
               <View style={{ flex: 1 }}>
                 <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
                   {track.title}
@@ -150,10 +166,15 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                   {track.artist}
                 </Txt>
               </View>
-              <IconButton name={playing ? 'pause' : 'play'} size={26} label={playing ? 'Pause' : 'Play'} onPress={() => void togglePlay()} />
+              <IconButton
+                name={playing ? 'pause' : 'play'}
+                size={26}
+                label={playing ? 'Pause' : 'Play'}
+                onPress={() => void togglePlay()}
+              />
               <IconButton name="play-forward" size={24} label="Next" onPress={() => void next()} />
               <MiniProgress color={palette?.accent ?? colors.accent} />
-            </BlurView>
+            </Glass>
           </Pressable>
         </GestureDetector>
       </Animated.View>
@@ -162,7 +183,13 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
       <Animated.View style={[styles.full, sheetStyle]} pointerEvents={expanded ? 'auto' : 'none'}>
         <View style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} />
         {track.artwork && (
-          <Image source={{ uri: absUri(track.artwork) }} style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} blurRadius={70} contentFit="cover" transition={400} />
+          <Image
+            source={{ uri: absUri(track.artwork) }}
+            style={[StyleSheet.absoluteFill, { opacity: 0.55 }]}
+            blurRadius={70}
+            contentFit="cover"
+            transition={400}
+          />
         )}
         <LinearGradient
           colors={[rgba(tint, 0.35), rgba(tint, 0.75), rgba('#000000', 0.85)]}
@@ -175,10 +202,20 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
             <View style={styles.grabber} />
             <View style={styles.topBar}>
               <IconButton name="chevron-down" label="Close player" color="#fff" onPress={close} />
-              <Txt variant="caption" tone="white" style={{ opacity: 0.7, textTransform: 'uppercase' }} numberOfLines={1}>
+              <Txt
+                variant="caption"
+                tone="white"
+                style={{ opacity: 0.7, textTransform: 'uppercase' }}
+                numberOfLines={1}
+              >
                 {context ?? 'Now playing'}
               </Txt>
-              <IconButton name="ellipsis-horizontal" label="More" color="#fff" onPress={() => openTrackActions(track)} />
+              <IconButton
+                name="ellipsis-horizontal"
+                label="More"
+                color="#fff"
+                onPress={() => openTrackActions(track)}
+              />
             </View>
           </View>
         </GestureDetector>
@@ -187,11 +224,21 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
           {showArt ? (
             <View style={styles.artArea}>
               <Animated.View style={[styles.artShadow, artStyle]}>
-                <Artwork uri={track.artwork} size={artSize} seed={track.album ?? track.title} rounded={radius.xl} transition={300} />
+                <Artwork
+                  uri={track.artwork}
+                  size={artSize}
+                  seed={track.album ?? track.title}
+                  rounded={radius.xl}
+                  transition={300}
+                />
               </Animated.View>
             </View>
           ) : (
-            <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(120)} style={{ flex: 1 }}>
+            <Animated.View
+              entering={FadeIn.duration(200)}
+              exiting={FadeOut.duration(120)}
+              style={{ flex: 1 }}
+            >
               <View style={styles.compactHeader}>
                 <Artwork uri={track.artwork} size={52} seed={track.album ?? track.title} />
                 <View style={{ flex: 1 }}>
@@ -230,7 +277,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
               <IconButton
                 name={track.favorite ? 'heart' : 'heart-outline'}
                 label={track.favorite ? 'Unlove' : 'Love'}
-                color={track.favorite ? palette?.accent ?? '#fff' : '#fff'}
+                color={track.favorite ? (palette?.accent ?? '#fff') : '#fff'}
                 onPress={() => void toggleFavorite([track.id], !track.favorite)}
               />
             </View>
@@ -264,8 +311,20 @@ function Transport() {
   const dim = 'rgba(255,255,255,0.5)';
   return (
     <View style={styles.transport}>
-      <IconButton name="shuffle" size={22} label={shuffle ? 'Shuffle on' : 'Shuffle off'} color={shuffle ? '#fff' : dim} onPress={() => void toggleShuffle()} />
-      <IconButton name="play-back" size={34} label="Previous" color="#fff" onPress={() => void previous()} />
+      <IconButton
+        name="shuffle"
+        size={22}
+        label={shuffle ? 'Shuffle on' : 'Shuffle off'}
+        color={shuffle ? '#fff' : dim}
+        onPress={() => void toggleShuffle()}
+      />
+      <IconButton
+        name="play-back"
+        size={34}
+        label="Previous"
+        color="#fff"
+        onPress={() => void previous()}
+      />
       <PressableScale
         onPress={() => {
           haptic.impact();
@@ -276,9 +335,20 @@ function Transport() {
         accessibilityRole="button"
         accessibilityLabel={playing ? 'Pause' : 'Play'}
       >
-        <Ionicons name={playing ? 'pause' : 'play'} size={34} color="#111" style={{ marginLeft: playing ? 0 : 4 }} />
+        <Ionicons
+          name={playing ? 'pause' : 'play'}
+          size={34}
+          color="#111"
+          style={{ marginLeft: playing ? 0 : 4 }}
+        />
       </PressableScale>
-      <IconButton name="play-forward" size={34} label="Next" color="#fff" onPress={() => void next()} />
+      <IconButton
+        name="play-forward"
+        size={34}
+        label="Next"
+        color="#fff"
+        onPress={() => void next()}
+      />
       <View>
         <IconButton
           name="repeat"
@@ -325,10 +395,36 @@ const styles = StyleSheet.create({
     gap: space.md,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  miniTrack: { position: 'absolute', left: 14, right: 14, bottom: 0, height: 2, backgroundColor: 'rgba(127,127,127,0.2)' },
-  full: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', backgroundColor: '#000' },
-  grabber: { alignSelf: 'center', width: 38, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.35)' },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.sm },
+  miniTrack: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 0,
+    height: 2,
+    backgroundColor: 'rgba(127,127,127,0.2)',
+  },
+  full: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    overflow: 'hidden',
+    backgroundColor: '#000',
+  },
+  grabber: {
+    alignSelf: 'center',
+    width: 38,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.35)',
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: space.sm,
+  },
   artArea: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   artShadow: {
     shadowColor: '#000',
@@ -338,11 +434,29 @@ const styles = StyleSheet.create({
     elevation: 18,
     borderRadius: radius.xl,
   },
-  compactHeader: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.xl, paddingVertical: space.md },
+  compactHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingHorizontal: space.xl,
+    paddingVertical: space.md,
+  },
   controlsArea: { paddingHorizontal: space.xxl, gap: space.md },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  transport: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: space.xs },
-  playBtn: { width: 74, height: 74, borderRadius: 37, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  transport: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: space.xs,
+  },
+  playBtn: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   bottomRow: { flexDirection: 'row', justifyContent: 'space-around', marginTop: space.xs },
   badge: {
     position: 'absolute',

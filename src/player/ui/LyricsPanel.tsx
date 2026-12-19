@@ -23,13 +23,21 @@ export function LyricsPanel({ trackId }: { trackId: number }) {
         <Txt variant="headline" tone="white">
           No lyrics
         </Txt>
-        <Button title="Add .lrc file" icon="document-text-outline" kind="secondary" onPress={() => void attachLyrics(trackId)} />
+        <Button
+          title="Add .lrc file"
+          icon="document-text-outline"
+          kind="secondary"
+          onPress={() => void attachLyrics(trackId)}
+        />
       </View>
     );
   }
   if (!parsed.synced) {
     return (
-      <ScrollView contentContainerStyle={{ padding: space.xl }} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={{ padding: space.xl }}
+        showsVerticalScrollIndicator={false}
+      >
         <Txt variant="title" tone="white" style={{ lineHeight: 34, opacity: 0.92 }}>
           {parsed.text}
         </Txt>
@@ -63,7 +71,11 @@ function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
       renderItem={({ item, index }) => {
         const isActive = index === active;
         return (
-          <Pressable onPress={() => void seek(item.time)} style={styles.line} accessibilityRole="button">
+          <Pressable
+            onPress={() => void seek(item.time)}
+            style={styles.line}
+            accessibilityRole="button"
+          >
             <Txt
               variant="title"
               tone="white"

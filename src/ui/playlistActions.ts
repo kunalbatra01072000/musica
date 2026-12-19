@@ -25,7 +25,11 @@ export function newPlaylistFlow() {
             },
           }),
       },
-      { label: 'Smart playlist', icon: 'sparkles-outline', onPress: () => router.push('/smart/new') },
+      {
+        label: 'Smart playlist',
+        icon: 'sparkles-outline',
+        onPress: () => router.push('/smart/new'),
+      },
     ],
   });
 }
@@ -44,6 +48,14 @@ export function confirmDeletePlaylist(p: Pick<PlaylistRow, 'id' | 'name'>, onDon
   });
 }
 
-export function renamePlaylistFlow(p: Pick<PlaylistRow, 'id' | 'name'>, rename: (name: string) => Promise<void>) {
-  showPrompt({ title: 'Rename', initial: p.name, confirm: 'Save', onSubmit: (n) => void rename(n) });
+export function renamePlaylistFlow(
+  p: Pick<PlaylistRow, 'id' | 'name'>,
+  rename: (name: string) => Promise<void>,
+) {
+  showPrompt({
+    title: 'Rename',
+    initial: p.name,
+    confirm: 'Save',
+    onSubmit: (n) => void rename(n),
+  });
 }

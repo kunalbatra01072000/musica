@@ -3,7 +3,8 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 // APP_VARIANT=development builds the dev client with its own bundle ID so it can be
 // installed next to the release build (uses 2 of the 3 free-Apple-ID sideload slots).
 const IS_DEV = process.env.APP_VARIANT === 'development';
-const BASE_ID = process.env.MUSICA_BUNDLE_ID ?? 'com.musica.player';
+// `||` (not `??`): CI passes an empty string when the repo variable isn't set.
+const BASE_ID = process.env.MUSICA_BUNDLE_ID || 'com.musica.player';
 const BUNDLE_ID = IS_DEV ? `${BASE_ID}.dev` : BASE_ID;
 
 const AUDIO_UTIS = [

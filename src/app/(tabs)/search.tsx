@@ -1,7 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Keyboard, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import {
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { listGenres, search, type SearchResults } from '@/db/repos/library';
@@ -29,9 +37,17 @@ export default function Search() {
     return () => clearTimeout(t);
   }, [q]);
 
-  const { data: results } = useQuery<SearchResults | null>((db) => (debounced.trim() ? search(db, debounced) : Promise.resolve(null)), [debounced]);
+  const { data: results } = useQuery<SearchResults | null>(
+    (db) => (debounced.trim() ? search(db, debounced) : Promise.resolve(null)),
+    [debounced],
+  );
   const { data: genres } = useQuery((db) => listGenres(db));
-  const hasResults = !!results && (results.tracks.length || results.albums.length || results.artists.length || results.genres.length);
+  const hasResults =
+    !!results &&
+    (results.tracks.length ||
+      results.albums.length ||
+      results.artists.length ||
+      results.genres.length);
   const tileW = (width - layout.gutter * 2 - space.md) / 2;
 
   return (
@@ -58,20 +74,33 @@ export default function Search() {
         )}
       </View>
 
-      <ScrollView keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: pad }}>
+      <ScrollView
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: pad }}
+      >
         {!debounced.trim() ? (
           genres?.length ? (
             <>
               <SectionHeader title="Browse" />
               <View style={styles.grid}>
                 {genres.map((g) => (
-                  <GenreTile key={g.id} name={g.name} width={tileW} onPress={() => router.push(`/genre/${g.id}`)} />
+                  <GenreTile
+                    key={g.id}
+                    name={g.name}
+                    width={tileW}
+                    onPress={() => router.push(`/genre/${g.id}`)}
+                  />
                 ))}
               </View>
             </>
           ) : null
         ) : !results ? null : !hasResults ? (
-          <EmptyState icon="search" title={`No results for “${debounced.trim()}”`} style={{ marginTop: 60 }} />
+          <EmptyState
+            icon="search"
+            title={`No results for “${debounced.trim()}”`}
+            style={{ marginTop: 60 }}
+          />
         ) : (
           <Animated.View entering={FadeIn.duration(150)}>
             {results.tracks.length > 0 && (
@@ -96,9 +125,19 @@ export default function Search() {
             {results.albums.length > 0 && (
               <>
                 <SectionHeader title="Albums" />
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}
+                >
                   {results.albums.map((a) => (
-                    <AlbumTile key={a.id} album={a} width={136} onPress={() => router.push(`/album/${a.id}`)} onLongPress={() => void openAlbumActions(a)} />
+                    <AlbumTile
+                      key={a.id}
+                      album={a}
+                      width={136}
+                      onPress={() => router.push(`/album/${a.id}`)}
+                      onLongPress={() => void openAlbumActions(a)}
+                    />
                   ))}
                 </ScrollView>
               </>
@@ -111,7 +150,9 @@ export default function Search() {
                     key={a.id}
                     title={a.name}
                     subtitle={plural(a.trackCount, 'song')}
-                    left={<Artwork uri={a.artwork} size={48} seed={a.name} rounded={24} icon="person" />}
+                    left={
+                      <Artwork uri={a.artwork} size={48} seed={a.name} rounded={24} icon="person" />
+                    }
                     onPress={() => router.push(`/artist/${a.id}`)}
                   />
                 ))}
@@ -122,7 +163,13 @@ export default function Search() {
                 <SectionHeader title="Genres" />
                 <View style={styles.grid}>
                   {results.genres.map((g) => (
-                    <GenreTile key={g.id} name={g.name} count={g.trackCount} width={tileW} onPress={() => router.push(`/genre/${g.id}`)} />
+                    <GenreTile
+                      key={g.id}
+                      name={g.name}
+                      count={g.trackCount}
+                      width={tileW}
+                      onPress={() => router.push(`/genre/${g.id}`)}
+                    />
                   ))}
                 </View>
               </>

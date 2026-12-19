@@ -24,12 +24,18 @@ export async function toggleFavorite(ids: number[], favorite: boolean) {
   await setFavorite(db, ids, favorite);
   bumpLibrary();
   void refreshQueue();
-  toast(favorite ? (ids.length > 1 ? `Loved ${ids.length} songs` : 'Loved') : 'Removed from Loved', favorite ? 'heart' : 'heart-dislike');
+  toast(
+    favorite ? (ids.length > 1 ? `Loved ${ids.length} songs` : 'Loved') : 'Removed from Loved',
+    favorite ? 'heart' : 'heart-dislike',
+  );
 }
 
 export async function queueNext(tracks: TrackRow[]) {
   playNext(tracks);
-  toast(tracks.length > 1 ? `${tracks.length} songs play next` : 'Playing next', 'return-down-forward');
+  toast(
+    tracks.length > 1 ? `${tracks.length} songs play next` : 'Playing next',
+    'return-down-forward',
+  );
 }
 
 export async function queueLast(tracks: TrackRow[]) {
@@ -63,7 +69,11 @@ export async function addTracksToPlaylist(trackIds: number[]) {
             },
           }),
       },
-      ...lists.map<SheetAction>((p) => ({ label: p.name, icon: 'musical-notes-outline', onPress: () => void add(p.id, p.name) })),
+      ...lists.map<SheetAction>((p) => ({
+        label: p.name,
+        icon: 'musical-notes-outline',
+        onPress: () => void add(p.id, p.name),
+      })),
     ],
   });
 }
@@ -91,18 +101,40 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
   const actions: SheetAction[] = [
     { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext([t]) },
     { label: 'Add to queue', icon: 'list', onPress: () => void queueLast([t]) },
-    { label: 'Add to playlist', icon: 'add-circle-outline', onPress: () => void addTracksToPlaylist([t.id]) },
+    {
+      label: 'Add to playlist',
+      icon: 'add-circle-outline',
+      onPress: () => void addTracksToPlaylist([t.id]),
+    },
     {
       label: t.favorite ? 'Unlove' : 'Love',
       icon: t.favorite ? 'heart-dislike-outline' : 'heart-outline',
       onPress: () => void toggleFavorite([t.id], !t.favorite),
     },
   ];
-  if (t.albumId) actions.push({ label: 'Go to album', icon: 'disc-outline', onPress: () => router.push(`/album/${t.albumId}`) });
-  if (t.artistId) actions.push({ label: 'Go to artist', icon: 'person-outline', onPress: () => router.push(`/artist/${t.artistId}`) });
+  if (t.albumId)
+    actions.push({
+      label: 'Go to album',
+      icon: 'disc-outline',
+      onPress: () => router.push(`/album/${t.albumId}`),
+    });
+  if (t.artistId)
+    actions.push({
+      label: 'Go to artist',
+      icon: 'person-outline',
+      onPress: () => router.push(`/artist/${t.artistId}`),
+    });
   actions.push(
-    { label: 'Edit info', icon: 'create-outline', onPress: () => router.push({ pathname: '/edit/track', params: { ids: String(t.id) } }) },
-    { label: 'Add lyrics file', icon: 'document-text-outline', onPress: () => void attachLyrics(t.id) },
+    {
+      label: 'Edit info',
+      icon: 'create-outline',
+      onPress: () => router.push({ pathname: '/edit/track', params: { ids: String(t.id) } }),
+    },
+    {
+      label: 'Add lyrics file',
+      icon: 'document-text-outline',
+      onPress: () => void attachLyrics(t.id),
+    },
   );
   if (ctx.playlistId && ctx.entryId) {
     const { playlistId, entryId } = ctx;
@@ -116,8 +148,19 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
       },
     });
   }
-  actions.push({ label: 'Delete from library', icon: 'trash-outline', destructive: true, onPress: () => deleteTracksFlow([t.id]) });
-  showActions({ title: t.title, subtitle: [t.artist, t.album].filter(Boolean).join(' · '), artwork: t.artwork, seed: t.album ?? t.title, actions });
+  actions.push({
+    label: 'Delete from library',
+    icon: 'trash-outline',
+    destructive: true,
+    onPress: () => deleteTracksFlow([t.id]),
+  });
+  showActions({
+    title: t.title,
+    subtitle: [t.artist, t.album].filter(Boolean).join(' · '),
+    artwork: t.artwork,
+    seed: t.album ?? t.title,
+    actions,
+  });
 }
 
 export async function tracksFor(ids: number[]) {
@@ -130,12 +173,21 @@ export function openImportSheet() {
     actions: [
       { label: 'Files', icon: 'document-outline', onPress: () => void pickAudioFiles() },
       { label: 'Folder', icon: 'folder-open-outline', onPress: () => void pickFolder() },
-      { label: 'Lyrics (.lrc)', icon: 'document-text-outline', onPress: () => void pickLyricsFiles() },
+      {
+        label: 'Lyrics (.lrc)',
+        icon: 'document-text-outline',
+        onPress: () => void pickLyricsFiles(),
+      },
     ],
   });
 }
 
-export async function openAlbumActions(album: { id: number; title: string; albumArtist: string | null; artwork: string | null }) {
+export async function openAlbumActions(album: {
+  id: number;
+  title: string;
+  albumArtist: string | null;
+  artwork: string | null;
+}) {
   const tracks = await albumTracks(await openDb(), album.id);
   showActions({
     title: album.title,
@@ -145,9 +197,22 @@ export async function openAlbumActions(album: { id: number; title: string; album
     actions: [
       { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext(tracks) },
       { label: 'Add to queue', icon: 'list', onPress: () => void queueLast(tracks) },
-      { label: 'Add to playlist', icon: 'add-circle-outline', onPress: () => void addTracksToPlaylist(tracks.map((t) => t.id)) },
-      { label: 'Edit album', icon: 'create-outline', onPress: () => router.push(`/edit/album/${album.id}`) },
-      { label: 'Delete album', icon: 'trash-outline', destructive: true, onPress: () => deleteTracksFlow(tracks.map((t) => t.id)) },
+      {
+        label: 'Add to playlist',
+        icon: 'add-circle-outline',
+        onPress: () => void addTracksToPlaylist(tracks.map((t) => t.id)),
+      },
+      {
+        label: 'Edit album',
+        icon: 'create-outline',
+        onPress: () => router.push(`/edit/album/${album.id}`),
+      },
+      {
+        label: 'Delete album',
+        icon: 'trash-outline',
+        destructive: true,
+        onPress: () => deleteTracksFlow(tracks.map((t) => t.id)),
+      },
     ],
   });
 }

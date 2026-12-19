@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: development = dev client (connects to Metro); release = standalone app
+        description: release = standalone app (recommended); development = dev client (needs `npm start` on your PC)
         type: choice
-        options: [development, release]
-        default: development
+        options: [release, development]
+        default: release
 
 concurrency:
   group: ios-${{ github.ref }}-${{ inputs.variant }}
@@ -18,13 +18,19 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: macos-26
+    timeout-minutes: 90
     env:
       APP_VARIANT: ${{ inputs.variant }}
       MUSICA_BUNDLE_ID: ${{ vars.MUSICA_BUNDLE_ID }}
     steps:
       - uses: actions/checkout@v4
+
+      # Expo SDK 58 / React Native 0.88 need a recent Xcode (the app uses the scene life cycle,
+      # so building with the newest SDK is fine).
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
 
       - uses: actions/setup-node@v4
         with:

@@ -17,9 +17,22 @@ function playlistActions(p: PlaylistSummary) {
     subtitle: p.type === 'smart' ? 'Smart playlist' : plural(p.trackCount, 'song'),
     actions: [
       p.type === 'smart'
-        ? { label: 'Edit rules', icon: 'options-outline', onPress: () => router.push(`/smart/${p.id}`) }
-        : { label: 'Add songs', icon: 'add-circle-outline', onPress: () => router.push(`/pick/${p.id}`) },
-      { label: 'Delete', icon: 'trash-outline', destructive: true, onPress: () => confirmDeletePlaylist(p) },
+        ? {
+            label: 'Edit rules',
+            icon: 'options-outline',
+            onPress: () => router.push(`/smart/${p.id}`),
+          }
+        : {
+            label: 'Add songs',
+            icon: 'add-circle-outline',
+            onPress: () => router.push(`/pick/${p.id}`),
+          },
+      {
+        label: 'Delete',
+        icon: 'trash-outline',
+        destructive: true,
+        onPress: () => confirmDeletePlaylist(p),
+      },
     ],
   });
 }
@@ -29,7 +42,10 @@ export default function Playlists() {
   const { data, loading } = useQuery((db) => listPlaylists(db));
   return (
     <View style={{ flex: 1 }}>
-      <ScreenHeader title="Playlists" right={<IconButton name="add" label="New playlist" filled onPress={newPlaylistFlow} />} />
+      <ScreenHeader
+        title="Playlists"
+        right={<IconButton name="add" label="New playlist" filled onPress={newPlaylistFlow} />}
+      />
       {loading ? (
         <RowSkeletons />
       ) : !data?.length ? (

@@ -13,7 +13,12 @@ export function Field({ label, style, ...rest }: TextInputProps & { label: strin
       </Txt>
       <TextInput
         placeholderTextColor={colors.textTertiary}
-        style={[typeScale.body, styles.input, { color: colors.text, backgroundColor: colors.fill }, style]}
+        style={[
+          typeScale.body,
+          styles.input,
+          { color: colors.text, backgroundColor: colors.fill },
+          style,
+        ]}
         accessibilityLabel={label}
         {...rest}
       />

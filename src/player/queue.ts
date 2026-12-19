@@ -17,8 +17,18 @@ export function shuffleUpcoming<T>(queue: T[], index: number, rng: Rng = Math.ra
 }
 
 /** Restores the original order, keeping the current item current. */
-export function unshuffle<T>(original: T[], current: T | undefined, key: (t: T) => unknown): { queue: T[]; index: number } {
-  const index = current === undefined ? 0 : Math.max(0, original.findIndex((t) => key(t) === key(current)));
+export function unshuffle<T>(
+  original: T[],
+  current: T | undefined,
+  key: (t: T) => unknown,
+): { queue: T[]; index: number } {
+  const index =
+    current === undefined
+      ? 0
+      : Math.max(
+          0,
+          original.findIndex((t) => key(t) === key(current)),
+        );
   return { queue: original.slice(), index };
 }
 
@@ -34,7 +44,12 @@ export function removeAt<T>(queue: T[], index: number, at: number): { queue: T[]
   return { queue: q, index: Math.max(0, idx) };
 }
 
-export function move<T>(queue: T[], index: number, from: number, to: number): { queue: T[]; index: number } {
+export function move<T>(
+  queue: T[],
+  index: number,
+  from: number,
+  to: number,
+): { queue: T[]; index: number } {
   if (from === to) return { queue, index };
   const q = queue.slice();
   const [item] = q.splice(from, 1);

@@ -4,14 +4,30 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { openDb } from '@/db/client';
-import { getPlaylist, manualEntries, type PlaylistEntry, playlistTracks, reorderEntries, updatePlaylist } from '@/db/repos/playlists';
+import {
+  getPlaylist,
+  manualEntries,
+  type PlaylistEntry,
+  playlistTracks,
+  reorderEntries,
+  updatePlaylist,
+} from '@/db/repos/playlists';
 import { useQuery } from '@/hooks/useQuery';
 import { bumpLibrary } from '@/store/library';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
 import { openTrackActions } from '@/ui/actions';
 import { confirmDeletePlaylist, renamePlaylistFlow } from '@/ui/playlistActions';
-import { Artwork, Button, EmptyState, fmtDuration, IconButton, Mosaic, plural, Txt } from '@/ui/primitives';
+import {
+  Artwork,
+  Button,
+  EmptyState,
+  fmtDuration,
+  IconButton,
+  Mosaic,
+  plural,
+  Txt,
+} from '@/ui/primitives';
 import { ReorderableList } from '@/ui/Reorderable';
 import { CollectionScreen, useBottomPad } from '@/ui/Screen';
 import { showActions } from '@/ui/sheets';
@@ -26,12 +42,19 @@ export default function PlaylistScreen() {
     [pid],
   );
 
-  if (!loading && !playlist) return <EmptyState icon="musical-notes-outline" title="Playlist not found" style={{ flex: 1 }} />;
-  if (reordering && playlist) return <Reorder playlistId={pid} onDone={() => setReordering(false)} />;
+  if (!loading && !playlist)
+    return (
+      <EmptyState icon="musical-notes-outline" title="Playlist not found" style={{ flex: 1 }} />
+    );
+  if (reordering && playlist)
+    return <Reorder playlistId={pid} onDone={() => setReordering(false)} />;
 
   const list = tracks ?? [];
   const smart = playlist?.type === 'smart';
-  const covers = [...new Set(list.map((t) => t.artwork).filter((a): a is string => !!a))].slice(0, 4);
+  const covers = [...new Set(list.map((t) => t.artwork).filter((a): a is string => !!a))].slice(
+    0,
+    4,
+  );
   const total = list.reduce((n, t) => n + t.duration, 0);
 
   const more = () => {
@@ -40,10 +63,24 @@ export default function PlaylistScreen() {
       title: playlist.name,
       actions: [
         smart
-          ? { label: 'Edit rules', icon: 'options-outline', onPress: () => router.push(`/smart/${pid}`) }
-          : { label: 'Add songs', icon: 'add-circle-outline', onPress: () => router.push(`/pick/${pid}`) },
+          ? {
+              label: 'Edit rules',
+              icon: 'options-outline',
+              onPress: () => router.push(`/smart/${pid}`),
+            }
+          : {
+              label: 'Add songs',
+              icon: 'add-circle-outline',
+              onPress: () => router.push(`/pick/${pid}`),
+            },
         ...(!smart && list.length > 1
-          ? [{ label: 'Reorder', icon: 'reorder-three-outline' as const, onPress: () => setReordering(true) }]
+          ? [
+              {
+                label: 'Reorder',
+                icon: 'reorder-three-outline' as const,
+                onPress: () => setReordering(true),
+              },
+            ]
           : []),
         {
           label: 'Rename',
@@ -54,7 +91,12 @@ export default function PlaylistScreen() {
               bumpLibrary();
             }),
         },
-        { label: 'Delete playlist', icon: 'trash-outline', destructive: true, onPress: () => confirmDeletePlaylist(playlist, () => router.back()) },
+        {
+          label: 'Delete playlist',
+          icon: 'trash-outline',
+          destructive: true,
+          onPress: () => confirmDeletePlaylist(playlist, () => router.back()),
+        },
       ],
     });
   };
@@ -67,13 +109,35 @@ export default function PlaylistScreen() {
       meta={tracks ? `${plural(list.length, 'song')} · ${fmtDuration(total)}` : undefined}
       tracks={list}
       loading={!tracks}
-      cover={<Mosaic covers={covers} size="100%" seed={playlist?.name ?? ''} icon={smart ? 'sparkles' : 'musical-notes'} rounded={20} />}
+      cover={
+        <Mosaic
+          covers={covers}
+          size="100%"
+          seed={playlist?.name ?? ''}
+          icon={smart ? 'sparkles' : 'musical-notes'}
+          rounded={20}
+        />
+      }
       right={<IconButton name="ellipsis-horizontal" label="Playlist options" onPress={more} />}
-      entryActions={(t) => openTrackActions(t, smart ? {} : { playlistId: pid, entryId: (t as PlaylistEntry).entryId })}
+      entryActions={(t) =>
+        openTrackActions(t, smart ? {} : { playlistId: pid, entryId: (t as PlaylistEntry).entryId })
+      }
       empty={
         smart
-          ? { icon: 'sparkles-outline', title: 'No songs match', action: { label: 'Edit rules', onPress: () => router.push(`/smart/${pid}`) } }
-          : { icon: 'add-circle-outline', title: 'Empty playlist', action: { label: 'Add songs', icon: 'add', onPress: () => router.push(`/pick/${pid}`) } }
+          ? {
+              icon: 'sparkles-outline',
+              title: 'No songs match',
+              action: { label: 'Edit rules', onPress: () => router.push(`/smart/${pid}`) },
+            }
+          : {
+              icon: 'add-circle-outline',
+              title: 'Empty playlist',
+              action: {
+                label: 'Add songs',
+                icon: 'add',
+                onPress: () => router.push(`/pick/${pid}`),
+              },
+            }
       }
     />
   );
@@ -88,7 +152,11 @@ function Reorder({ playlistId, onDone }: { playlistId: number; onDone: () => voi
   const list = items ?? data ?? [];
 
   const save = async () => {
-    await reorderEntries(await openDb(), playlistId, list.map((e) => e.entryId));
+    await reorderEntries(
+      await openDb(),
+      playlistId,
+      list.map((e) => e.entryId),
+    );
     bumpLibrary();
     onDone();
   };
@@ -131,6 +199,18 @@ function Reorder({ playlistId, onDone }: { playlistId: number; onDone: () => voi
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.sm, height: 52 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: layout.gutter, height: 64 },
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: space.sm,
+    height: 52,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingLeft: layout.gutter,
+    height: 64,
+  },
 });

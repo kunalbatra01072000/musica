@@ -1,7 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 
 import { openDb } from '@/db/client';
@@ -94,7 +102,8 @@ export default function SmartEditor() {
   }, [key, error]);
   const shownCount = error ? null : count;
 
-  const update = (i: number, patch: Partial<Rule>) => setRules((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const update = (i: number, patch: Partial<Rule>) =>
+    setRules((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const save = async () => {
     if (error) return;
@@ -114,12 +123,19 @@ export default function SmartEditor() {
   };
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={{ flex: 1 }}
+    >
       <Stack.Screen
         options={{
           title: isNew ? 'Smart playlist' : 'Edit rules',
-          headerRight: () => <Button title="Save" kind="ghost" disabled={!!error} onPress={() => void save()} />,
-          headerLeft: () => <IconButton name="close" label="Cancel" onPress={() => router.back()} />,
+          headerRight: () => (
+            <Button title="Save" kind="ghost" disabled={!!error} onPress={() => void save()} />
+          ),
+          headerLeft: () => (
+            <IconButton name="close" label="Cancel" onPress={() => router.back()} />
+          ),
         }}
       />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
@@ -135,10 +151,21 @@ export default function SmartEditor() {
 
         {rules.map((r, i) => (
           <Animated.View key={i} entering={FadeIn} exiting={FadeOut} layout={LinearTransition}>
-            <RuleCard rule={r} onChange={(p) => update(i, p)} onRemove={rules.length > 1 ? () => setRules((rs) => rs.filter((_, j) => j !== i)) : undefined} />
+            <RuleCard
+              rule={r}
+              onChange={(p) => update(i, p)}
+              onRemove={
+                rules.length > 1 ? () => setRules((rs) => rs.filter((_, j) => j !== i)) : undefined
+              }
+            />
           </Animated.View>
         ))}
-        <Button title="Add rule" icon="add" kind="secondary" onPress={() => setRules((rs) => [...rs, defaultRule('artist')])} />
+        <Button
+          title="Add rule"
+          icon="add"
+          kind="secondary"
+          onPress={() => setRules((rs) => [...rs, defaultRule('artist')])}
+        />
 
         <View style={styles.matchRow}>
           <Txt variant="callout" tone="secondary">
@@ -162,14 +189,30 @@ export default function SmartEditor() {
           {sort?.field !== 'random' && (
             <Chip
               label={sort?.dir === 'desc' ? 'Descending' : 'Ascending'}
-              onPress={() => setSort({ field: sort!.field, dir: sort?.dir === 'desc' ? 'asc' : 'desc' })}
+              onPress={() =>
+                setSort({ field: sort!.field, dir: sort?.dir === 'desc' ? 'asc' : 'desc' })
+              }
             />
           )}
         </View>
-        <Field label="Limit" value={limit} onChangeText={setLimit} keyboardType="number-pad" placeholder="No limit" />
+        <Field
+          label="Limit"
+          value={limit}
+          onChangeText={setLimit}
+          keyboardType="number-pad"
+          placeholder="No limit"
+        />
 
-        <Txt variant="callout" tone={error ? 'danger' : 'accent'} style={{ textAlign: 'center', marginTop: space.sm }}>
-          {error ? 'Finish the rules' : shownCount === null ? ' ' : `${plural(shownCount, 'song')} match`}
+        <Txt
+          variant="callout"
+          tone={error ? 'danger' : 'accent'}
+          style={{ textAlign: 'center', marginTop: space.sm }}
+        >
+          {error
+            ? 'Finish the rules'
+            : shownCount === null
+              ? ' '
+              : `${plural(shownCount, 'song')} match`}
         </Txt>
       </ScrollView>
       <SheetHost />
@@ -177,7 +220,15 @@ export default function SmartEditor() {
   );
 }
 
-function RuleCard({ rule, onChange, onRemove }: { rule: Rule; onChange: (p: Partial<Rule>) => void; onRemove?: () => void }) {
+function RuleCard({
+  rule,
+  onChange,
+  onRemove,
+}: {
+  rule: Rule;
+  onChange: (p: Partial<Rule>) => void;
+  onRemove?: () => void;
+}) {
   const { colors } = useTheme();
   const kind = FIELD_KIND[rule.field];
   const pickField = () =>
@@ -193,10 +244,19 @@ function RuleCard({ rule, onChange, onRemove }: { rule: Rule; onChange: (p: Part
   const pickOp = () =>
     showActions({
       title: FIELD_LABEL[rule.field],
-      actions: OPS_BY_KIND[kind].map((op) => ({ label: OP_LABEL[op], icon: 'git-compare-outline', selected: op === rule.op, onPress: () => onChange({ op }) })),
+      actions: OPS_BY_KIND[kind].map((op) => ({
+        label: OP_LABEL[op],
+        icon: 'git-compare-outline',
+        selected: op === rule.op,
+        onPress: () => onChange({ op }),
+      })),
     });
 
-  const input = (value: string | number | undefined, set: (v: string) => void, placeholder: string) => (
+  const input = (
+    value: string | number | undefined,
+    set: (v: string) => void,
+    placeholder: string,
+  ) => (
     <TextInput
       value={value === undefined ? '' : String(value)}
       onChangeText={set}
@@ -211,7 +271,10 @@ function RuleCard({ rule, onChange, onRemove }: { rule: Rule; onChange: (p: Part
   return (
     <Card style={styles.card}>
       <View style={styles.cardTop}>
-        <Pressable onPress={pickField} style={[styles.pill, { backgroundColor: colors.accentSoft }]}>
+        <Pressable
+          onPress={pickField}
+          style={[styles.pill, { backgroundColor: colors.accentSoft }]}
+        >
           <Txt variant="callout" tone="accent" style={{ fontWeight: '700' }}>
             {FIELD_LABEL[rule.field]}
           </Txt>
@@ -226,13 +289,21 @@ function RuleCard({ rule, onChange, onRemove }: { rule: Rule; onChange: (p: Part
       </View>
       {kind !== 'bool' && rule.op !== 'never' && (
         <View style={styles.cardTop}>
-          {input(rule.value, (v) => onChange({ value: asValue(v) }), kind === 'date' ? 'Days' : kind === 'number' ? 'Value' : 'Text')}
+          {input(
+            rule.value,
+            (v) => onChange({ value: asValue(v) }),
+            kind === 'date' ? 'Days' : kind === 'number' ? 'Value' : 'Text',
+          )}
           {rule.op === 'between' && (
             <>
               <Txt variant="callout" tone="secondary">
                 and
               </Txt>
-              {input(rule.value2, (v) => onChange({ value2: v === '' ? undefined : Number(v) }), 'Value')}
+              {input(
+                rule.value2,
+                (v) => onChange({ value2: v === '' ? undefined : Number(v) }),
+                'Value',
+              )}
             </>
           )}
           {kind === 'date' && (
@@ -251,6 +322,13 @@ const styles = StyleSheet.create({
   matchRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   card: { padding: space.md, gap: space.md },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, height: 34, borderRadius: radius.full },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    height: 34,
+    borderRadius: radius.full,
+  },
   input: { flex: 1, height: 42, borderRadius: radius.md, paddingHorizontal: space.md },
 });

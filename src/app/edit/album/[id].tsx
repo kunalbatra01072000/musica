@@ -31,7 +31,11 @@ export default function EditAlbum() {
       .then((db) => getAlbum(db, albumId))
       .then((a) => {
         if (!a) return;
-        const i = { title: a.title, artist: a.albumArtist ?? '', year: a.year ? String(a.year) : '' };
+        const i = {
+          title: a.title,
+          artist: a.albumArtist ?? '',
+          year: a.year ? String(a.year) : '',
+        };
         setInitial(i);
         setTitle(i.title);
         setArtist(i.artist);
@@ -41,7 +45,12 @@ export default function EditAlbum() {
   }, [albumId]);
 
   const pickArtwork = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 1 });
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 1,
+    });
     if (res.canceled || !res.assets[0]) return;
     setArtBusy(true);
     try {
@@ -100,15 +109,26 @@ export default function EditAlbum() {
     });
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={{ flex: 1 }}
+    >
       <Stack.Screen
         options={{
-          headerRight: () => <Button title="Save" kind="ghost" loading={saving} onPress={() => void save()} />,
-          headerLeft: () => <IconButton name="close" label="Cancel" onPress={() => router.back()} />,
+          headerRight: () => (
+            <Button title="Save" kind="ghost" loading={saving} onPress={() => void save()} />
+          ),
+          headerLeft: () => (
+            <IconButton name="close" label="Cancel" onPress={() => router.back()} />
+          ),
         }}
       />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        <PressableScale onPress={() => void pickArtwork()} style={styles.art} accessibilityLabel="Change artwork">
+        <PressableScale
+          onPress={() => void pickArtwork()}
+          style={styles.art}
+          accessibilityLabel="Change artwork"
+        >
           <Artwork uri={artwork} size={180} seed={title} rounded={radius.xl} icon="disc" />
           <View style={styles.badge}>
             <Txt variant="subhead" tone="white" style={{ fontWeight: '700' }}>
@@ -119,7 +139,13 @@ export default function EditAlbum() {
         <Field label="Title" value={title} onChangeText={setTitle} />
         <Field label="Album artist" value={artist} onChangeText={setArtist} />
         <Field label="Year" value={year} onChangeText={setYear} keyboardType="number-pad" />
-        <Button title="Reset to original" kind="ghost" icon="refresh" onPress={reset} style={{ marginTop: space.md }} />
+        <Button
+          title="Reset to original"
+          kind="ghost"
+          icon="refresh"
+          onPress={reset}
+          style={{ marginTop: space.md }}
+        />
       </ScrollView>
       <SheetHost />
     </KeyboardAvoidingView>

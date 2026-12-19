@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react';
 import { type LayoutChangeEvent, StyleSheet, View } from 'react-native';
-import { GestureDetector, usePanGesture, useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import {
+  GestureDetector,
+  usePanGesture,
+  useSimultaneousGestures,
+  useTapGesture,
+} from 'react-native-gesture-handler';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { fmtTime, Txt } from '../../ui/primitives';
@@ -9,7 +20,13 @@ import { seek } from '../engine';
 import { usePlayer } from '../store';
 
 /** Progress bar that follows playback smoothly and supports tap/drag seeking. */
-export function Scrubber({ color = '#fff', trackColor = 'rgba(255,255,255,0.25)' }: { color?: string; trackColor?: string }) {
+export function Scrubber({
+  color = '#fff',
+  trackColor = 'rgba(255,255,255,0.25)',
+}: {
+  color?: string;
+  trackColor?: string;
+}) {
   const position = usePlayer((s) => s.position);
   const duration = usePlayer((s) => s.duration);
   const [width, setWidth] = useState(1);
@@ -69,7 +86,10 @@ export function Scrubber({ color = '#fff', trackColor = 'rgba(255,255,255,0.25)'
   return (
     <View>
       <GestureDetector gesture={gesture}>
-        <View style={styles.hit} onLayout={(e: LayoutChangeEvent) => setWidth(Math.max(1, e.nativeEvent.layout.width))}>
+        <View
+          style={styles.hit}
+          onLayout={(e: LayoutChangeEvent) => setWidth(Math.max(1, e.nativeEvent.layout.width))}
+        >
           <Animated.View style={[styles.track, { backgroundColor: trackColor }, bar]}>
             <Animated.View style={[styles.fill, { backgroundColor: color }, fill]} />
           </Animated.View>

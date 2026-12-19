@@ -1,10 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { type ComponentProps, memo, type PropsWithChildren, type ReactNode, useEffect } from 'react';
+import {
+  type ComponentProps,
+  memo,
+  type PropsWithChildren,
+  type ReactNode,
+  useEffect,
+} from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   type PressableProps,
   StyleSheet,
@@ -12,6 +20,7 @@ import {
   type TextProps,
   type TextStyle,
   View,
+  type ViewProps,
   type ViewStyle,
   type StyleProp,
 } from 'react-native';
@@ -30,6 +39,41 @@ import { useTheme } from '../theme/ThemeProvider';
 import { motion, radius, space, type as typeScale, type TypeVariant } from '../theme/tokens';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
+
+// ---------- Glass ----------
+
+/**
+ * Frosted surface. iOS uses a real blur; Android's BlurView needs a BlurTargetView wrapping the
+ * content behind it, so Android gets a near-opaque themed surface instead (readable everywhere).
+ */
+export function Glass({
+  children,
+  style,
+  intensity = 80,
+  ...rest
+}: PropsWithChildren<
+  { style?: StyleProp<ViewStyle>; intensity?: number } & Omit<ViewProps, 'style'>
+>) {
+  const { isDark } = useTheme();
+  if (Platform.OS === 'ios') {
+    return (
+      <BlurView intensity={intensity} tint={isDark ? 'dark' : 'light'} style={style} {...rest}>
+        {children}
+      </BlurView>
+    );
+  }
+  return (
+    <View
+      style={[
+        { backgroundColor: isDark ? 'rgba(30,30,38,0.97)' : 'rgba(255,255,255,0.97)' },
+        style,
+      ]}
+      {...rest}
+    >
+      {children}
+    </View>
+  );
+}
 
 // ---------- Text ----------
 
@@ -59,7 +103,8 @@ export function Txt({
 export const haptic = {
   tap: () => void Haptics.selectionAsync().catch(() => {}),
   impact: () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}),
-  success: () => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}),
+  success: () =>
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}),
 };
 
 export function PressableScale({
@@ -70,7 +115,11 @@ export function PressableScale({
   onPress,
   ...rest
 }: PropsWithChildren<
-  Omit<PressableProps, 'style'> & { style?: StyleProp<ViewStyle>; scaleTo?: number; hapticOnPress?: boolean }
+  Omit<PressableProps, 'style'> & {
+    style?: StyleProp<ViewStyle>;
+    scaleTo?: number;
+    hapticOnPress?: boolean;
+  }
 >) {
   const scale = useSharedValue(1);
   const reduced = useReducedMotion();
@@ -156,8 +205,18 @@ export function Button({
   disabled?: boolean;
 }) {
   const { colors } = useTheme();
-  const bg = { primary: colors.accent, secondary: colors.fill, ghost: 'transparent', danger: colors.fill }[kind];
-  const fg = { primary: colors.onAccent, secondary: colors.text, ghost: colors.accent, danger: colors.danger }[kind];
+  const bg = {
+    primary: colors.accent,
+    secondary: colors.fill,
+    ghost: 'transparent',
+    danger: colors.fill,
+  }[kind];
+  const fg = {
+    primary: colors.onAccent,
+    secondary: colors.text,
+    ghost: colors.accent,
+    danger: colors.danger,
+  }[kind];
   return (
     <PressableScale
       onPress={onPress}
@@ -212,7 +271,8 @@ export const Artwork = memo(function Artwork({
   icon?: IconName;
   transition?: number;
 }) {
-  const dim = size === '100%' ? { width: '100%' as const, aspectRatio: 1 } : { width: size, height: size };
+  const dim =
+    size === '100%' ? { width: '100%' as const, aspectRatio: 1 } : { width: size, height: size };
   const [a, b] = fallbackGradient(seed);
   return (
     <View style={[{ borderRadius: rounded, overflow: 'hidden' }, dim, style]}>
@@ -226,8 +286,17 @@ export const Artwork = memo(function Artwork({
           cachePolicy="memory-disk"
         />
       ) : (
-        <LinearGradient colors={[a, b]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, styles.center]}>
-          <Ionicons name={icon} size={typeof size === 'number' ? Math.max(14, size * 0.36) : 64} color="rgba(255,255,255,0.85)" />
+        <LinearGradient
+          colors={[a, b]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[StyleSheet.absoluteFill, styles.center]}
+        >
+          <Ionicons
+            name={icon}
+            size={typeof size === 'number' ? Math.max(14, size * 0.36) : 64}
+            color="rgba(255,255,255,0.85)"
+          />
         </LinearGradient>
       )}
     </View>
@@ -252,22 +321,44 @@ export function Mosaic({
   rounded?: number;
   style?: StyleProp<ViewStyle>;
 }) {
-  const dim = size === '100%' ? { width: '100%' as const, aspectRatio: 1 } : { width: size, height: size };
+  const dim =
+    size === '100%' ? { width: '100%' as const, aspectRatio: 1 } : { width: size, height: size };
   if (covers.length >= 4) {
     return (
-      <View style={[{ borderRadius: rounded, overflow: 'hidden', flexDirection: 'row', flexWrap: 'wrap' }, dim, style]}>
+      <View
+        style={[
+          { borderRadius: rounded, overflow: 'hidden', flexDirection: 'row', flexWrap: 'wrap' },
+          dim,
+          style,
+        ]}
+      >
         {covers.slice(0, 4).map((c) => (
-          <Image key={c} source={{ uri: absUri(c) }} style={{ width: '50%', height: '50%' }} contentFit="cover" />
+          <Image
+            key={c}
+            source={{ uri: absUri(c) }}
+            style={{ width: '50%', height: '50%' }}
+            contentFit="cover"
+          />
         ))}
       </View>
     );
   }
-  if (covers.length && !grad) return <Artwork uri={covers[0]} size={size} rounded={rounded} style={style} />;
+  if (covers.length && !grad)
+    return <Artwork uri={covers[0]} size={size} rounded={rounded} style={style} />;
   const [a, b] = grad ?? fallbackGradient(seed);
   return (
     <View style={[{ borderRadius: rounded, overflow: 'hidden' }, dim, style]}>
-      <LinearGradient colors={[a, b]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[StyleSheet.absoluteFill, styles.center]}>
-        <Ionicons name={icon} size={typeof size === 'number' ? size * 0.34 : 56} color="rgba(255,255,255,0.92)" />
+      <LinearGradient
+        colors={[a, b]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[StyleSheet.absoluteFill, styles.center]}
+      >
+        <Ionicons
+          name={icon}
+          size={typeof size === 'number' ? size * 0.34 : 56}
+          color="rgba(255,255,255,0.92)"
+        />
       </LinearGradient>
     </View>
   );
@@ -282,7 +373,10 @@ function Bar({ delay, color, active }: { delay: number; color: string; active: b
     if (active && !reduced) {
       h.set(
         withRepeat(
-          withSequence(withTiming(1, { duration: 320 + delay }), withTiming(0.25, { duration: 280 + delay })),
+          withSequence(
+            withTiming(1, { duration: 320 + delay }),
+            withTiming(0.25, { duration: 280 + delay }),
+          ),
           -1,
           true,
         ),
@@ -293,11 +387,27 @@ function Bar({ delay, color, active }: { delay: number; color: string; active: b
   return <Animated.View style={[{ width: 3, borderRadius: 2, backgroundColor: color }, s]} />;
 }
 
-export function PlayingBars({ active, color, size = 14 }: { active: boolean; color?: string; size?: number }) {
+export function PlayingBars({
+  active,
+  color,
+  size = 14,
+}: {
+  active: boolean;
+  color?: string;
+  size?: number;
+}) {
   const { colors } = useTheme();
   const c = color ?? colors.accent;
   return (
-    <View style={{ height: size, width: size + 2, flexDirection: 'row', alignItems: 'flex-end', gap: 2 }}>
+    <View
+      style={{
+        height: size,
+        width: size + 2,
+        flexDirection: 'row',
+        alignItems: 'flex-end',
+        gap: 2,
+      }}
+    >
       <Bar delay={0} color={c} active={active} />
       <Bar delay={90} color={c} active={active} />
       <Bar delay={40} color={c} active={active} />
@@ -327,19 +437,44 @@ export function EmptyState({
       <Txt variant="headline" style={{ textAlign: 'center' }}>
         {title}
       </Txt>
-      {action && <Button title={action.label} icon={action.icon} onPress={action.onPress} style={{ marginTop: space.sm }} />}
+      {action && (
+        <Button
+          title={action.label}
+          icon={action.icon}
+          onPress={action.onPress}
+          style={{ marginTop: space.sm }}
+        />
+      )}
     </View>
   );
 }
 
-export function Skeleton({ width, height, rounded = radius.sm, style }: { width: number | `${number}%`; height: number; rounded?: number; style?: StyleProp<ViewStyle> }) {
+export function Skeleton({
+  width,
+  height,
+  rounded = radius.sm,
+  style,
+}: {
+  width: number | `${number}%`;
+  height: number;
+  rounded?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
   const { colors } = useTheme();
   const o = useSharedValue(0.5);
   useEffect(() => {
     o.set(withRepeat(withTiming(1, { duration: 800 }), -1, true));
   }, [o]);
   const s = useAnimatedStyle(() => ({ opacity: o.get() }));
-  return <Animated.View style={[{ width, height, borderRadius: rounded, backgroundColor: colors.fillStrong }, s, style]} />;
+  return (
+    <Animated.View
+      style={[
+        { width, height, borderRadius: rounded, backgroundColor: colors.fillStrong },
+        s,
+        style,
+      ]}
+    />
+  );
 }
 
 export function RowSkeletons({ count = 8 }: { count?: number }) {
@@ -358,7 +493,13 @@ export function RowSkeletons({ count = 8 }: { count?: number }) {
   );
 }
 
-export function SectionHeader({ title, action }: { title: string; action?: { label: string; onPress: () => void } }) {
+export function SectionHeader({
+  title,
+  action,
+}: {
+  title: string;
+  action?: { label: string; onPress: () => void };
+}) {
   return (
     <View style={styles.section}>
       <Txt variant="title">{title}</Txt>
@@ -373,7 +514,17 @@ export function SectionHeader({ title, action }: { title: string; action?: { lab
   );
 }
 
-export function Chip({ label, active, onPress, icon }: { label: string; active?: boolean; onPress?: () => void; icon?: IconName }) {
+export function Chip({
+  label,
+  active,
+  onPress,
+  icon,
+}: {
+  label: string;
+  active?: boolean;
+  onPress?: () => void;
+  icon?: IconName;
+}) {
   const { colors } = useTheme();
   return (
     <PressableScale
@@ -384,19 +535,40 @@ export function Chip({ label, active, onPress, icon }: { label: string; active?:
       accessibilityState={{ selected: !!active }}
     >
       {icon && <Ionicons name={icon} size={14} color={active ? colors.bg : colors.text} />}
-      <Text style={[typeScale.subhead, { color: active ? colors.bg : colors.text, fontWeight: '600' }]}>{label}</Text>
+      <Text
+        style={[typeScale.subhead, { color: active ? colors.bg : colors.text, fontWeight: '600' }]}
+      >
+        {label}
+      </Text>
     </PressableScale>
   );
 }
 
 export function Divider({ inset = 0 }: { inset?: number }) {
   const { colors } = useTheme();
-  return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.separator, marginLeft: inset }} />;
+  return (
+    <View
+      style={{
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: colors.separator,
+        marginLeft: inset,
+      }}
+    />
+  );
 }
 
 export function Card({ children, style }: PropsWithChildren<{ style?: StyleProp<ViewStyle> }>) {
   const { colors } = useTheme();
-  return <View style={[{ backgroundColor: colors.surface, borderRadius: radius.xl, overflow: 'hidden' }, style]}>{children}</View>;
+  return (
+    <View
+      style={[
+        { backgroundColor: colors.surface, borderRadius: radius.xl, overflow: 'hidden' },
+        style,
+      ]}
+    >
+      {children}
+    </View>
+  );
 }
 
 export function Spacer({ h = 0, w = 0 }: { h?: number; w?: number }): ReactNode {
@@ -416,7 +588,8 @@ export const fmtDuration = (s: number) => {
   return h ? `${h} hr ${m} min` : `${m} min`;
 };
 
-export const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, word: string) =>
+  `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
 const styles = StyleSheet.create({
   iconBtn: { alignItems: 'center', justifyContent: 'center', borderRadius: radius.full },
@@ -431,7 +604,14 @@ const styles = StyleSheet.create({
   },
   center: { alignItems: 'center', justifyContent: 'center' },
   empty: { alignItems: 'center', justifyContent: 'center', gap: space.md, padding: space.xxxl },
-  emptyIcon: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', marginBottom: space.xs },
+  emptyIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: space.xs,
+  },
   section: {
     flexDirection: 'row',
     alignItems: 'baseline',

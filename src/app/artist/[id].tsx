@@ -25,7 +25,8 @@ export default function ArtistScreen() {
   const { data: tracks } = useQuery((db) => artistTracks(db, artistId), [artistId]);
   const { data: albums } = useQuery((db) => artistAlbums(db, artistId), [artistId]);
 
-  if (!loading && !artist) return <EmptyState icon="person-outline" title="Artist not found" style={{ flex: 1 }} />;
+  if (!loading && !artist)
+    return <EmptyState icon="person-outline" title="Artist not found" style={{ flex: 1 }} />;
   const all = tracks ?? [];
   const name = artist?.name ?? '';
 
@@ -69,9 +70,19 @@ export default function ArtistScreen() {
         {!!albums?.length && (
           <>
             <SectionHeader title="Albums" />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}
+            >
               {albums.map((a) => (
-                <AlbumTile key={a.id} album={a} width={148} onPress={() => router.push(`/album/${a.id}`)} onLongPress={() => void openAlbumActions(a)} />
+                <AlbumTile
+                  key={a.id}
+                  album={a}
+                  width={148}
+                  onPress={() => router.push(`/album/${a.id}`)}
+                  onLongPress={() => void openAlbumActions(a)}
+                />
               ))}
             </ScrollView>
           </>
@@ -94,7 +105,17 @@ export default function ArtistScreen() {
           </>
         )}
       </ScrollView>
-      <FloatingBar title={name} visible={scrolled} right={<IconButton name="shuffle" label="Shuffle" onPress={() => void playTracks(all, 0, { shuffle: true, context: name })} />} />
+      <FloatingBar
+        title={name}
+        visible={scrolled}
+        right={
+          <IconButton
+            name="shuffle"
+            label="Shuffle"
+            onPress={() => void playTracks(all, 0, { shuffle: true, context: name })}
+          />
+        }
+      />
     </View>
   );
 }

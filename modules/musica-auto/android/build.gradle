@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.musicaauto'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.musicaauto"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // ReactApplication/ReactHost, to start JS when Android Auto launches the app in the background.
+  implementation 'com.facebook.react:react-android'
+
+  // Same Media3 version as expo-audio so only one copy ends up in the app.
+  def media3 = "1.9.1"
+  implementation "androidx.media3:media3-session:$media3"
+  implementation "androidx.media3:media3-common:$media3"
+}

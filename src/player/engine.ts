@@ -52,6 +52,7 @@ let lastPos = 0;
 let structural: Promise<unknown> = Promise.resolve();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let restoring: Promise<void> | null = null;
+let restored = false;
 
 const set = (p: Partial<PlayerState>) => usePlayer.setState(p);
 const get = () => usePlayer.getState();
@@ -261,15 +262,31 @@ export async function playTracks(
 export async function togglePlay(): Promise<void> {
   if (restoring) await restoring;
   const p = await ensurePlaylist();
-  if (!get().queue.length) return;
+  const s = get();
+  if (!s.queue.length) return;
   if (p.playing) p.pause();
   else if (!inSync() || p.trackCount === 0)
-    await rebuild(get().index, { play: true, position: get().position });
-  else p.play();
+    await rebuild(s.index, { play: true, position: s.position });
+  else {
+    // The queue finished: start the current song again instead of doing nothing.
+    if (s.duration > 0 && s.position >= s.duration - 1) await seek(0);
+    p.play();
+  }
 }
 
 export async function pause(): Promise<void> {
   playlist?.pause();
+}
+
+/** Starts or continues playback (no-op when already playing). */
+export async function resume(): Promise<void> {
+  if (restoring) await restoring;
+  if (get().playing || playlist?.playing) return;
+  await togglePlay();
+}
+
+export function setShuffle(enabled: boolean): void {
+  if (get().shuffle !== enabled) toggleShuffle();
 }
 
 export async function next(): Promise<void> {
@@ -499,15 +516,20 @@ setInterval(() => {
   if (get().playing) persistSoon();
 }, 15_000);
 
-/** Restores the last queue (paused) on app start. */
+/** Restores the last queue (paused) once per JS runtime (app start, or Android Auto boot). */
 export function restoreQueue(): Promise<void> {
-  restoring ??= (async () => {
+  if (restored) return restoring ?? Promise.resolve();
+  restored = true;
+  restoring = (async () => {
+    // Something already started playing (e.g. from the car) — don't replace it.
+    if (get().queue.length) return;
     const db = await openDb();
     const saved = await getSetting<Saved | null>(db, 'player.queue', null);
     if (!saved?.ids.length) return;
     const queue = await getTracksByIds(db, saved.ids);
     if (!queue.length) return;
     const original = saved.originalIds ? await getTracksByIds(db, saved.originalIds) : null;
+    if (get().queue.length) return;
     const curId = saved.ids[saved.index];
     const index = Math.max(
       0,

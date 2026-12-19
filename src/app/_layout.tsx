@@ -54,13 +54,22 @@ function Shell() {
   const insets = useSafeAreaInsets();
   const segments = useSegments();
   const inTabs = segments[0] === '(tabs)';
+  // Editors are full-screen modals; on Android they share the window with the mini player.
+  const inEditor = ['edit', 'smart', 'pick'].includes(segments[0] as string);
   const bottomOffset = insets.bottom + (inTabs ? layout.tabBarHeight : 0) + space.sm;
 
   const navTheme = useMemo(() => {
     const base = isDark ? DarkTheme : DefaultTheme;
     return {
       ...base,
-      colors: { ...base.colors, background: colors.bg, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.separator },
+      colors: {
+        ...base.colors,
+        background: colors.bg,
+        card: colors.surface,
+        text: colors.text,
+        primary: colors.accent,
+        border: colors.separator,
+      },
     };
   }, [isDark, colors]);
 
@@ -82,7 +91,13 @@ function Shell() {
     <ThemeProvider value={navTheme}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'default' }}>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: colors.bg },
+            animation: 'default',
+          }}
+        >
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="album/[id]" />
           <Stack.Screen name="artist/[id]" />
@@ -94,7 +109,7 @@ function Shell() {
           <Stack.Screen name="smart/[id]" options={{ ...modal, title: 'Smart playlist' }} />
           <Stack.Screen name="pick/[id]" options={{ ...modal, title: 'Add songs' }} />
         </Stack>
-        <PlayerOverlay bottomOffset={bottomOffset} />
+        {!inEditor && <PlayerOverlay bottomOffset={bottomOffset} />}
         <ToastHost />
         <SheetHost />
       </View>

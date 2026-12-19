@@ -13,7 +13,11 @@ import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 import { confirm, showActions } from '@/ui/sheets';
 
 const fmtBytes = (n: number) =>
-  n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.round(n / 1e3)} KB`;
+  n > 1e9
+    ? `${(n / 1e9).toFixed(1)} GB`
+    : n > 1e6
+      ? `${Math.round(n / 1e6)} MB`
+      : `${Math.round(n / 1e3)} KB`;
 
 function Row({
   icon,
@@ -70,12 +74,19 @@ function ThemePicker() {
               haptic.tap();
               setMode(o.key);
             }}
-            style={[styles.segItem, active && { backgroundColor: colors.elevated, shadowOpacity: 0.12 }]}
+            style={[
+              styles.segItem,
+              active && { backgroundColor: colors.elevated, shadowOpacity: 0.12 },
+            ]}
             accessibilityRole="button"
             accessibilityState={{ selected: active }}
           >
             <Ionicons name={o.icon} size={16} color={active ? colors.text : colors.textSecondary} />
-            <Txt variant="subhead" tone={active ? 'primary' : 'secondary'} style={{ fontWeight: '600' }}>
+            <Txt
+              variant="subhead"
+              tone={active ? 'primary' : 'secondary'}
+              style={{ fontWeight: '600' }}
+            >
               {o.label}
             </Txt>
           </Pressable>
@@ -104,7 +115,9 @@ function startRestore() {
     confirm: 'Choose backup',
     destructive: true,
     onConfirm: async () => {
-      const id = useToast.getState().show({ message: 'Restoring…', icon: 'refresh', progress: 0, sticky: true });
+      const id = useToast
+        .getState()
+        .show({ message: 'Restoring…', icon: 'refresh', progress: 0, sticky: true });
       try {
         const res = await pickAndRestore((f) => useToast.getState().update(id, { progress: f }));
         useToast.getState().hide(id);
@@ -128,7 +141,8 @@ export default function Settings() {
       'SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS size, COALESCE(SUM(duration), 0) AS dur FROM tracks',
     ),
   );
-  const hours = Math.round((stats?.dur ?? 0) / 3600);
+  const total = stats?.dur ?? 0;
+  const length = total >= 3600 ? `${Math.round(total / 3600)} hr` : `${Math.round(total / 60)} min`;
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: pad }}>
@@ -143,15 +157,40 @@ export default function Settings() {
           LIBRARY
         </Txt>
         <Card>
-          <Row icon="musical-notes" color="#6B4EFF" title="Songs" value={stats ? plural(stats.n, 'song') : '—'} />
+          <Row
+            icon="musical-notes"
+            color="#6B4EFF"
+            title="Songs"
+            value={stats ? plural(stats.n, 'song') : '—'}
+          />
           <Divider inset={56} />
-          <Row icon="server" color="#3E63DD" title="Storage" value={stats ? `${fmtBytes(stats.size)} · ${hours} hr` : '—'} />
+          <Row
+            icon="server"
+            color="#3E63DD"
+            title="Storage"
+            value={stats ? `${fmtBytes(stats.size)} · ${length}` : '—'}
+          />
           <Divider inset={56} />
-          <Row icon="document" color="#12A594" title="Import files" onPress={() => void pickAudioFiles()} />
+          <Row
+            icon="document"
+            color="#12A594"
+            title="Import files"
+            onPress={() => void pickAudioFiles()}
+          />
           <Divider inset={56} />
-          <Row icon="folder-open" color="#F76B15" title="Import folder" onPress={() => void pickFolder()} />
+          <Row
+            icon="folder-open"
+            color="#F76B15"
+            title="Import folder"
+            onPress={() => void pickFolder()}
+          />
           <Divider inset={56} />
-          <Row icon="document-text" color="#D6409F" title="Import lyrics" onPress={() => void pickLyricsFiles()} />
+          <Row
+            icon="document-text"
+            color="#D6409F"
+            title="Import lyrics"
+            onPress={() => void pickLyricsFiles()}
+          />
         </Card>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
@@ -166,8 +205,16 @@ export default function Settings() {
               showActions({
                 title: 'Export backup',
                 actions: [
-                  { label: 'Library only', icon: 'albums-outline', onPress: () => void runExport(false) },
-                  { label: 'Library + music files', icon: 'musical-notes-outline', onPress: () => void runExport(true) },
+                  {
+                    label: 'Library only',
+                    icon: 'albums-outline',
+                    onPress: () => void runExport(false),
+                  },
+                  {
+                    label: 'Library + music files',
+                    icon: 'musical-notes-outline',
+                    onPress: () => void runExport(true),
+                  },
                 ],
               })
             }
@@ -187,7 +234,13 @@ export default function Settings() {
 const styles = StyleSheet.create({
   body: { paddingHorizontal: layout.gutter },
   label: { marginTop: space.xxl, marginBottom: space.sm, marginLeft: space.xs },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, height: 52 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingHorizontal: space.lg,
+    height: 52,
+  },
   icon: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   segment: { flexDirection: 'row', borderRadius: radius.lg, padding: 4 },
   segItem: {

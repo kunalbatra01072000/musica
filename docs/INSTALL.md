@@ -24,14 +24,14 @@ There are two app variants. They can be installed side by side.
 3. **Windows tools (iPhone only):**
    - [Sideloadly](https://sideloadly.io)
    - iTunes and iCloud for Windows, the **non-Microsoft-Store** versions from apple.com (Sideloadly needs their drivers)
-4. **iPhone:** go to **Settings → Privacy & Security → Developer Mode → On** (iOS 16+), then restart.
+4. **iPhone:** musica needs **iOS 16.4 or later**. Go to **Settings → Privacy & Security → Developer Mode → On**, then restart. (The Developer Mode option appears after the first sideload attempt.)
 5. **Android:** allow **Install unknown apps** for your browser or file manager.
 
 ## 2. Build
 
 Go to **GitHub → Actions**, pick a workflow, then click **Run workflow** and choose the variant:
 
-- **iOS (unsigned IPA)** produces the artifact `musica-ios-<variant>` (`.ipa`)
+- **iOS (unsigned IPA)** produces the artifact `musica-ios-<variant>` (`.ipa`). Pick **release** to test the app on its own; pick **development** only if you'll run `npm start` on your PC. It takes about 20–30 minutes.
 - **Android (APK)** produces the artifact `musica-android-<variant>` (`.apk`). It also runs automatically on every push to `main`.
 
 Download the artifact zip from the run page and unzip it.
@@ -64,9 +64,68 @@ Open the `.apk` on the phone and tap **Install**. Updates install over the top. 
 
 You only need a new native build when you add or upgrade a package with native code or change `app.config.ts`.
 
+## Android Auto
+
+musica is a full Android Auto media app. On the car screen you get:
+
+- **Home:** Shuffle all, your special albums (On Repeat, Fresh, daily mixes, decades…), and recently added albums.
+- **Playlists, Albums, Artists:** tap to browse, or play the whole list.
+- **Search and voice:** "Hey Google, play *Blue* on musica".
+- **Now Playing:** artwork, seek bar, next/previous, shuffle, repeat, and the queue.
+
+**One-time setup.** Android Auto hides apps that weren't installed from the Play Store until you allow them:
+
+1. On the phone, open **Settings → Connected devices → Connection preferences → Android Auto** (or the Android Auto app).
+2. Scroll down and tap **Version** 10 times, then confirm to enable developer mode.
+3. Tap **⋮ → Developer settings** and turn on **Unknown sources**.
+4. Reconnect to the car. musica appears in the app launcher. You may need to add it under **Customize launcher**.
+
+This works even when musica isn't open: Android Auto starts it in the background.
+
+> **No car handy?** Install **Android Auto Desktop Head Unit** (Android SDK → SDK Tools → *Android Auto Desktop Head Unit Emulator*) to test on your PC over USB.
+
+## 5. Test on your PC (Android emulator, optional)
+
+You can build and run musica on a free Android emulator on Windows without GitHub. Everything installs at user level, with no admin rights:
+
+1. **Tools:** JDK 17, Android SDK command-line tools, then:
+   ```powershell
+   sdkmanager "platform-tools" "emulator" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;4.4.5" "system-images;android-36;google_apis_playstore;x86_64"
+   avdmanager create avd -n musica_test -k "system-images;android-36;google_apis_playstore;x86_64" -d pixel_7
+   emulator -avd musica_test
+   ```
+   The emulator needs Windows Hypervisor Platform. Check it with `emulator -accel-check`.
+2. **Build and install:**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\android-local.ps1
+   ```
+   This regenerates `android/`, builds a release APK for the emulator (x86_64), installs it and launches it. Use `-Abi arm64-v8a` for a USB-connected phone. The first build takes 15–30 minutes; later builds take about 5.
+3. **Music:** drag audio files onto the emulator window (they land in *Downloads*), or run `adb push <files> /sdcard/Music/`. Then use **Import → Folder** in musica.
+
+> Windows limits file paths to 260 characters unless "long paths" is enabled, which needs admin rights, and React Native's C++ build exceeds that. `scripts/android-local.ps1` works around this with CMake 4 and short object file names (`scripts/shorten-objects.cmake`). CI builds on Linux/macOS don't need it.
+
+## CarPlay
+
+**What works for free:** CarPlay's built-in **Now Playing** screen shows musica's current song (title, artist, artwork, progress) with play/pause, next/previous and scrubbing. Steering-wheel buttons and Siri's "pause", "next" and "previous" work too.
+
+1. Start playing from musica on your iPhone, or open musica once so it restores your last queue.
+2. In the car, tap **Now Playing** on the CarPlay screen.
+
+Leave musica running in the background. A force-quit app can't be resumed from the car.
+
+**What needs a paid account:** a musica icon on the CarPlay home screen with library browsing (playlists, albums, search on the car display). For that, Apple requires:
+- the paid Apple Developer Program ($99/yr)
+- a CarPlay **audio** entitlement request, which Apple reviews
+- a CarPlay scene in the app
+
+Free-Apple-ID sideloading can't carry that entitlement, so it isn't built in.
+
 ## Troubleshooting
 
 - **"Unable to verify app" / app won't open (iOS):** the 7-day signature expired. Re-sideload it.
 - **Dev client can't find Metro:** run `npx expo start --dev-client --tunnel`, or check the Windows firewall allows Node on private networks.
 - **No lock-screen controls on Android 13+:** allow notifications for musica.
+- **musica missing from CarPlay's Now Playing:** play something on the phone first. Another audio app may have taken over Now Playing.
+- **musica missing in Android Auto:** turn on **Unknown sources** in Android Auto developer settings (see above), then reconnect.
+- **Android Auto shows an empty library right after connecting:** the first load starts musica in the background, which can take a few seconds. Go back and open the tab again.
 - **FLAC won't play on an older iPhone:** iOS 11+ supports FLAC. Convert to ALAC (`.m4a`) for the widest support.

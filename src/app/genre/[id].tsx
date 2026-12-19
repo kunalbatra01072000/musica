@@ -12,9 +12,12 @@ export default function GenreScreen() {
   const { data: genre, loading } = useQuery((db) => getGenre(db, genreId), [genreId]);
   const { data: tracks } = useQuery((db) => genreTracks(db, genreId), [genreId]);
 
-  if (!loading && !genre) return <EmptyState icon="pricetags-outline" title="Genre not found" style={{ flex: 1 }} />;
+  if (!loading && !genre)
+    return <EmptyState icon="pricetags-outline" title="Genre not found" style={{ flex: 1 }} />;
   const name = genre?.name ?? '';
-  const covers = [...new Set((tracks ?? []).map((t) => t.artwork).filter((a): a is string => !!a))].slice(0, 4);
+  const covers = [
+    ...new Set((tracks ?? []).map((t) => t.artwork).filter((a): a is string => !!a)),
+  ].slice(0, 4);
   const total = (tracks ?? []).reduce((n, t) => n + t.duration, 0);
 
   return (
@@ -24,7 +27,16 @@ export default function GenreScreen() {
       tint={`${fallbackGradient(name)[0]}55`}
       tracks={tracks ?? []}
       loading={!tracks}
-      cover={<Mosaic covers={covers} size="100%" seed={name} colors={covers.length >= 4 ? undefined : genreCollection(name).colors} icon="pricetag" rounded={20} />}
+      cover={
+        <Mosaic
+          covers={covers}
+          size="100%"
+          seed={name}
+          colors={covers.length >= 4 ? undefined : genreCollection(name).colors}
+          icon="pricetag"
+          rounded={20}
+        />
+      }
     />
   );
 }

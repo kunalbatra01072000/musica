@@ -43,3 +43,4 @@ Native changes (new packages with native code, `app.config.ts` edits) require a 
 - Shared values: use Reanimated's `.get()` / `.set()` (React Compiler lint rules flag `.value` writes).
 - Library data: the DB stores file paths relative to the documents directory (`music/…`, `artwork/…`); resolve with `absUri()`. Never edit audio files — metadata edits are DB-only and `original_tags` must be preserved for "Reset to original".
 - After any library mutation call `bumpLibrary()` so `useQuery` consumers refresh; call `refreshQueue()` when edited/deleted tracks may be queued.
+- Android Auto: `modules/musica-auto` (Kotlin, Android only) is a thin Media3 `MediaLibraryService`; all browse/play logic lives in JS (`src/auto/tree.ts`, `src/auto/bridge.ts`, loaded first from `index.ts`). `bumpLibrary()` also refreshes the car's lists.

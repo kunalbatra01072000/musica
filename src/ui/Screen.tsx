@@ -1,10 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
-import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useSegments } from 'expo-router';
 import { type ReactNode, useState } from 'react';
-import { type NativeScrollEvent, type NativeSyntheticEvent, StyleSheet, useWindowDimensions, View } from 'react-native';
+import {
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -15,7 +20,15 @@ import { useTheme } from '../theme/ThemeProvider';
 import { layout, radius, space } from '../theme/tokens';
 import { openTrackActions, queueNext, toggleFavorite } from './actions';
 import { SwipeRow, TrackItem } from './items';
-import { Button, EmptyState, IconButton, type IconName, RowSkeletons, Txt } from './primitives';
+import {
+  Button,
+  EmptyState,
+  Glass,
+  IconButton,
+  type IconName,
+  RowSkeletons,
+  Txt,
+} from './primitives';
 
 /** Bottom padding so content clears the tab bar and mini player. */
 export function useBottomPad(): number {
@@ -38,24 +51,44 @@ export function ScreenHeader({ title, right }: { title: string; right?: ReactNod
   );
 }
 
-export function FloatingBar({ title, visible, right }: { title: string; visible: boolean; right?: ReactNode }) {
+export function FloatingBar({
+  title,
+  visible,
+  right,
+}: {
+  title: string;
+  visible: boolean;
+  right?: ReactNode;
+}) {
   const insets = useSafeAreaInsets();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const bg = useAnimatedStyle(() => ({ opacity: withTiming(visible ? 1 : 0, { duration: 180 }) }));
   return (
     <View style={[styles.floating, { paddingTop: insets.top }]} pointerEvents="box-none">
       <Animated.View style={[StyleSheet.absoluteFill, bg]} pointerEvents="none">
-        <BlurView intensity={80} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-        <View style={[StyleSheet.absoluteFill, { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.separator }]} />
+        <Glass style={StyleSheet.absoluteFill} />
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.separator },
+          ]}
+        />
       </Animated.View>
       <View style={styles.floatingRow}>
-        <IconButton name="chevron-back" label="Back" filled={!visible} onPress={() => router.back()} />
+        <IconButton
+          name="chevron-back"
+          label="Back"
+          filled={!visible}
+          onPress={() => router.back()}
+        />
         <Animated.View style={[{ flex: 1, alignItems: 'center' }, bg]}>
           <Txt variant="headline" numberOfLines={1}>
             {title}
           </Txt>
         </Animated.View>
-        <View style={{ minWidth: 40, flexDirection: 'row', justifyContent: 'flex-end' }}>{right}</View>
+        <View style={{ minWidth: 40, flexDirection: 'row', justifyContent: 'flex-end' }}>
+          {right}
+        </View>
       </View>
     </View>
   );
@@ -64,7 +97,13 @@ export function FloatingBar({ title, visible, right }: { title: string; visible:
 export function PlayShuffle({ tracks, context }: { tracks: TrackRow[]; context: string }) {
   return (
     <View style={styles.playRow}>
-      <Button title="Play" icon="play" style={{ flex: 1 }} disabled={!tracks.length} onPress={() => void playTracks(tracks, 0, { shuffle: false, context })} />
+      <Button
+        title="Play"
+        icon="play"
+        style={{ flex: 1 }}
+        disabled={!tracks.length}
+        onPress={() => void playTracks(tracks, 0, { shuffle: false, context })}
+      />
       <Button
         title="Shuffle"
         icon="shuffle"
@@ -105,7 +144,11 @@ export function CollectionScreen({
   numbered?: boolean;
   hideArtwork?: boolean;
   right?: ReactNode;
-  empty?: { icon: IconName; title: string; action?: { label: string; icon?: IconName; onPress: () => void } };
+  empty?: {
+    icon: IconName;
+    title: string;
+    action?: { label: string; icon?: IconName; onPress: () => void };
+  };
   entryActions?: (t: TrackRow, index: number) => void;
   headerExtra?: ReactNode;
 }) {
@@ -126,7 +169,10 @@ export function CollectionScreen({
   const header = (
     <View>
       {tint && (
-        <LinearGradient colors={[tint, colors.bg]} style={[StyleSheet.absoluteFill, { height: coverSize + insets.top + 120 }]} />
+        <LinearGradient
+          colors={[tint, colors.bg]}
+          style={[StyleSheet.absoluteFill, { height: coverSize + insets.top + 120 }]}
+        />
       )}
       <View style={[styles.hero, { paddingTop: insets.top + 56 }]}>
         <Animated.View entering={FadeIn.duration(260)} style={styles.coverShadow}>
@@ -136,7 +182,13 @@ export function CollectionScreen({
           {title}
         </Txt>
         {subtitle && (
-          <Txt variant="callout" tone="accent" style={styles.center} onPress={onSubtitlePress} numberOfLines={1}>
+          <Txt
+            variant="callout"
+            tone="accent"
+            style={styles.center}
+            onPress={onSubtitlePress}
+            numberOfLines={1}
+          >
             {subtitle}
           </Txt>
         )}
@@ -164,7 +216,11 @@ export function CollectionScreen({
         contentContainerStyle={{ paddingBottom: pad }}
         renderItem={({ item, index }) => (
           <SwipeRow
-            left={{ icon: 'return-down-forward', color: colors.accent, onTrigger: () => void queueNext([item]) }}
+            left={{
+              icon: 'return-down-forward',
+              color: colors.accent,
+              onTrigger: () => void queueNext([item]),
+            }}
             right={{
               icon: item.favorite ? 'heart-dislike' : 'heart',
               color: '#E5484D',
@@ -178,7 +234,9 @@ export function CollectionScreen({
               active={current?.id === item.id}
               playing={playing}
               onPress={() => void playTracks(tracks, index, { context: title })}
-              onLongPress={() => (entryActions ? entryActions(item, index) : openTrackActions(item))}
+              onLongPress={() =>
+                entryActions ? entryActions(item, index) : openTrackActions(item)
+              }
               onMore={() => (entryActions ? entryActions(item, index) : openTrackActions(item))}
             />
           </SwipeRow>
@@ -197,7 +255,12 @@ const styles = StyleSheet.create({
     paddingBottom: space.md,
   },
   floating: { position: 'absolute', top: 0, left: 0, right: 0 },
-  floatingRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.sm, height: 52 },
+  floatingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: space.sm,
+    height: 52,
+  },
   hero: { alignItems: 'center', paddingHorizontal: layout.gutter, gap: 6, paddingBottom: space.lg },
   coverShadow: {
     marginBottom: space.md,

@@ -13,7 +13,10 @@ import { showActions } from '@/ui/sheets';
 export default function CollectionDetail() {
   const { key } = useLocalSearchParams<{ key: string }>();
   const c = collectionFromKey(decodeURIComponent(key ?? ''));
-  const { data: tracks } = useQuery((db) => (c ? collectionTracks(db, c) : Promise.resolve([])), [key]);
+  const { data: tracks } = useQuery(
+    (db) => (c ? collectionTracks(db, c) : Promise.resolve([])),
+    [key],
+  );
 
   if (!c) return <EmptyState icon="sparkles-outline" title="Not found" style={{ flex: 1 }} />;
   const total = (tracks ?? []).reduce((n, t) => n + t.duration, 0);
@@ -26,7 +29,16 @@ export default function CollectionDetail() {
       tint={`${c.colors[0]}66`}
       tracks={tracks ?? []}
       loading={!tracks}
-      cover={<Mosaic covers={[]} size="100%" seed={c.key} colors={c.colors} icon={c.icon as never} rounded={20} />}
+      cover={
+        <Mosaic
+          covers={[]}
+          size="100%"
+          seed={c.key}
+          colors={c.colors}
+          icon={c.icon as never}
+          rounded={20}
+        />
+      }
       empty={{ icon: c.icon as never, title: 'Nothing here yet' }}
       right={
         <IconButton

@@ -14,7 +14,16 @@ import { scheduleOnRN } from 'react-native-worklets';
 import type { AlbumRow, TrackRow } from '../db/repos/library';
 import { useTheme } from '../theme/ThemeProvider';
 import { layout, motion, radius, space } from '../theme/tokens';
-import { Artwork, fallbackGradient, fmtTime, haptic, type IconName, PlayingBars, PressableScale, Txt } from './primitives';
+import {
+  Artwork,
+  fallbackGradient,
+  fmtTime,
+  haptic,
+  type IconName,
+  PlayingBars,
+  PressableScale,
+  Txt,
+} from './primitives';
 
 const SWIPE = 76;
 
@@ -78,14 +87,18 @@ export function SwipeRow({
     <View>
       <View style={StyleSheet.absoluteFill}>
         {left && (
-          <View style={[styles.swipeBg, { backgroundColor: left.color, justifyContent: 'flex-start' }]}>
+          <View
+            style={[styles.swipeBg, { backgroundColor: left.color, justifyContent: 'flex-start' }]}
+          >
             <Animated.View style={leftStyle}>
               <Ionicons name={left.icon} size={22} color="#fff" />
             </Animated.View>
           </View>
         )}
         {right && (
-          <View style={[styles.swipeBg, { backgroundColor: right.color, justifyContent: 'flex-end' }]}>
+          <View
+            style={[styles.swipeBg, { backgroundColor: right.color, justifyContent: 'flex-end' }]}
+          >
             <Animated.View style={rightStyle}>
               <Ionicons name={right.icon} size={22} color="#fff" />
             </Animated.View>
@@ -125,7 +138,9 @@ export const TrackItem = memo(function TrackItem({
   right?: ReactNode;
 }) {
   const { colors } = useTheme();
-  const subtitle = numbered ? track.artist : [track.artist, track.album].filter(Boolean).join(' · ');
+  const subtitle = numbered
+    ? track.artist
+    : [track.artist, track.album].filter(Boolean).join(' · ');
   return (
     <Pressable
       onPress={onPress}
@@ -135,6 +150,13 @@ export const TrackItem = memo(function TrackItem({
       accessibilityRole="button"
       accessibilityLabel={`${track.title}, ${track.artist ?? ''}`}
       accessibilityState={{ selected }}
+      // The ⋯ button sits inside this row, so screen readers reach it as a row action.
+      accessibilityActions={
+        onMore && !selecting ? [{ name: 'more', label: 'More options' }] : undefined
+      }
+      onAccessibilityAction={(e) => {
+        if (e.nativeEvent.actionName === 'more') onMore?.();
+      }}
     >
       {selecting && (
         <Ionicons
@@ -166,7 +188,12 @@ export const TrackItem = memo(function TrackItem({
         )
       )}
       <View style={{ flex: 1, gap: 2 }}>
-        <Txt variant="callout" tone={active ? 'accent' : 'primary'} numberOfLines={1} style={{ fontWeight: '600' }}>
+        <Txt
+          variant="callout"
+          tone={active ? 'accent' : 'primary'}
+          numberOfLines={1}
+          style={{ fontWeight: '600' }}
+        >
           {track.title}
         </Txt>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -198,8 +225,19 @@ export const AlbumTile = memo(function AlbumTile({
   onLongPress?: () => void;
 }) {
   return (
-    <PressableScale onPress={onPress} onLongPress={onLongPress} style={{ width, gap: 6 }} accessibilityLabel={album.title}>
-      <Artwork uri={album.artwork} size={width} seed={album.title} rounded={radius.lg} icon="disc" />
+    <PressableScale
+      onPress={onPress}
+      onLongPress={onLongPress}
+      style={{ width, gap: 6 }}
+      accessibilityLabel={album.title}
+    >
+      <Artwork
+        uri={album.artwork}
+        size={width}
+        seed={album.title}
+        rounded={radius.lg}
+        icon="disc"
+      />
       <View>
         <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
           {album.title}
@@ -232,7 +270,10 @@ export function ListRow({
     <Pressable
       onPress={onPress}
       onLongPress={onLongPress}
-      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.fill : 'transparent' }]}
+      style={({ pressed }) => [
+        styles.row,
+        { backgroundColor: pressed ? colors.fill : 'transparent' },
+      ]}
       accessibilityRole="button"
     >
       {left}
@@ -251,11 +292,30 @@ export function ListRow({
   );
 }
 
-export function GenreTile({ name, count, width, onPress }: { name: string; count?: number; width: number; onPress: () => void }) {
+export function GenreTile({
+  name,
+  count,
+  width,
+  onPress,
+}: {
+  name: string;
+  count?: number;
+  width: number;
+  onPress: () => void;
+}) {
   const [a, b] = fallbackGradient(name);
   return (
-    <PressableScale onPress={onPress} style={{ width, height: width * 0.56, borderRadius: radius.lg, overflow: 'hidden' }} accessibilityLabel={name}>
-      <LinearGradient colors={[a, b]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.genreTile}>
+    <PressableScale
+      onPress={onPress}
+      style={{ width, height: width * 0.56, borderRadius: radius.lg, overflow: 'hidden' }}
+      accessibilityLabel={name}
+    >
+      <LinearGradient
+        colors={[a, b]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.genreTile}
+      >
         <Txt variant="headline" tone="white" numberOfLines={2}>
           {name}
         </Txt>

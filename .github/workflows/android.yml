@@ -11,7 +11,7 @@ on:
         options: [development, release]
         default: release
   push:
-    branches: [main]
+    branches: [main, master]
     paths-ignore: ['**.md', 'docs/**']
 
 concurrency:

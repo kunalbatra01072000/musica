@@ -14,7 +14,9 @@ export function QueuePanel() {
   const queue = usePlayer((s) => s.queue);
   const index = usePlayer((s) => s.index);
   const context = usePlayer((s) => s.context);
-  const upcoming = queue.slice(index + 1, index + 1 + MAX_SHOWN).map((t, i) => ({ t, qi: index + 1 + i }));
+  const upcoming = queue
+    .slice(index + 1, index + 1 + MAX_SHOWN)
+    .map((t, i) => ({ t, qi: index + 1 + i }));
 
   return (
     <ReorderableList
@@ -64,7 +66,11 @@ export function QueuePanel() {
               {t.artist}
             </Txt>
           </View>
-          <Pressable onPress={() => removeFromQueue(qi)} hitSlop={8} accessibilityLabel="Remove from queue">
+          <Pressable
+            onPress={() => removeFromQueue(qi)}
+            hitSlop={8}
+            accessibilityLabel="Remove from queue"
+          >
             <Ionicons name="remove-circle-outline" size={20} color="rgba(255,255,255,0.5)" />
           </Pressable>
         </Pressable>
@@ -74,6 +80,17 @@ export function QueuePanel() {
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.xl, paddingBottom: space.md },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingLeft: space.xl, height: ROW },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: space.xl,
+    paddingBottom: space.md,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingLeft: space.xl,
+    height: ROW,
+  },
 });

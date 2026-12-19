@@ -102,7 +102,10 @@ function Row({
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
         <View style={{ flex: 1 }}>{children}</View>
         <GestureDetector gesture={pan}>
-          <View style={{ paddingHorizontal: 16, height: rowHeight, justifyContent: 'center' }} accessibilityLabel="Reorder">
+          <View
+            style={{ paddingHorizontal: 16, height: rowHeight, justifyContent: 'center' }}
+            accessibilityLabel="Reorder"
+          >
             <Ionicons name="reorder-three" size={24} color={handleColor} />
           </View>
         </GestureDetector>

@@ -1,12 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
 import { Tabs, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
 
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, motion } from '@/theme/tokens';
-import { haptic, type IconName, Txt } from '@/ui/primitives';
+import { Glass, haptic, type IconName, Txt } from '@/ui/primitives';
 
 const ICONS: Record<string, [IconName, IconName]> = {
   index: ['home', 'home-outline'],
@@ -17,14 +16,23 @@ const ICONS: Record<string, [IconName, IconName]> = {
 };
 
 function TabBar({ state, descriptors, navigateToTab, insets }: BottomTabBarProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   return (
-    <View style={[styles.bar, { paddingBottom: insets.bottom, height: layout.tabBarHeight + insets.bottom }]}>
-      <BlurView intensity={90} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+    <View
+      style={[
+        styles.bar,
+        { paddingBottom: insets.bottom, height: layout.tabBarHeight + insets.bottom },
+      ]}
+    >
+      <Glass intensity={90} style={StyleSheet.absoluteFill} />
       <View
         style={[
           StyleSheet.absoluteFill,
-          { backgroundColor: colors.tabBar, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.separator },
+          {
+            backgroundColor: colors.tabBar,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderColor: colors.separator,
+          },
         ]}
       />
       {state.routes.map((route, i) => {
@@ -43,8 +51,15 @@ function TabBar({ state, descriptors, navigateToTab, insets }: BottomTabBarProps
               navigateToTab(route.key);
             }}
           >
-            <TabIcon name={focused ? on : off} focused={focused} color={focused ? colors.accent : colors.textSecondary} />
-            <Txt variant="caption" style={{ color: focused ? colors.accent : colors.textSecondary, letterSpacing: 0 }}>
+            <TabIcon
+              name={focused ? on : off}
+              focused={focused}
+              color={focused ? colors.accent : colors.textSecondary}
+            />
+            <Txt
+              variant="caption"
+              style={{ color: focused ? colors.accent : colors.textSecondary, letterSpacing: 0 }}
+            >
               {title}
             </Txt>
           </Pressable>
@@ -55,7 +70,9 @@ function TabBar({ state, descriptors, navigateToTab, insets }: BottomTabBarProps
 }
 
 function TabIcon({ name, focused, color }: { name: IconName; focused: boolean; color: string }) {
-  const s = useAnimatedStyle(() => ({ transform: [{ scale: withSpring(focused ? 1.08 : 1, motion.spring) }] }));
+  const s = useAnimatedStyle(() => ({
+    transform: [{ scale: withSpring(focused ? 1.08 : 1, motion.spring) }],
+  }));
   return (
     <Animated.View style={s}>
       <Ionicons name={name} size={23} color={color} />
@@ -68,7 +85,11 @@ export default function TabsLayout() {
   return (
     <Tabs
       tabBar={(props) => <TabBar {...props} />}
-      screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: colors.bg }, animation: 'fade' }}
+      screenOptions={{
+        headerShown: false,
+        sceneStyle: { backgroundColor: colors.bg },
+        animation: 'fade',
+      }}
     >
       <Tabs.Screen name="index" options={{ title: 'Home' }} />
       <Tabs.Screen name="library" options={{ title: 'Library' }} />
@@ -80,6 +101,13 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
-  bar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', overflow: 'hidden' },
+  bar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    overflow: 'hidden',
+  },
   item: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, paddingTop: 6 },
 });
