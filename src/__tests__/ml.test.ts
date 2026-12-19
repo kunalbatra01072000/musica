@@ -1,6 +1,7 @@
 import {
   acceptSuggestion,
   addSuggestions,
+  analysisProgress,
   countPendingSuggestions,
   dismissSuggestion,
   loadCandidates,
@@ -95,6 +96,12 @@ describe('radio', () => {
     expect(order).toEqual([2]);
   });
 
+  it('plays the rest of the library when nothing matches', () => {
+    const seed = { vec: null, artistIds: new Set<number>(), genres: new Set<string>(), year: null, ids: new Set([1]) };
+    const order = radioOrder(seed, [cand(1, 1, null), cand(2, 2, null), cand(3, 3, null)], { rng });
+    expect(order.sort()).toEqual([2, 3]);
+  });
+
   it('smart shuffle keeps every track once and avoids back-to-back artists', () => {
     const items = [1, 2, 3, 4, 5, 6].map((i) => cand(i, i % 2, vec(1, i / 10)));
     const out = smartShuffle(items, rng);
@@ -131,6 +138,12 @@ describe('analysis store', () => {
 
     await saveAnalysis(db, a, { embedding: encode(normalize(Float32Array.of(1, 0))), styles: [[3, 0.9]] });
     expect(await unanalyzedIds(db)).toEqual([b]);
+    await saveAnalysis(db, b, { embedding: null, styles: [], error: 'unreadable' }, 1000);
+    expect(await unanalyzedIds(db)).toEqual([]);
+    expect(await analysisProgress(db)).toEqual({ done: 1, failed: 1, total: 2 });
+    // A user-started run retries earlier failures, but not ones from the same run.
+    expect(await unanalyzedIds(db, 10, 2000)).toEqual([b]);
+    expect(await unanalyzedIds(db, 10, 500)).toEqual([]);
     const cands = await loadCandidates(db, [a, b]);
     expect(cands.find((c) => c.id === a)?.vec).toHaveLength(2);
     expect(cands.find((c) => c.id === b)?.vec).toBeNull();

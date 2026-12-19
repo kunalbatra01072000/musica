@@ -22,26 +22,34 @@ export async function saveAnalysis(db: Db, trackId: number, r: AnalysisResult, n
   );
 }
 
-/** Music tracks not yet analysed with the current model (spoken word is skipped). */
-export async function unanalyzedIds(db: Db, limit = 100_000): Promise<number[]> {
+/**
+ * Music tracks not yet analysed with the current model (spoken word is skipped). Tracks that
+ * failed before `retryFailedBefore` are included again.
+ */
+export async function unanalyzedIds(db: Db, limit = 100_000, retryFailedBefore = 0): Promise<number[]> {
   const rows = await db.all<{ id: number }>(
     `SELECT t.id FROM tracks t
-     WHERE t.id NOT IN (SELECT track_id FROM track_analysis WHERE model = ?)
+     WHERE t.id NOT IN (SELECT track_id FROM track_analysis WHERE model = ?
+         AND (error IS NULL OR analyzed_at >= ?))
        AND COALESCE(t.long_form, CASE WHEN t.duration >= ? THEN 1 ELSE 0 END) = 0
      ORDER BY t.added_at DESC LIMIT ?`,
-    [MODEL_ID, LONG_FORM_SECONDS, limit],
+    [MODEL_ID, retryFailedBefore, LONG_FORM_SECONDS, limit],
   );
   return rows.map((r) => r.id);
 }
 
-export async function analysisProgress(db: Db): Promise<{ done: number; total: number }> {
-  const row = await db.get<{ done: number; total: number }>(
+/** `done` counts successful analyses only; `failed` are tracks that couldn't be read. */
+export async function analysisProgress(db: Db): Promise<{ done: number; failed: number; total: number }> {
+  const row = await db.get<{ done: number; failed: number; total: number }>(
     `SELECT
-       (SELECT COUNT(*) FROM track_analysis a JOIN tracks t ON t.id = a.track_id WHERE a.model = ?) AS done,
+       (SELECT COUNT(*) FROM track_analysis a JOIN tracks t ON t.id = a.track_id
+         WHERE a.model = ? AND a.error IS NULL) AS done,
+       (SELECT COUNT(*) FROM track_analysis a JOIN tracks t ON t.id = a.track_id
+         WHERE a.model = ? AND a.error IS NOT NULL) AS failed,
        (SELECT COUNT(*) FROM tracks WHERE COALESCE(long_form, CASE WHEN duration >= ? THEN 1 ELSE 0 END) = 0) AS total`,
-    [MODEL_ID, LONG_FORM_SECONDS],
+    [MODEL_ID, MODEL_ID, LONG_FORM_SECONDS],
   );
-  return { done: row?.done ?? 0, total: row?.total ?? 0 };
+  return { done: row?.done ?? 0, failed: row?.failed ?? 0, total: row?.total ?? 0 };
 }
 
 /** Every track with its tags and (if analysed) embedding, for radio and smart shuffle. */

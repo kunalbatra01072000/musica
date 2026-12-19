@@ -6,12 +6,15 @@ import { addSuggestions, analysisProgress, saveAnalysis, unanalyzedIds } from '.
 import { getTracksByIds } from '../db/repos/library';
 import { getSetting, setSetting } from '../db/repos/settings';
 import { bumpLibrary } from '../store/library';
-import { analysisAvailable, analyzeTrack } from './analyzer';
+import { toast } from '../store/toast';
+import { analysisAvailable, analyzeTrack, ModelUnavailableError } from './analyzer';
 
 interface AnalysisState {
   running: boolean;
   /** Tracks analysed with the current model / all music tracks. */
   done: number;
+  /** Tracks that couldn't be decoded; retried when the user presses Start. */
+  failed: number;
   total: number;
   current: string | null;
   /** True once the user has turned analysis on (new imports are then analysed too). */
@@ -21,6 +24,7 @@ interface AnalysisState {
 export const useAnalysis = create<AnalysisState>(() => ({
   running: false,
   done: 0,
+  failed: 0,
   total: 0,
   current: null,
   auto: false,
@@ -36,9 +40,13 @@ export async function refreshAnalysisProgress(): Promise<void> {
   useAnalysis.setState({ ...p, auto });
 }
 
-/** Analyses every unanalysed track, one at a time, while the app is in the foreground. */
-export function startAnalysis(): void {
+/**
+ * Analyses every unanalysed track, one at a time, while the app is in the foreground.
+ * etryFailed (a user-initiated start) also retries tracks that failed in earlier runs.
+ */
+export function startAnalysis(retryFailed = false): void {
   if (!analysisAvailable() || loop) return;
+  const retryBefore = retryFailed ? Date.now() : 0;
   stopRequested = false;
   useAnalysis.setState({ running: true, auto: true });
   loop = (async () => {
@@ -51,7 +59,7 @@ export function startAnalysis(): void {
           await new Promise((r) => setTimeout(r, 2000));
           continue;
         }
-        const [id] = await unanalyzedIds(db, 1);
+        const [id] = await unanalyzedIds(db, 1, retryBefore);
         if (id === undefined) break;
         const [t] = await getTracksByIds(db, [id]);
         if (!t) break;
@@ -61,10 +69,14 @@ export function startAnalysis(): void {
           await saveAnalysis(db, id, r);
           if (r.suggestions.length) await addSuggestions(db, id, r.suggestions);
         } catch (e) {
+          if (e instanceof ModelUnavailableError) {
+            toast("Couldn't start the music model", 'alert-circle');
+            break;
+          }
           // Unreadable file or format: remember it so the queue moves on.
           await saveAnalysis(db, id, { embedding: null, styles: [], error: String((e as Error)?.message ?? e) });
         }
-        useAnalysis.setState((s) => ({ done: Math.min(s.total, s.done + 1) }));
+        void refreshAnalysisProgress();
         if (++sinceBump >= 5) {
           sinceBump = 0;
           bumpLibrary();
@@ -87,5 +99,5 @@ export function stopAnalysis(): void {
 export async function analyzeNewTracks(): Promise<void> {
   await refreshAnalysisProgress();
   const s = useAnalysis.getState();
-  if (s.auto && s.done < s.total) startAnalysis();
+  if (s.auto && s.done + s.failed < s.total) startAnalysis();
 }

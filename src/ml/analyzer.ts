@@ -1,3 +1,4 @@
+import { Asset } from 'expo-asset';
 import { File, Paths } from 'expo-file-system';
 import type { TfliteModel } from 'react-native-fast-tflite';
 
@@ -14,19 +15,27 @@ const N_STYLES = 400;
 const SPOTS = [0.2, 0.4, 0.6, 0.8];
 const SEGMENT_SECONDS = 6;
 
+/** The model itself couldn't be loaded: stop the queue instead of marking tracks as failed. */
+export class ModelUnavailableError extends Error {}
+
 let model: Promise<TfliteModel> | null = null;
 function getModel(): Promise<TfliteModel> {
   if (!model) {
-    // Required lazily: the library creates native objects as soon as it is imported.
-    /* eslint-disable @typescript-eslint/no-require-imports */
-    const { loadTensorflowModel } =
-      require('react-native-fast-tflite') as typeof import('react-native-fast-tflite');
-    model = loadTensorflowModel(require('../../assets/models/discogs-effnet.tflite'), []).catch(
-      (e: unknown) => {
-        model = null;
-        throw e;
-      },
-    );
+    model = (async () => {
+      // Required lazily: the library creates native objects as soon as it is imported.
+      /* eslint-disable @typescript-eslint/no-require-imports */
+      const { loadTensorflowModel } =
+        require('react-native-fast-tflite') as typeof import('react-native-fast-tflite');
+      // Release builds embed assets as Android resources, which fast-tflite can't open:
+      // expo-asset copies it to a file:// path first.
+      const asset = await Asset.fromModule(require('../../assets/models/discogs-effnet.tflite')).downloadAsync();
+      /* eslint-enable @typescript-eslint/no-require-imports */
+      if (!asset.localUri) throw new Error('model asset missing');
+      return loadTensorflowModel({ url: asset.localUri }, []);
+    })().catch((e: unknown) => {
+      model = null;
+      throw new ModelUnavailableError(String((e as Error)?.message ?? e));
+    });
   }
   return model;
 }

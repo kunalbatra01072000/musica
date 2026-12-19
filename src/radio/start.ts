@@ -113,3 +113,9 @@ export async function playSmartShuffle(tracks: TrackRow[], context: string): Pro
   const ordered = await smartShuffleTracks(tracks);
   await playTracks(ordered, 0, { shuffle: false, context: `${context} · Smart shuffle` });
 }
+
+/** Every "Shuffle" button: smart shuffle when it's on (and worth it), plain shuffle otherwise. */
+export function shufflePlay(tracks: TrackRow[], context: string): Promise<void> {
+  if (usePlayer.getState().smartShuffle && tracks.length > 2) return playSmartShuffle(tracks, context);
+  return playTracks(tracks, 0, { shuffle: true, context });
+}

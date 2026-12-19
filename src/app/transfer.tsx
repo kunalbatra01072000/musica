@@ -112,7 +112,11 @@ export default function Transfer() {
         {received.map((r, i) => (
           <Animated.View key={`${r.name}-${i}`} entering={FadeInDown.duration(220)}>
             <View style={[styles.file, { backgroundColor: colors.surface }]}>
-              <Ionicons name="musical-note" size={18} color={colors.accent} />
+              <Ionicons
+                name={r.name.toLowerCase().endsWith('.lrc') ? 'document-text-outline' : 'musical-note'}
+                size={18}
+                color={colors.accent}
+              />
               <Txt variant="callout" numberOfLines={1} style={{ flex: 1 }}>
                 {r.name}
               </Txt>

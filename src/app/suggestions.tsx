@@ -37,7 +37,7 @@ async function dismiss(ids: number[], name: string) {
 
 export function AnalysisCard() {
   const { colors } = useTheme();
-  const { running, done, total, current } = useAnalysis();
+  const { running, done, failed, total, current } = useAnalysis();
   useEffect(() => {
     void refreshAnalysisProgress();
   }, []);
@@ -50,7 +50,7 @@ export function AnalysisCard() {
       </Card>
     );
   const pct = total ? done / total : 0;
-  const complete = total > 0 && done >= total;
+  const complete = total > 0 && done + failed >= total;
   return (
     <Card style={styles.card}>
       <View style={styles.row}>
@@ -59,21 +59,29 @@ export function AnalysisCard() {
         </View>
         <View style={{ flex: 1 }}>
           <Txt variant="callout" style={{ fontWeight: '700' }}>
-            {complete ? 'Library analysed' : running ? 'Listening to your music…' : 'Analyse your music'}
+            {running
+              ? 'Listening to your music…'
+              : complete
+                ? done
+                  ? 'Library analysed'
+                  : 'Couldn’t analyse your music'
+                : 'Analyse your music'}
           </Txt>
           <Txt variant="subhead" tone="secondary" numberOfLines={1}>
             {running && current
               ? current
               : complete
-                ? 'New songs are analysed as you add them'
+                ? done
+                  ? 'New songs are analysed as you add them'
+                  : 'Try again, or re-import the files'
                 : 'On this phone, nothing is uploaded'}
           </Txt>
         </View>
-        {!complete && (
+        {(!complete || failed > 0 || running) && (
           <Button
-            title={running ? 'Pause' : done ? 'Resume' : 'Start'}
+            title={running ? 'Pause' : complete ? 'Retry' : done ? 'Resume' : 'Start'}
             kind={running ? 'secondary' : 'primary'}
-            onPress={() => (running ? stopAnalysis() : startAnalysis())}
+            onPress={() => (running ? stopAnalysis() : startAnalysis(true))}
             style={{ height: 36, paddingHorizontal: space.lg }}
           />
         )}
@@ -85,6 +93,7 @@ export function AnalysisCard() {
           </View>
           <Txt variant="caption" tone="tertiary" style={{ letterSpacing: 0 }}>
             {done.toLocaleString()} of {plural(total, 'song')}
+            {failed ? ` · ${failed.toLocaleString()} couldn’t be read` : ''}
           </Txt>
         </View>
       )}

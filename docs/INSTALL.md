@@ -139,7 +139,7 @@ Keep musica open while transferring; the screen stays on until you leave the pag
 ## On-device models
 
 - **Genre suggestions** use the Discogs-EffNet model bundled with the app (9 MB, `assets/models/`). Analysis runs only while the app is open; check its progress in **Settings → Genre suggestions**. Audiobooks and long tracks are skipped.
-- **Lyrics transcription** uses Whisper models you download on first use: *Base* (142 MB, faster) or *Small* (466 MB, more accurate). Delete them in **Settings → Lyrics transcription**. A 4-minute song takes about 1–3 minutes on a recent phone. Expect rough timing, so check it in the sync editor afterwards.
+- **Lyrics transcription** uses Whisper models you download on first use: *Standard* (142 MB, faster) or *Accurate* (466 MB). Delete them in **Settings → Lyrics transcription**. A 4-minute song takes about 1–3 minutes on a recent phone. Expect rough timing, so check it in the sync editor afterwards.
 - **Online lookups** are off until you turn on **Settings → Internet lookups**. Lyrics come from LRCLIB and artwork from iTunes and the Cover Art Archive. Nothing else is sent.
 
 ## Troubleshooting

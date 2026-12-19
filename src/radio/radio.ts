@@ -48,12 +48,20 @@ export function radioOrder(
   const limit = opts.limit ?? 50;
   const perArtist = opts.perArtist ?? 4;
   const rng = opts.rng ?? Math.random;
-  const ranked = candidates
-    .filter((c) => !seed.ids.has(c.id))
+  const eligible = candidates.filter((c) => !seed.ids.has(c.id));
+  let ranked = eligible
     .map((c) => ({ c, s: scoreCandidate(seed, c) }))
     .filter((x) => x.s > 0.05)
     .sort((a, b) => b.s - a.s)
     .map((x) => x.c);
+  // Nothing to go on (no analysis, tags or shared artist): play the rest of the library.
+  if (!ranked.length) {
+    ranked = eligible.slice();
+    for (let i = ranked.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [ranked[i], ranked[j]] = [ranked[j]!, ranked[i]!];
+    }
+  }
 
   const counts = new Map<number, number>();
   const picked: Candidate[] = [];

@@ -8,7 +8,6 @@ import {
   openURL,
   paddingAll,
   size,
-  weight,
   width,
 } from '@expo/ui/jetpack-compose/modifiers';
 import { createWidget, type WidgetEnvironment } from 'expo-widgets';
@@ -25,58 +24,71 @@ const NowPlayingWidget = (props: NowPlayingProps, env: WidgetEnvironment) => {
   const sub = dark ? '#9A9AA6' : '#6A6A75';
   const accent = dark ? '#8E7BFF' : '#6B4EFF';
   const chip = dark ? '#26262F' : '#EEEDF5';
+  // U+FE0E keeps media symbols as text glyphs; ⏸ has no text form on Android, so ❚❚ stands in.
+  const glyph = (s: string) => `${s}\uFE0E`;
+  // Glance (the widget renderer) has no weight(): fixed sizes, centred.
   return (
-    <Row
+    <Column
       verticalAlignment="center"
-      modifiers={[fillMaxSize(), background(bg), cornerRadius(24), paddingAll(12), openURL('musica://')]}
+      modifiers={[fillMaxSize(), background(bg), cornerRadius(24), paddingAll(16), openURL('musica://')]}
     >
-      {props.artwork ? (
-        <Image source={{ uri: props.artwork }} contentScale="crop" modifiers={[size(84, 84), cornerRadius(16)]} />
-      ) : (
-        <Box contentAlignment="center" modifiers={[size(84, 84), cornerRadius(16), background(accent)]}>
-          <Text color="#FFFFFF" style={{ fontSize: 30 }}>
-            ♪
+      <Row verticalAlignment="center" modifiers={[fillMaxWidth()]}>
+        {props.artwork ? (
+          <Image source={{ uri: props.artwork }} contentScale="crop" modifiers={[size(64, 64), cornerRadius(14)]} />
+        ) : (
+          <Box contentAlignment="center" modifiers={[size(64, 64), cornerRadius(14), background(accent)]}>
+            <Text color="#FFFFFF" style={{ fontSize: 26 }}>
+              {glyph('♪')}
+            </Text>
+          </Box>
+        )}
+        <Spacer modifiers={[width(14)]} />
+        <Column>
+          <Text color={fg} maxLines={1} style={{ fontSize: 17, fontWeight: 'bold' }}>
+            {props.hasTrack ? props.title : 'musica'}
           </Text>
-        </Box>
-      )}
-      <Spacer modifiers={[width(12)]} />
-      <Column modifiers={[weight(1)]}>
-        <Text color={fg} maxLines={1} style={{ fontSize: 15, fontWeight: 'bold' }}>
-          {props.hasTrack ? props.title : 'musica'}
-        </Text>
-        <Text color={sub} maxLines={1} style={{ fontSize: 13 }}>
-          {props.hasTrack ? props.artist : 'Tap to open'}
-        </Text>
-        <Spacer modifiers={[height(6)]} />
-        <Row verticalAlignment="center" modifiers={[fillMaxWidth()]}>
-          <Button
-            {...({ target: 'previous' } as object)}
-            colors={{ containerColor: chip, contentColor: fg }}
-            onClick={() => props}
-          >
-            <Text color={fg}>⏮</Text>
-          </Button>
-          <Spacer modifiers={[width(6)]} />
-          <Button
-            {...({ target: 'toggle' } as object)}
-            colors={{ containerColor: accent, contentColor: '#FFFFFF' }}
-            onClick={() => ({ ...props, playing: !props.playing })}
-          >
-            <Text color="#FFFFFF">{props.playing ? '⏸' : '▶'}</Text>
-          </Button>
-          <Spacer modifiers={[width(6)]} />
-          <Button
-            {...({ target: 'next' } as object)}
-            colors={{ containerColor: chip, contentColor: fg }}
-            onClick={() => props}
-          >
-            <Text color={fg}>⏭</Text>
-          </Button>
-        </Row>
-      </Column>
-    </Row>
-  );
-};
+          <Text color={sub} maxLines={1} style={{ fontSize: 14 }}>
+            {props.hasTrack ? props.artist : 'Tap to open'}
+          </Text>
+        </Column>
+      </Row>
+      <Spacer modifiers={[height(14)]} />
+      <Row horizontalAlignment="center" verticalAlignment="center" modifiers={[fillMaxWidth()]}>
+        <Button
+          {...({ target: 'previous' } as object)}
+          colors={{ containerColor: chip, contentColor: fg }}
+          modifiers={[size(76, 48)]}
+          onClick={() => props}
+        >
+          <Text color={fg} style={{ fontSize: 16 }}>
+            {glyph('⏮')}
+          </Text>
+        </Button>
+        <Spacer modifiers={[width(12)]} />
+        <Button
+          {...({ target: 'toggle' } as object)}
+          colors={{ containerColor: accent, contentColor: '#FFFFFF' }}
+          modifiers={[size(96, 48)]}
+          onClick={() => ({ ...props, playing: !props.playing })}
+        >
+          <Text color="#FFFFFF" style={{ fontSize: 16, fontWeight: 'bold' }}>
+            {props.playing ? '❚❚' : glyph('▶')}
+          </Text>
+        </Button>
+        <Spacer modifiers={[width(12)]} />
+        <Button
+          {...({ target: 'next' } as object)}
+          colors={{ containerColor: chip, contentColor: fg }}
+          modifiers={[size(76, 48)]}
+          onClick={() => props}
+        >
+          <Text color={fg} style={{ fontSize: 16 }}>
+            {glyph('⏭')}
+          </Text>
+        </Button>
+      </Row>
+    </Column>
+  );};
 
 export default createWidget<NowPlayingProps>('NowPlaying', NowPlayingWidget, {
   title: '',

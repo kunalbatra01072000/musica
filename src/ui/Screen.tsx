@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TrackRow } from '../db/repos/library';
 import { playTracks } from '../player/engine';
 import { useCurrentTrack, usePlayer } from '../player/store';
-import { playSmartShuffle } from '../radio/start';
+import { shufflePlay } from '../radio/start';
 import { useTheme } from '../theme/ThemeProvider';
 import { layout, radius, space } from '../theme/tokens';
 import { openTrackActions, queueNext, toggleFavorite } from './actions';
@@ -127,7 +127,6 @@ export function FloatingBar({
 }
 
 export function PlayShuffle({ tracks, context }: { tracks: TrackRow[]; context: string }) {
-  const smart = usePlayer((s) => s.smartShuffle);
   return (
     <View style={styles.playRow}>
       <Button
@@ -143,11 +142,7 @@ export function PlayShuffle({ tracks, context }: { tracks: TrackRow[]; context: 
         kind="secondary"
         style={{ flex: 1 }}
         disabled={!tracks.length}
-        onPress={() =>
-          void (smart && tracks.length > 2
-            ? playSmartShuffle(tracks, context)
-            : playTracks(tracks, 0, { shuffle: true, context }))
-        }
+        onPress={() => void shufflePlay(tracks, context)}
       />
     </View>
   );

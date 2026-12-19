@@ -5,7 +5,7 @@ import { artistAlbums, artistTracks, getArtist } from '@/db/repos/library';
 import { useQuery } from '@/hooks/useQuery';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
-import { startRadio } from '@/radio/start';
+import { shufflePlay, startRadio } from '@/radio/start';
 import { layout, space } from '@/theme/tokens';
 import { openAlbumActions, openTrackActions } from '@/ui/actions';
 import { AlbumTile, TrackItem } from '@/ui/items';
@@ -123,7 +123,7 @@ export default function ArtistScreen() {
           <IconButton
             name="shuffle"
             label="Shuffle"
-            onPress={() => void playTracks(all, 0, { shuffle: true, context: name })}
+            onPress={() => void shufflePlay(all, name)}
           />
         }
       />

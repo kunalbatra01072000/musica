@@ -123,7 +123,7 @@ function PlaybackSection() {
 function SmartSection() {
   const { colors } = useTheme();
   const smart = usePlayer((s) => s.smartShuffle);
-  const { running, done, total } = useAnalysis();
+  const { running, done, failed, total, auto } = useAnalysis();
   const { data: pending } = useQuery((db) => countPendingSuggestions(db));
   const [model, setModel] = useState(installedModel);
   useEffect(() => {
@@ -133,9 +133,11 @@ function SmartSection() {
     ? `${Math.round((done / Math.max(1, total)) * 100)}%`
     : pending
       ? `${pending} new`
-      : total && done >= total
+      : total && done + failed >= total
         ? 'Up to date'
-        : undefined;
+        : auto
+          ? 'Paused'
+          : 'Off';
   return (
     <Card>
       <Row

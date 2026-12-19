@@ -161,7 +161,8 @@ object PcmDecoder {
             val buf = dec.getInputBuffer(inIdx)!!
             val size = extractor.readSampleData(buf, 0)
             val t = extractor.sampleTime
-            if (size < 0 || t > endUs + 200_000) {
+            // (no "+ 200 ms" when decoding to the end: Long.MAX_VALUE would overflow)
+            if (size < 0 || (durationSec > 0 && t > endUs + 200_000)) {
               dec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
               inputDone = true
             } else {
