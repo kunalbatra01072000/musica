@@ -57,16 +57,20 @@ export function deleteModels(): void {
   for (const k of ['base', 'small'] as const) if (modelFile(k).exists) modelFile(k).delete();
 }
 
-/** Text Whisper produces for instrumental parts, which shouldn't become lyric lines. */
-const NOISE = /^[\s([{♪♫*-]*(music|instrumental|applause|silence|inaudible|no speech|♪|♫)?[\s)\]}♪♫*.-]*$/i;
+/** Music marks Whisper wraps sung lines in ("♪ We were going way too fast ♪"). */
+const NOTE_EDGES = /^[\s♪♫]+|[\s♪♫]+$/g;
+/** A whole line that is just an annotation: "[Music]", "[BLANK_AUDIO]", "(upbeat music)", "*laughs*". */
+const ANNOTATION = /^(\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\*[^*]*\*)$/;
+/** Lines without a single letter or digit ("...", "- -") aren't lyrics either. */
+const HAS_WORD = /[\p{L}\p{N}]/u;
 
-/** Whisper segments (10 ms units) → editable lines, without noise and runaway repeats. */
+/** Whisper segments (10 ms units) → editable lines, without annotations and runaway repeats. */
 export function segmentsToLines(segments: { text: string; t0: number; t1: number }[]): EditLine[] {
   const out: EditLine[] = [];
   let repeats = 0;
   for (const s of segments) {
-    const text = s.text.replace(/\s+/g, ' ').trim();
-    if (!text || NOISE.test(text)) continue;
+    const text = s.text.replace(/\s+/g, ' ').replace(NOTE_EDGES, '');
+    if (!text || ANNOTATION.test(text) || !HAS_WORD.test(text)) continue;
     const prev = out[out.length - 1];
     if (prev && prev.text.toLowerCase() === text.toLowerCase()) {
       // Whisper sometimes loops on one line; real choruses rarely repeat more than 3 times in a row.
@@ -81,7 +85,7 @@ export function segmentsToLines(segments: { text: string; t0: number; t1: number
 interface WhisperContext {
   transcribe(
     path: string,
-    options: { language?: string; onProgress?: (percent: number) => void },
+    options: { language?: string; prompt?: string; onProgress?: (percent: number) => void },
   ): { stop: () => Promise<void>; promise: Promise<{ segments: { text: string; t0: number; t1: number }[] }> };
   release(): Promise<void>;
 }
@@ -136,6 +140,9 @@ export async function transcribeTrack(t: TrackRow, onProgress?: (f: number) => v
     const res = await step('Transcription failed', async () => {
       const job = context.transcribe(wav.uri.replace(/^file:\/\//, ''), {
         language: 'auto',
+        // Without a hint Whisper often hears a whole song as "[MUSIC PLAYING]"; music notes as the
+        // prompt make it transcribe the singing (in any language).
+        prompt: '♪ ♪ ♪',
         onProgress: (p: number) => onProgress?.(0.05 + (p / 100) * 0.95),
       });
       current = job;

@@ -206,4 +206,12 @@ describe('lyrics transcription cleanup', () => {
     expect(lines[0]).toEqual({ time: 5.12, text: 'Hello world' });
     expect(lines.filter((l) => l.text === 'Again')).toHaveLength(3);
   });
+
+  it('strips music marks and drops annotation-only lines', () => {
+    const seg = (text: string, i: number) => ({ text, t0: i * 100, t1: i * 100 + 100 });
+    const noise = ['♪ ♪', '[Music]', '[MUSIC PLAYING]', '[BLANK_AUDIO]', '(music)', '(upbeat music)', '♪ [Music] ♪', ' ... '];
+    expect(segmentsToLines(noise.map(seg))).toEqual([]);
+    const lines = segmentsToLines(['♪ We were going way too fast ♪', '♫Chasing down the hourglass', '(Ooh) headed out'].map(seg));
+    expect(lines.map((l) => l.text)).toEqual(['We were going way too fast', 'Chasing down the hourglass', '(Ooh) headed out']);
+  });
 });
