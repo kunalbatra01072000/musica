@@ -109,7 +109,7 @@ function Shell() {
         </Stack>
         {!inEditor && <PlayerOverlay bottomOffset={bottomOffset} />}
         <AlbumDropLayer />
-        <ToastHost />
+        <ToastHost bottomOffset={bottomOffset} aboveMiniPlayer={!inEditor} />
         <SheetHost />
         {Platform.OS === 'android' && <AndroidShareReceiver />}
       </View>
