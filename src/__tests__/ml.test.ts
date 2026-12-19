@@ -7,13 +7,15 @@ import {
   dismissSuggestion,
   loadCandidates,
   pendingSuggestions,
+  redetectGenres,
   saveAnalysis,
   unanalyzedIds,
 } from '../db/repos/analysis';
-import { insertTrack, setTrackGenres, trackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
+import { insertTrack, LONG_FORM_SECONDS, setTrackGenres, trackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
+import { lyricsProgress, nextLyricsCandidate, recordLyricsAttempt, setLyrics } from '../db/repos/lyrics';
 import type { Db } from '../db/types';
 import { centroid, decode, encode, normalize, project, similarity } from '../ml/embedding';
-import { splitLabel, suggestGenres, topStyles } from '../ml/genres';
+import { mainGenres, splitLabel, suggestGenres, topStyles } from '../ml/genres';
 import { DISCOGS_LABELS } from '../ml/labels';
 import { segmentsToLines } from '../lyrics/generate';
 import { hzToMel, melFilterbank, melSpectrogram, melToHz, N_MELS, PATCH, patches, SR } from '../ml/mel';
@@ -66,6 +68,7 @@ const vec = (x: number, y: number) => decode(encode(normalize(Float32Array.of(x,
 const cand = (id: number, artistId: number, v: Int8Array | null, genres: string[] = []): Candidate => ({
   id,
   artistId,
+  artistIds: [artistId],
   albumId: null,
   year: null,
   genres,
@@ -101,6 +104,13 @@ describe('radio', () => {
     const seed = { vec: null, artistIds: new Set<number>(), genres: new Set<string>(), year: null, ids: new Set([1]) };
     const order = radioOrder(seed, [cand(1, 1, null), cand(2, 2, null), cand(3, 3, null)], { rng });
     expect(order.sort()).toEqual([2, 3]);
+  });
+
+  it("an artist's radio can play that artist back to back", () => {
+    const seed = { vec: vec(1, 0), artistIds: new Set([7]), genres: new Set<string>(), year: null, ids: new Set([1]) };
+    const pool = [1, 2, 3, 4, 5, 6, 7].map((i) => cand(i, 7, vec(1, i / 10)));
+    expect(radioOrder(seed, pool, { rng, limit: 10 })).toHaveLength(4);
+    expect(radioOrder(seed, pool, { rng, limit: 10, spaceArtists: false }).sort()).toEqual([2, 3, 4, 5, 6, 7]);
   });
 
   it('smart shuffle keeps every track once and avoids back-to-back artists', () => {
@@ -167,21 +177,59 @@ describe('analysis store', () => {
     await setTrackGenres(db, a, []);
   });
 
-  it('adds the strongest genre only to songs that have none', async () => {
+  it('tags songs without a genre with their main genre, steered by their album', async () => {
     const db = await testDb();
-    const a = await addTrack(db, 'A', 'LP');
-    const b = await addTrack(db, 'B', 'LP');
-    await setTrackGenres(db, b, ['Jazz']);
-    // Main genre first; a style with the same score must not win the tie.
-    await addSuggestions(db, a, [{ name: 'Electronic', score: 0.7 }, { name: 'Synth-pop', score: 0.7 }]);
-    await addSuggestions(db, b, [{ name: 'Rock', score: 0.9 }]);
+    const style = (l: string, v: number): [number, number] => [DISCOGS_LABELS.indexOf(l), v];
+    const [a, b, c, d] = [
+      await addTrack(db, 'A', 'LP'),
+      await addTrack(db, 'B', 'LP'),
+      await addTrack(db, 'C', 'LP'),
+      await addTrack(db, 'D', 'LP'),
+    ];
+    const single = await addTrack(db, 'Single', 'Other');
+    const tagged = await addTrack(db, 'Tagged', 'Other');
+    await setTrackGenres(db, tagged, ['Jazz']);
+    // On its own A sounds like Pop, but its album is Rock: the album wins.
+    await saveAnalysis(db, a!, { embedding: null, styles: [style('Pop---Ballad', 0.25)] });
+    for (const id of [b, c, d]) await saveAnalysis(db, id!, { embedding: null, styles: [style('Rock---Indie Rock', 0.5)] });
+    await saveAnalysis(db, single, { embedding: null, styles: [style('Pop---K-pop', 0.3), style('Pop---Ballad', 0.2)] });
+    await saveAnalysis(db, tagged, { embedding: null, styles: [style('Rock---Indie Rock', 0.9)] });
 
-    expect(await autoApplyGenres(db)).toBe(1);
-    expect((await trackGenres(db, a)).map((g) => g.name)).toEqual(['Electronic']);
-    expect((await trackGenres(db, b)).map((g) => g.name)).toEqual(['Jazz']);
-    // The finer style stays as an optional suggestion; running again changes nothing.
-    expect((await pendingSuggestions(db, a))[0]!.names.map((n) => n.name)).toEqual(['Synth-pop']);
+    expect(await autoApplyGenres(db)).toBe(5);
+    expect((await trackGenres(db, a!)).map((g) => g.name)).toEqual(['Rock']);
+    expect((await trackGenres(db, single)).map((g) => g.name)).toEqual(['Pop']);
+    expect((await trackGenres(db, tagged)).map((g) => g.name)).toEqual(['Jazz']);
+    // Regional styles the model over-guesses aren't suggested; real styles are.
+    expect((await pendingSuggestions(db, single))[0]!.names.map((n) => n.name)).toEqual(['Ballad']);
     expect(await autoApplyGenres(db)).toBe(0);
+  });
+
+  it('redoes detected genres, keeping genres from the files and dismissals', async () => {
+    const db = await testDb();
+    const style = (l: string, v: number): [number, number] => [DISCOGS_LABELS.indexOf(l), v];
+    const t = await addTrack(db, 'T', 'LP');
+    const u = await addTrack(db, 'U', 'LP');
+    await db.run(`UPDATE tracks SET original_tags = json_set(original_tags, '$.genres', json('["Rock"]')) WHERE id = ?`, [t]);
+    await setTrackGenres(db, t, ['Rock']);
+    // Old rules accepted shaky genres.
+    for (const id of [t, u]) {
+      await saveAnalysis(db, id, { embedding: null, styles: [style('Rock---Alternative Rock', 0.6)] });
+      await addSuggestions(db, id, [
+        { name: 'Rock', score: 0.6 },
+        { name: 'Alternative Rock', score: 0.6 },
+        { name: 'K-pop', score: 0.2 },
+      ]);
+      await acceptSuggestion(db, [id], 'K-pop');
+    }
+    await acceptSuggestion(db, [t], 'Rock');
+    await dismissSuggestion(db, [u], 'Alternative Rock');
+
+    expect(await redetectGenres(db)).toBe(1);
+    expect((await trackGenres(db, t)).map((g) => g.name)).toEqual(['Rock']);
+    expect((await trackGenres(db, u)).map((g) => g.name)).toEqual(['Rock']);
+    expect((await pendingSuggestions(db, t))[0]!.names.map((n) => n.name)).toEqual(['Alternative Rock']);
+    // A dismissed suggestion stays dismissed.
+    expect(await pendingSuggestions(db, u)).toEqual([]);
   });
 });
 
@@ -209,7 +257,24 @@ describe('genre suggestions', () => {
         ['Non-Music---Field Recording', 0.9],
       ]),
     );
-    expect(s.map((x) => x.name)).toEqual(['Rock', 'Pop', 'Indie Rock', 'Indie Pop']);
+    expect(s.map((x) => x.name)).toEqual(['Rock', 'Indie Rock', 'Indie Pop']);
+  });
+
+  it('adds up styles per genre, counts crossover styles towards Pop and holds back regional ones', () => {
+    // Spread over Pop styles beats one stronger Rock style.
+    const spread = suggestGenres(
+      acts([
+        ['Pop---Ballad', 0.27],
+        ['Pop---K-pop', 0.18],
+        ['Pop---Bubblegum', 0.12],
+        ['Rock---Pop Rock', 0.11],
+        ['Electronic---House', 0.11],
+      ]),
+    );
+    expect(spread.map((x) => x.name)).toEqual(['Pop', 'Ballad']);
+    expect(mainGenres([[idx('Electronic---Synth-pop'), 0.4], [idx('Pop---Ballad'), 0.2]])[0]!.name).toBe('Pop');
+    // A really strong regional style is still offered.
+    expect(suggestGenres(acts([['Pop---K-pop', 0.7]])).map((x) => x.name)).toEqual(['Pop', 'K-pop']);
   });
 });
 
@@ -231,5 +296,25 @@ describe('lyrics transcription cleanup', () => {
     expect(segmentsToLines(noise.map(seg))).toEqual([]);
     const lines = segmentsToLines(['♪ We were going way too fast ♪', '♫Chasing down the hourglass', '(Ooh) headed out'].map(seg));
     expect(lines.map((l) => l.text)).toEqual(['We were going way too fast', 'Chasing down the hourglass', '(Ooh) headed out']);
+  });
+});
+
+describe('lyrics for every song', () => {
+  it('picks songs without lyrics, skips audiobooks and tried songs, retries failures on request', async () => {
+    const db = await testDb();
+    const a = await addTrack(db, 'A', 'LP');
+    const b = await addTrack(db, 'B', 'LP');
+    await addTrack(db, 'Book', 'Audio', 3600);
+    await setLyrics(db, b, 'lrc', 'words');
+    await db.run('UPDATE tracks SET play_count = 5 WHERE id = ?', [a]);
+    expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS)).toBe(a);
+    expect(await lyricsProgress(db, LONG_FORM_SECONDS)).toEqual({ found: 0, none: 0, left: 1 });
+
+    await recordLyricsAttempt(db, a, 'error', 1000);
+    expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS)).toBeNull();
+    expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS, 2000)).toBe(a);
+    await recordLyricsAttempt(db, a, 'none', 3000);
+    expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS, 4000)).toBeNull();
+    expect(await lyricsProgress(db, LONG_FORM_SECONDS)).toEqual({ found: 0, none: 1, left: 0 });
   });
 });

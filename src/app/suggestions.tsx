@@ -9,6 +9,7 @@ import {
   acceptSuggestion,
   dismissSuggestion,
   pendingSuggestions,
+  redetectGenres,
   type SuggestionGroup,
 } from '@/db/repos/analysis';
 import { useQuery } from '@/hooks/useQuery';
@@ -27,6 +28,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
 import { Artwork, Button, Card, EmptyState, haptic, plural, Txt } from '@/ui/primitives';
 import { PageHeader, useBottomPad } from '@/ui/Screen';
+import { confirm } from '@/ui/sheets';
 
 async function accept(ids: number[], name: string) {
   haptic.success();
@@ -186,6 +188,7 @@ function Group({ g }: { g: SuggestionGroup }) {
 
 export default function Suggestions() {
   const pad = useBottomPad();
+  const analysed = useAnalysis((s) => s.done);
   const { data: groups } = useQuery((db) => pendingSuggestions(db));
   const acceptTop = async () => {
     if (!groups) return;
@@ -210,6 +213,27 @@ export default function Suggestions() {
       />
       <View style={styles.body}>
         <AnalysisCard />
+        {analysed > 0 && (
+          <Button
+            title="Redo detected genres"
+            icon="refresh"
+            kind="ghost"
+            onPress={() =>
+              confirm({
+                title: 'Redo detected genres?',
+                message:
+                  'Genres that came from detection, including suggestions you accepted, are replaced with fresh ones. Whole albums are now judged together. Genres from your music files stay.',
+                confirm: 'Redo',
+                onConfirm: () =>
+                  void (async () => {
+                    const n = await redetectGenres(await openDb());
+                    bumpLibrary();
+                    toast(n ? `Genres updated for ${plural(n, 'song')}` : 'Genres are up to date', 'pricetags');
+                  })(),
+              })
+            }
+          />
+        )}
         {!!groups?.length && (
           <Button
             title={`Add the top genre to ${plural(groups.length, 'album')}`}

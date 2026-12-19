@@ -1,6 +1,7 @@
 import {
   addGenreToTracks,
   albumTracks,
+  artistTracks,
   cleanupOrphans,
   deleteTracks,
   getAlbum,
@@ -25,6 +26,7 @@ import {
   updateAlbum,
   updateTracks,
 } from '../db/repos/library';
+import { featuredInTitle, splitArtists, trackArtists } from '../db/repos/artists';
 import { getLyrics, matchLyricsFile, setLyrics } from '../db/repos/lyrics';
 import {
   addToPlaylist,
@@ -489,5 +491,44 @@ describe('import destinations', () => {
 
     await placeImported(db, gamma!, { kind: 'newArtist', name: 'Night Owls' });
     expect((await getTrack(db, gamma!))!.artist).toBe('Night Owls');
+  });
+});
+
+describe('multiple artists', () => {
+  it('splits credits on commas and "feat." but keeps band names whole', () => {
+    expect(splitArtists('Demi Lovato, Sirah')).toEqual(['Demi Lovato', 'Sirah']);
+    expect(splitArtists('A; B feat. C')).toEqual(['A', 'B', 'C']);
+    expect(splitArtists('A (ft. B, C)')).toEqual(['A', 'B', 'C']);
+    expect(splitArtists('Simon & Garfunkel')).toEqual(['Simon & Garfunkel']);
+    expect(splitArtists('AC/DC')).toEqual(['AC/DC']);
+    expect(splitArtists('Tyler, The Creator, Kali Uchis')).toEqual(['Tyler, The Creator', 'Kali Uchis']);
+    expect(splitArtists(' a ,A,  ')).toEqual(['a']);
+    expect(featuredInTitle('Waitin for You ft. Sirah (Official Video)')).toEqual(['Sirah']);
+    expect(featuredInTitle('Kingdom Come (feat. Iggy Azalea)')).toEqual(['Iggy Azalea']);
+    expect(featuredInTitle('Featuring Nobody')).toEqual([]);
+  });
+
+  it('lists each credited artist separately and keeps the credit for display', async () => {
+    const db = await testDb();
+    const env = fakeEnv(db, new Map([
+      ['duet.mp3', song('Duet ft. Guest', 'Ana, Ben', 'Pair')],
+      ['solo.mp3', song('Solo', 'Ana', 'Pair', { salt: 1 })],
+    ]));
+    const [duet] = await Promise.all([importOne(env, { uri: 'duet.mp3', name: 'duet.mp3' })]);
+    await importOne(env, { uri: 'solo.mp3', name: 'solo.mp3' });
+    const id = (duet as { trackId: number }).trackId;
+    expect((await getTrack(db, id))!.artist).toBe('Ana, Ben');
+    const artists = await listArtists(db);
+    expect(artists.map((a) => [a.name, a.trackCount])).toEqual([['Ana', 2], ['Ben', 1], ['Guest', 1]]);
+    const ben = artists.find((a) => a.name === 'Ben')!;
+    expect((await artistTracks(db, ben.id)).map((t) => t.title)).toEqual(['Duet ft. Guest']);
+    expect((await trackArtists(db, id)).map((a) => a.name)).toEqual(['Ana', 'Ben', 'Guest']);
+    // Smart rules match any credited artist.
+    const rows = await queryRules(db, { root: { match: 'all', rules: [{ field: 'artist', op: 'is', value: 'ben' }] } });
+    expect(rows.map((t) => t.id)).toEqual([id]);
+
+    // Editing the credit relinks, and artists left without songs disappear.
+    await updateTracks(db, [id], { artist: 'Ana', title: 'Duet' });
+    expect((await listArtists(db)).map((a) => a.name)).toEqual(['Ana']);
   });
 });

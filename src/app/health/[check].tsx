@@ -6,7 +6,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { AlbumRow, TrackRow } from '@/db/repos/library';
 import type { Db } from '@/db/types';
-import { findLyricsBulk, keepBest, removeMissing } from '@/health/actions';
+import { keepBest, removeMissing } from '@/health/actions';
 import { deviceFiles } from '@/health/device';
 import {
   albumsWithoutArtwork,
@@ -19,6 +19,8 @@ import {
   untaggedTracks,
 } from '@/health/health';
 import { useQuery } from '@/hooks/useQuery';
+import { setAutoLyrics } from '@/lyrics/auto';
+import { withSpeechModel } from '@/lyrics/generateFlow';
 import { applyArtwork, ensureOnline, runBulk } from '@/online/apply';
 import { type ArtCandidate, confident, findArtwork } from '@/online/artwork';
 import { openArtworkSearch } from '@/online/ArtworkSearch';
@@ -246,7 +248,16 @@ function TrackCheck({ check }: { check: TrackCheckKey }) {
     check === 'files' ? (
       <Button title={`Remove ${plural(tracks.length, 'song')}`} kind="danger" icon="trash-outline" onPress={() => removeMissing(tracks)} />
     ) : check === 'lyrics' ? (
-      <Button title="Find lyrics online" icon="cloud-download-outline" onPress={() => void findLyricsBulk(tracks)} />
+      <Button
+        title="Generate lyrics for all"
+        icon="sparkles-outline"
+        onPress={() =>
+          withSpeechModel(async () => {
+            await setAutoLyrics(true);
+            toast('Generating lyrics in the background · see Settings', 'musical-notes');
+          })
+        }
+      />
     ) : (
       <Button
         title={`Edit ${plural(tracks.length, 'song')}`}

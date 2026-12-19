@@ -11,7 +11,13 @@ const RADIO_SUFFIX = ' Radio';
 const BATCH = 40;
 
 /** The seed of the radio that is playing, so it can keep going. */
-let active: { context: string; seed: Seed } | null = null;
+let active: {
+  context: string;
+  seed: Seed;
+  /** Restricts candidates (an artist radio keeps to that artist). */
+  pool: (c: Candidate[]) => Candidate[];
+  spaceArtists: boolean;
+} | null = null;
 let extending = false;
 
 function seedFrom(all: Candidate[], seedIds: number[], artistIds: number[] = []): Seed {
@@ -26,7 +32,8 @@ function seedFrom(all: Candidate[], seedIds: number[], artistIds: number[] = [])
   const years = seeds.map((s) => s.year).filter((y): y is number => !!y);
   return {
     vec: centroid(seeds.map((s) => s.vec).filter((v): v is Int8Array => !!v)),
-    artistIds: new Set([...artistIds, ...seeds.map((s) => s.artistId).filter((a): a is number => a !== null)]),
+    // An artist radio is about that artist; otherwise every seed artist counts.
+    artistIds: new Set(artistIds.length ? artistIds : seeds.flatMap((s) => s.artistIds)),
     genres: new Set(common),
     year: years.length ? Math.round(years.reduce((a, b) => a + b, 0) / years.length) : null,
     ids: new Set(),
@@ -36,6 +43,7 @@ function seedFrom(all: Candidate[], seedIds: number[], artistIds: number[] = [])
 /**
  * Starts a radio: the seed track (or a few from the album/artist) first, then songs that sound
  * alike, blended with shared genres and era. It keeps adding songs as the queue runs out.
+ * With `artistId` it's that artist's radio: only their songs, in a flowing order.
  */
 export async function startRadio(opts: {
   title: string;
@@ -45,20 +53,24 @@ export async function startRadio(opts: {
   lead?: number;
 }): Promise<void> {
   const db = await openDb();
-  const all = await loadCandidates(db);
+  const only = opts.artistId;
+  const pool = (cands: Candidate[]) =>
+    only === undefined ? cands : cands.filter((c) => c.artistIds.includes(only));
+  const all = pool(await loadCandidates(db));
   const seedIds = opts.seedTracks.map((t) => t.id);
-  const seed = seedFrom(all, seedIds, opts.artistId ? [opts.artistId] : []);
+  const seed = seedFrom(all, seedIds, only !== undefined ? [only] : []);
   const lead = opts.seedTracks.slice(0, opts.lead ?? 1);
   seed.ids = new Set(lead.map((t) => t.id));
-  const order = radioOrder(seed, all, { limit: BATCH });
-  if (!order.length) {
+  const spaceArtists = only === undefined;
+  const order = radioOrder(seed, all, { limit: BATCH, spaceArtists });
+  if (!order.length && !lead.length) {
     toast('Not enough music for a radio yet', 'radio');
     return;
   }
   const tracks = await getTracksByIds(db, order);
   const context = `${opts.title}${RADIO_SUFFIX}`;
   for (const t of tracks) seed.ids.add(t.id);
-  active = { context, seed };
+  active = { context, seed, pool, spaceArtists };
   await playTracks([...lead, ...tracks], 0, { shuffle: false, context });
   if (!all.some((c) => c.vec))
     toast('Tip: analyse your library in Settings for radios that really sound alike', 'sparkles');
@@ -72,7 +84,10 @@ async function extend() {
     const db = await openDb();
     const queued = new Set(usePlayer.getState().queue.map((t) => t.id));
     for (const id of queued) active.seed.ids.add(id);
-    const order = radioOrder(active.seed, await loadCandidates(db), { limit: BATCH });
+    const order = radioOrder(active.seed, active.pool(await loadCandidates(db)), {
+      limit: BATCH,
+      spaceArtists: active.spaceArtists,
+    });
     if (!order.length) {
       // Everything has played once: allow repeats, still in a fresh order.
       active.seed.ids = new Set();

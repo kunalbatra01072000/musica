@@ -12,6 +12,7 @@ import { handleIncomingFiles } from '@/import/sources';
 import { useImport } from '@/import/queue';
 import { clearStaging, gcArtwork } from '@/lib/maintenance';
 import { ensureDirs } from '@/lib/paths';
+import { autoLyricsForNewTracks } from '@/lyrics/auto';
 import { analyzeNewTracks } from '@/ml/queue';
 import { loadOnline } from '@/online/settings';
 import { restoreQueue } from '@/player/engine';
@@ -40,6 +41,7 @@ export default function RootLayout() {
         void loadOnline().catch(() => {});
         // Resume on-device analysis if the user turned it on.
         void analyzeNewTracks().catch(() => {});
+        void autoLyricsForNewTracks().catch(() => {});
         startSiri();
       } finally {
         setReady(true);
@@ -82,11 +84,14 @@ function Shell() {
     };
   }, [isDark, colors]);
 
-  // New songs join the analysis queue once an import finishes.
+  // New songs join the analysis and lyrics queues once an import finishes.
   useEffect(
     () =>
       useImport.subscribe((s, prev) => {
-        if (prev.running && !s.running && s.added) void analyzeNewTracks().catch(() => {});
+        if (prev.running && !s.running && s.added) {
+          void analyzeNewTracks().catch(() => {});
+          void autoLyricsForNewTracks().catch(() => {});
+        }
       }),
     [],
   );

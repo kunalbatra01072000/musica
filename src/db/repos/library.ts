@@ -1,6 +1,7 @@
 import type { Palette } from '../../lib/color';
 import { compileRules, type SmartRules } from '../../playlists/rules';
 import type { Db, Param } from '../types';
+import { linkTrackArtists } from './artists';
 
 export type { Palette };
 
@@ -262,6 +263,7 @@ export async function insertTrack(db: Db, t: TrackInsert): Promise<number> {
       JSON.stringify(t.originalTags),
     ],
   );
+  await linkTrackArtists(db, r.lastInsertRowId);
   return r.lastInsertRowId;
 }
 
@@ -381,28 +383,33 @@ export function albumTracks(db: Db, albumId: number): Promise<TrackRow[]> {
   );
 }
 
+/** Artist columns over `ta` (track_artists) joined to `t`: counts by each credited artist. */
+const ARTIST_SELECT = `SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
+      COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM track_artists ta2
+        JOIN tracks t2 ON t2.id = ta2.track_id JOIN albums al ON al.id = t2.album_id
+        WHERE ta2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1)) AS artwork,
+      ar.artwork_path AS ownArtwork`;
+
 export function listArtists(db: Db): Promise<ArtistRow[]> {
   return db.all<ArtistRow>(`
-    SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
-      COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
-        WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1)) AS artwork, ar.artwork_path AS ownArtwork
-    FROM artists ar JOIN tracks t ON t.artist_id = ar.id
+    ${ARTIST_SELECT}
+    FROM artists ar JOIN track_artists ta ON ta.artist_id = ar.id JOIN tracks t ON t.id = ta.track_id
     GROUP BY ar.id ORDER BY ar.name COLLATE NOCASE`);
 }
 
 export function getArtist(db: Db, id: number): Promise<ArtistRow | null> {
   return db.get<ArtistRow>(
-    `SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
-      COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
-        WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1)) AS artwork, ar.artwork_path AS ownArtwork
-     FROM artists ar LEFT JOIN tracks t ON t.artist_id = ar.id WHERE ar.id = ? GROUP BY ar.id`,
+    `${ARTIST_SELECT}
+     FROM artists ar LEFT JOIN track_artists ta ON ta.artist_id = ar.id LEFT JOIN tracks t ON t.id = ta.track_id
+     WHERE ar.id = ? GROUP BY ar.id`,
     [id],
   );
 }
 
 export function artistTracks(db: Db, artistId: number): Promise<TrackRow[]> {
   return db.all<TrackRow>(
-    `${TRACK_SELECT} WHERE t.artist_id = ? ORDER BY t.play_count DESC, t.title COLLATE NOCASE`,
+    `${TRACK_SELECT} WHERE t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?)
+     ORDER BY t.play_count DESC, t.title COLLATE NOCASE`,
     [artistId],
   );
 }
@@ -411,7 +418,8 @@ export function artistTracks(db: Db, artistId: number): Promise<TrackRow[]> {
 export function artistAlbums(db: Db, artistId: number): Promise<AlbumRow[]> {
   return db.all<AlbumRow>(
     `${ALBUM_SELECT}
-     WHERE al.album_artist_id = ? OR al.id IN (SELECT album_id FROM tracks WHERE artist_id = ?)
+     WHERE al.album_artist_id = ? OR al.id IN (SELECT t.album_id FROM tracks t
+       JOIN track_artists ta ON ta.track_id = t.id WHERE ta.artist_id = ?)
      GROUP BY al.id ORDER BY al.year DESC NULLS LAST, al.title COLLATE NOCASE`,
     [artistId, artistId],
   );
@@ -582,6 +590,7 @@ export async function updateTracks(db: Db, ids: number[], patch: TrackPatch): Pr
       if (patch.year !== undefined) set('year', patch.year);
       if (patch.composer !== undefined) set('composer', patch.composer?.trim() || null);
       if (sets.length) await db.run(`UPDATE tracks SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
+      if (patch.artist !== undefined || patch.title !== undefined) await linkTrackArtists(db, id);
       if (patch.genres) await setTrackGenres(db, id, patch.genres);
     }
     await cleanupOrphans(db);
@@ -769,7 +778,8 @@ export async function cleanupOrphans(db: Db): Promise<string[]> {
   );
   await db.run('DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks WHERE album_id IS NOT NULL)');
   await db.run(`DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM tracks WHERE artist_id IS NOT NULL)
-    AND id NOT IN (SELECT DISTINCT album_artist_id FROM albums WHERE album_artist_id IS NOT NULL)`);
+    AND id NOT IN (SELECT DISTINCT album_artist_id FROM albums WHERE album_artist_id IS NOT NULL)
+    AND id NOT IN (SELECT DISTINCT artist_id FROM track_artists)`);
   await db.run('DELETE FROM genres WHERE id NOT IN (SELECT DISTINCT genre_id FROM track_genres)');
   const stillUsed = new Set(
     (
@@ -818,10 +828,8 @@ export async function search(db: Db, input: string, limit = 30): Promise<SearchR
       [like, like, 12],
     ),
     db.all<ArtistRow>(
-      `SELECT ar.id, ar.name, COUNT(t.id) AS trackCount, COUNT(DISTINCT t.album_id) AS albumCount,
-         COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
-           WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL LIMIT 1)) AS artwork, ar.artwork_path AS ownArtwork
-       FROM artists ar JOIN tracks t ON t.artist_id = ar.id
+      `${ARTIST_SELECT}
+       FROM artists ar JOIN track_artists ta ON ta.artist_id = ar.id JOIN tracks t ON t.id = ta.track_id
        WHERE ar.name LIKE ? ESCAPE '\\' GROUP BY ar.id ORDER BY ar.name COLLATE NOCASE LIMIT ?`,
       [like, 12],
     ),

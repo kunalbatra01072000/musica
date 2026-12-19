@@ -40,6 +40,7 @@ enum MusicaLibrary {
     SELECT 'pl:' || id AS id, name, 'Playlist' AS kind, 0 AS rank FROM playlists
     UNION ALL SELECT 'album:' || id, title, 'Album', 1 FROM albums
     UNION ALL SELECT 'artist:' || id, name, 'Artist', 2 FROM artists
+      WHERE id IN (SELECT artist_id FROM track_artists)
     UNION ALL SELECT * FROM (SELECT 'song:' || id, title, 'Song', 3 FROM tracks
       ORDER BY play_count DESC, added_at DESC LIMIT 1000)
     """

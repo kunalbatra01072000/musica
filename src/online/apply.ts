@@ -1,8 +1,7 @@
 import { File } from 'expo-file-system';
 
 import { openDb } from '../db/client';
-import { setAlbumArtwork, type TrackRow, UNKNOWN_ARTIST } from '../db/repos/library';
-import { setLyrics } from '../db/repos/lyrics';
+import { setAlbumArtwork } from '../db/repos/library';
 import { storeArtwork } from '../lib/device';
 import { gcArtwork } from '../lib/maintenance';
 import { deleteQuietly, stagingDir, uuid } from '../lib/paths';
@@ -11,24 +10,7 @@ import { bumpLibrary } from '../store/library';
 import { toast, useToast } from '../store/toast';
 import { confirm } from '../ui/sheets';
 import type { ArtCandidate } from './artwork';
-import { findLyrics } from './lrclib';
 import { loadOnline, setOnline, sleep, USER_AGENT } from './settings';
-
-export type LyricsOutcome = 'synced' | 'plain' | 'instrumental' | 'none';
-
-/** Looks a track up on LRCLIB and stores the result as `online` lyrics. */
-export async function fetchLyricsFor(t: TrackRow): Promise<LyricsOutcome> {
-  const found = await findLyrics({
-    title: t.title,
-    artist: t.artist && t.artist !== UNKNOWN_ARTIST ? t.artist : null,
-    album: t.album,
-    duration: t.duration,
-  });
-  if (!found) return 'none';
-  if (found.instrumental) return 'instrumental';
-  await setLyrics(await openDb(), t.id, 'online', found.content);
-  return found.synced ? 'synced' : 'plain';
-}
 
 /** Downloads a cover and stores it as the album's artwork (the original stays for "Reset"). */
 export async function applyArtwork(albumId: number, c: ArtCandidate): Promise<void> {
@@ -56,7 +38,7 @@ export async function ensureOnline(): Promise<boolean> {
     confirm({
       title: 'Look this up online?',
       message:
-        'Internet lookups are off. Turn them on to find covers and lyrics (iTunes, MusicBrainz, LRCLIB). Only names are sent, never your music. You can turn this off in Settings.',
+        'Internet lookups are off. Turn them on to find album covers (iTunes, MusicBrainz). Only album and artist names are sent, never your music. You can turn this off in Settings.',
       confirm: 'Turn on',
       onConfirm: () => void setOnline(true).then(() => resolve(true)),
     }),

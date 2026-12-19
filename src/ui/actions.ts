@@ -10,6 +10,7 @@ import {
   setLongForm,
   type TrackRow,
 } from '../db/repos/library';
+import { trackArtists } from '../db/repos/artists';
 import { addToPlaylist, createPlaylist, listPlaylists, removeEntries } from '../db/repos/playlists';
 import { attachLyrics, pickAudioFiles, pickFolder, pickLyricsFiles } from '../import/sources';
 import type { ImportDestination } from '../import/destination';
@@ -102,6 +103,26 @@ export function deleteTracksFlow(ids: number[], onDone?: () => void) {
   });
 }
 
+/** Opens the song's artist, or asks which one when it credits several. */
+export async function goToArtist(t: Pick<TrackRow, 'id' | 'artistId'>, before?: () => void) {
+  const artists = await trackArtists(await openDb(), t.id);
+  const open = (id: number) => {
+    before?.();
+    router.push(`/artist/${id}`);
+  };
+  if (artists.length > 1)
+    showActions({
+      title: 'Go to artist',
+      actions: artists.map((a) => ({
+        label: a.name,
+        icon: 'person-outline' as const,
+        onPress: () => open(a.id),
+      })),
+    });
+  else if (artists[0]) open(artists[0].id);
+  else if (t.artistId) open(t.artistId);
+}
+
 export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryId?: number } = {}) {
   const actions: SheetAction[] = [
     { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext([t]) },
@@ -132,7 +153,7 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
     actions.push({
       label: 'Go to artist',
       icon: 'person-outline',
-      onPress: () => router.push(`/artist/${t.artistId}`),
+      onPress: () => void goToArtist(t),
     });
   actions.push(
     {
@@ -167,7 +188,7 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
           subtitle: t.title,
           actions: [
             { label: 'Edit & sync', icon: 'create-outline', onPress: () => router.push(`/lyrics/${t.id}`) },
-            { label: 'Find or generate', icon: 'mic-outline', onPress: () => void generateLyricsFlow(t) },
+            { label: 'Generate lyrics', icon: 'sparkles-outline', onPress: () => void generateLyricsFlow(t) },
             { label: 'Add .lrc file', icon: 'document-text-outline', onPress: () => void attachLyrics(t.id) },
           ],
         }),

@@ -1,7 +1,8 @@
 import { decode } from '../../ml/embedding';
 import type { Candidate } from '../../radio/radio';
 import type { Db } from '../types';
-import { addGenreToTracks, LONG_FORM_SECONDS } from './library';
+import { mainGenres, meanStyles, suggestFromStyles } from '../../ml/genres';
+import { addGenreToTracks, LONG_FORM_SECONDS, normKey, UNKNOWN_ALBUM } from './library';
 
 /** Bump when the model or preprocessing changes, so tracks get re-analysed. */
 export const MODEL_ID = 'discogs-effnet-1';
@@ -58,12 +59,14 @@ export async function loadCandidates(db: Db, ids?: number[]): Promise<Candidate[
   const rows = await db.all<{
     id: number;
     artistId: number | null;
+    artistIds: string | null;
     albumId: number | null;
     year: number | null;
     genres: string | null;
     embedding: string | null;
   }>(
     `SELECT t.id, t.artist_id AS artistId, t.album_id AS albumId, t.year,
+       (SELECT group_concat(ta.artist_id) FROM track_artists ta WHERE ta.track_id = t.id) AS artistIds,
        (SELECT group_concat(g.name_key, '\u0001') FROM track_genres tg JOIN genres g ON g.id = tg.genre_id
          WHERE tg.track_id = t.id) AS genres,
        a.embedding
@@ -74,6 +77,7 @@ export async function loadCandidates(db: Db, ids?: number[]): Promise<Candidate[
   return rows.map((r) => ({
     id: r.id,
     artistId: r.artistId,
+    artistIds: r.artistIds ? r.artistIds.split(',').map(Number) : r.artistId !== null ? [r.artistId] : [],
     albumId: r.albumId,
     year: r.year,
     genres: r.genres ? r.genres.split('\u0001') : [],
@@ -176,29 +180,112 @@ export async function acceptSuggestion(db: Db, trackIds: number[], name: string)
 export const dismissSuggestion = (db: Db, trackIds: number[], name: string) =>
   setStatus(db, trackIds, name, 'dismissed');
 
+/** Albums with this many analysed songs steer each song's genre towards the album's. */
+const ALBUM_MIN = 3;
+
+/** A track's top styles blended 50/50 with its album's average (when the album is big enough). */
+async function stylesWithAlbum(
+  db: Db,
+  t: { styles: string; albumId: number | null; album: string | null },
+  cache: Map<number, [number, number][] | null>,
+): Promise<[number, number][]> {
+  const own = JSON.parse(t.styles) as [number, number][];
+  if (t.albumId === null || !t.album || t.album === UNKNOWN_ALBUM) return own;
+  if (!cache.has(t.albumId)) {
+    const rows = await db.all<{ styles: string }>(
+      `SELECT a.styles FROM track_analysis a JOIN tracks t ON t.id = a.track_id
+       WHERE t.album_id = ? AND a.model = ? AND a.error IS NULL`,
+      [t.albumId, MODEL_ID],
+    );
+    cache.set(
+      t.albumId,
+      rows.length >= ALBUM_MIN ? meanStyles(rows.map((r) => JSON.parse(r.styles) as [number, number][])) : null,
+    );
+  }
+  const album = cache.get(t.albumId);
+  return album ? meanStyles([own, album]) : own;
+}
+
 /**
- * Gives songs that have no genre at all their strongest suggested genre (the main genre, e.g.
- * "Electronic"; finer styles stay as suggestions). Songs you've tagged yourself are untouched.
+ * Gives songs that have no genre at all their main genre (e.g. "Electronic"; finer styles stay as
+ * suggestions), judged from the song blended with its album so an album gets consistent genres.
+ * Songs you've tagged yourself are untouched, and a genre you dismissed isn't added.
  * `trackIds` limits it to those songs. Returns how many songs got a genre.
  */
 export async function autoApplyGenres(db: Db, trackIds?: number[]): Promise<number> {
-  const filter = trackIds?.length ? `AND s.track_id IN (${trackIds.map(() => '?').join(',')})` : '';
-  // Suggestions are stored main genres first, so rowid breaks score ties in their favour.
-  const rows = await db.all<{ trackId: number; name: string }>(
-    `SELECT s.track_id AS trackId, s.name FROM genre_suggestions s
-     WHERE s.status = 'pending' ${filter}
-       AND NOT EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = s.track_id)
-       AND s.rowid = (SELECT s2.rowid FROM genre_suggestions s2
-         WHERE s2.track_id = s.track_id AND s2.status = 'pending'
-         ORDER BY s2.score DESC, s2.rowid ASC LIMIT 1)`,
-    trackIds ?? [],
+  const filter = trackIds?.length ? `AND t.id IN (${trackIds.map(() => '?').join(',')})` : '';
+  const rows = await db.all<{ id: number; styles: string; albumId: number | null; album: string | null }>(
+    `SELECT t.id, a.styles, t.album_id AS albumId, al.title AS album
+     FROM tracks t JOIN track_analysis a ON a.track_id = t.id AND a.model = ? AND a.error IS NULL
+     LEFT JOIN albums al ON al.id = t.album_id
+     WHERE NOT EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id) ${filter}`,
+    [MODEL_ID, ...(trackIds ?? [])],
   );
-  const byName = new Map<string, number[]>();
-  for (const r of rows) byName.set(r.name, [...(byName.get(r.name) ?? []), r.trackId]);
-  for (const [name, ids] of byName) await acceptSuggestion(db, ids, name);
-  return rows.length;
+  const cache = new Map<number, [number, number][] | null>();
+  let added = 0;
+  for (const r of rows) {
+    const styles = await stylesWithAlbum(db, r, cache);
+    const main = mainGenres(styles)[0];
+    if (!main) continue;
+    const dismissed = await db.get<{ x: number }>(
+      "SELECT 1 AS x FROM genre_suggestions WHERE track_id = ? AND name = ? AND status = 'dismissed'",
+      [r.id, main.name],
+    );
+    if (dismissed) continue;
+    await addSuggestions(db, r.id, suggestFromStyles(styles));
+    await acceptSuggestion(db, [r.id], main.name);
+    added++;
+  }
+  return added;
 }
 
+/**
+ * Starts genre detection over with the current rules: removes genres that detection added
+ * (genres from the files' own tags stay), refreshes suggestions, then tags songs again.
+ * Genres you dismissed stay dismissed. Returns how many songs got a genre.
+ */
+export async function redetectGenres(db: Db): Promise<number> {
+  const rows = await db.all<{ id: number; orig: string }>(
+    `SELECT t.id, t.original_tags AS orig FROM tracks t
+     JOIN track_analysis a ON a.track_id = t.id AND a.model = ? AND a.error IS NULL`,
+    [MODEL_ID],
+  );
+  await db.tx(async () => {
+    for (const r of rows) {
+      let tagged: string[] = [];
+      try {
+        tagged = ((JSON.parse(r.orig) as { genres?: string[] }).genres ?? []).map(normKey);
+      } catch {
+        // keep nothing from malformed tags
+      }
+      const accepted = await db.all<{ name: string }>(
+        "SELECT name FROM genre_suggestions WHERE track_id = ? AND status = 'accepted'",
+        [r.id],
+      );
+      for (const { name } of accepted) {
+        if (tagged.includes(normKey(name))) continue;
+        await db.run(
+          'DELETE FROM track_genres WHERE track_id = ? AND genre_id IN (SELECT id FROM genres WHERE name_key = ?)',
+          [r.id, normKey(name)],
+        );
+      }
+      await db.run("DELETE FROM genre_suggestions WHERE track_id = ? AND status <> 'dismissed'", [r.id]);
+    }
+    await db.run('DELETE FROM genres WHERE id NOT IN (SELECT DISTINCT genre_id FROM track_genres)');
+  });
+  const added = await autoApplyGenres(db);
+  // Songs that keep their own genres still get fresh suggestions.
+  const cache = new Map<number, [number, number][] | null>();
+  const rest = await db.all<{ id: number; styles: string; albumId: number | null; album: string | null }>(
+    `SELECT t.id, a.styles, t.album_id AS albumId, al.title AS album
+     FROM tracks t JOIN track_analysis a ON a.track_id = t.id AND a.model = ? AND a.error IS NULL
+     LEFT JOIN albums al ON al.id = t.album_id
+     WHERE NOT EXISTS (SELECT 1 FROM genre_suggestions s WHERE s.track_id = t.id AND s.status <> 'dismissed')`,
+    [MODEL_ID],
+  );
+  for (const r of rest) await addSuggestions(db, r.id, suggestFromStyles(await stylesWithAlbum(db, r, cache)));
+  return added;
+}
 async function setStatus(db: Db, trackIds: number[], name: string, status: 'accepted' | 'dismissed') {
   await db.tx(async () => {
     for (const id of trackIds)

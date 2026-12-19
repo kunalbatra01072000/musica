@@ -102,9 +102,12 @@ function compileRule(rule: Rule, params: Param[], now: number): string {
   if (!kind) throw new Error(`Unknown field ${rule.field}`);
   const v = rule.value;
 
-  if (rule.field === 'genre') {
+  if (rule.field === 'genre' || rule.field === 'artist') {
+    // Matches when any of the track's genres / credited artists does.
     const sub = (cond: string) =>
-      `EXISTS (SELECT 1 FROM track_genres tg JOIN genres g ON g.id = tg.genre_id WHERE tg.track_id = t.id AND ${cond})`;
+      rule.field === 'genre'
+        ? `EXISTS (SELECT 1 FROM track_genres tg JOIN genres g ON g.id = tg.genre_id WHERE tg.track_id = t.id AND ${cond})`
+        : `EXISTS (SELECT 1 FROM track_artists ta JOIN artists g ON g.id = ta.artist_id WHERE ta.track_id = t.id AND ${cond})`;
     const s = String(v ?? '');
     switch (rule.op) {
       case 'is':
@@ -123,7 +126,7 @@ function compileRule(rule: Rule, params: Param[], now: number): string {
         params.push(`${escapeLike(s)}%`);
         return sub("g.name LIKE ? ESCAPE '\\'");
     }
-    throw new Error(`Invalid op ${rule.op} for genre`);
+    throw new Error(`Invalid op ${rule.op} for ${rule.field}`);
   }
 
   const col = COLUMN[rule.field];

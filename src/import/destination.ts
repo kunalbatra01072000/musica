@@ -1,3 +1,4 @@
+import { trackArtists } from '../db/repos/artists';
 import {
   getAlbum,
   getArtist,
@@ -67,7 +68,8 @@ export async function placeImported(
     case 'artist': {
       const artist = await getArtist(db, dest.artistId);
       if (!artist) return false;
-      if (track.artistId !== artist.id) await updateTracks(db, [trackId], { artist: artist.name });
+      const credited = (await trackArtists(db, trackId)).some((a) => a.id === artist.id);
+      if (!credited) await updateTracks(db, [trackId], { artist: artist.name });
       return true;
     }
     case 'playlist': {

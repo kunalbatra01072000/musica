@@ -23,7 +23,7 @@ import { backdrop, parseHex, type Palette } from '../../lib/color';
 import { absUri } from '../../lib/paths';
 import { useTheme } from '../../theme/ThemeProvider';
 import { layout, motion, radius, space } from '../../theme/tokens';
-import { openTrackActions, toggleFavorite } from '../../ui/actions';
+import { goToArtist, openTrackActions, toggleFavorite } from '../../ui/actions';
 import { Artwork, Glass, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
 import { cycleRepeat, next, previous, togglePlay, toggleShuffle } from '../engine';
 import { LyricsPanel } from './LyricsPanel';
@@ -94,14 +94,51 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   );
 
   const travel = height;
+  // Swipe left for the next song, right for the previous one (mini player and artwork).
+  const skip = (dir: number) => {
+    haptic.tap();
+    void (dir > 0 ? next() : previous());
+  };
+  const SKIP_DX = 70;
+  const miniX = useSharedValue(0);
+  const axis = useSharedValue(0); // 0 = undecided, 1 = vertical (open), 2 = horizontal (skip)
   const miniPan = usePanGesture({
     activeOffsetY: [-10, 10],
+    activeOffsetX: [-12, 12],
+    onActivate: () => {
+      axis.set(0);
+    },
     onUpdate: (e) => {
+      if (axis.get() === 0)
+        axis.set(Math.abs(e.translationX) > Math.abs(e.translationY) ? 2 : 1);
+      if (axis.get() === 2) {
+        miniX.set(e.translationX);
+        return;
+      }
       p.set(Math.min(1, Math.max(0, -e.translationY / (travel * 0.7))));
     },
     onDeactivate: (e) => {
+      if (axis.get() === 2) {
+        if (Math.abs(e.translationX) > SKIP_DX || Math.abs(e.velocityX) > 700)
+          scheduleOnRN(skip, e.translationX < 0 ? 1 : -1);
+        miniX.set(withSpring(0, motion.spring));
+        return;
+      }
       if (p.get() > 0.2 || e.velocityY < -600) scheduleOnRN(open);
       else p.set(withSpring(0, motion.spring));
+    },
+  });
+  const artX = useSharedValue(0);
+  const artPan = usePanGesture({
+    activeOffsetX: [-15, 15],
+    failOffsetY: [-15, 15],
+    onUpdate: (e) => {
+      artX.set(e.translationX);
+    },
+    onDeactivate: (e) => {
+      if (Math.abs(e.translationX) > SKIP_DX || Math.abs(e.velocityX) > 700)
+        scheduleOnRN(skip, e.translationX < 0 ? 1 : -1);
+      artX.set(withSpring(0, motion.spring));
     },
   });
   const fullPan = usePanGesture({
@@ -128,7 +165,14 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   useEffect(() => {
     artScale.set(withSpring(playing ? 1 : 0.86, motion.softSpring));
   }, [playing, artScale]);
-  const artStyle = useAnimatedStyle(() => ({ transform: [{ scale: artScale.get() }] }));
+  const artStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: artX.get() }, { scale: artScale.get() }],
+    opacity: interpolate(Math.abs(artX.get()), [0, 160], [1, 0.5], Extrapolation.CLAMP),
+  }));
+  const miniContentStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: miniX.get() }],
+    opacity: interpolate(Math.abs(miniX.get()), [0, 140], [1, 0.4], Extrapolation.CLAMP),
+  }));
 
   if (!track) return null;
 
@@ -150,6 +194,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
             accessibilityRole="button"
             accessibilityLabel={`Now playing ${track.title}. Open player`}
           >
+            <Animated.View style={miniContentStyle}>
             <Glass intensity={70} style={[styles.mini, { borderColor: colors.separator }]}>
               <View
                 style={[
@@ -180,6 +225,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
               <IconButton name="play-forward" size={24} label="Next" onPress={() => void next()} />
               <MiniProgress color={palette?.accent ?? colors.accent} />
             </Glass>
+            </Animated.View>
           </Pressable>
         </GestureDetector>
       </Animated.View>
@@ -228,15 +274,20 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
         <View style={{ flex: 1 }}>
           {showArt ? (
             <View style={styles.artArea}>
-              <Animated.View style={[styles.artShadow, artStyle]}>
-                <Artwork
-                  uri={track.artwork}
-                  size={artSize}
-                  seed={track.album ?? track.title}
-                  rounded={radius.xl}
-                  transition={300}
-                />
-              </Animated.View>
+              <GestureDetector gesture={artPan}>
+                <Animated.View
+                  style={[styles.artShadow, artStyle]}
+                  accessibilityHint="Swipe left for the next song, right for the previous one"
+                >
+                  <Artwork
+                    uri={track.artwork}
+                    size={artSize}
+                    seed={track.album ?? track.title}
+                    rounded={radius.xl}
+                    transition={300}
+                  />
+                </Animated.View>
+              </GestureDetector>
             </View>
           ) : (
             <Animated.View
@@ -277,12 +328,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
             <View style={styles.titleRow}>
               <Pressable
                 style={{ flex: 1 }}
-                onPress={() => {
-                  if (track.artistId) {
-                    close();
-                    router.push(`/artist/${track.artistId}`);
-                  }
-                }}
+                onPress={() => void goToArtist(track, close)}
               >
                 <Txt variant="title" tone="white" numberOfLines={1}>
                   {track.title}

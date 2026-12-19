@@ -3,7 +3,7 @@ import type { Db } from '../types';
 import { normKey } from './library';
 
 /**
- * Where lyrics came from. `user` is written by the sync editor, `online` by LRCLIB,
+ * Where lyrics came from. `user` is written by the sync editor, `online` by older versions (LRCLIB),
  * `generated` by on-device transcription.
  */
 export type LyricsSource = 'embedded' | 'lrc' | 'user' | 'online' | 'generated';
@@ -48,6 +48,61 @@ export async function tracksWithoutLyrics(db: Db): Promise<number[]> {
     'SELECT id FROM tracks WHERE id NOT IN (SELECT DISTINCT track_id FROM lyrics) ORDER BY id',
   );
   return rows.map((r) => r.id);
+}
+
+// ---------- Background lyrics generation ----------
+
+const AUTO_WHERE = `t.id NOT IN (SELECT DISTINCT track_id FROM lyrics)
+  AND COALESCE(t.long_form, CASE WHEN t.duration >= ? THEN 1 ELSE 0 END) = 0`;
+
+/**
+ * The next song the background generator should transcribe: music without lyrics that it hasn't
+ * tried yet (failures are retried when `retryErrorsBefore` is later than the failed attempt).
+ * Most played and newest first.
+ */
+export async function nextLyricsCandidate(
+  db: Db,
+  longFormSeconds: number,
+  retryErrorsBefore = 0,
+): Promise<number | null> {
+  const row = await db.get<{ id: number }>(
+    `SELECT t.id FROM tracks t
+     WHERE ${AUTO_WHERE}
+       AND NOT EXISTS (SELECT 1 FROM lyrics_attempts la WHERE la.track_id = t.id
+         AND (la.result <> 'error' OR la.tried_at >= ?))
+     ORDER BY t.play_count DESC, t.added_at DESC LIMIT 1`,
+    [longFormSeconds, retryErrorsBefore],
+  );
+  return row?.id ?? null;
+}
+
+export async function recordLyricsAttempt(
+  db: Db,
+  trackId: number,
+  result: 'found' | 'none' | 'error',
+  at = Date.now(),
+): Promise<void> {
+  await db.run(
+    `INSERT INTO lyrics_attempts (track_id, tried_at, result) VALUES (?, ?, ?)
+     ON CONFLICT(track_id) DO UPDATE SET tried_at = excluded.tried_at, result = excluded.result`,
+    [trackId, at, result],
+  );
+}
+
+/** Progress for Settings: songs given lyrics, songs with no words heard, and what's left. */
+export async function lyricsProgress(
+  db: Db,
+  longFormSeconds: number,
+): Promise<{ found: number; none: number; left: number }> {
+  const row = await db.get<{ found: number; none: number; left: number }>(
+    `SELECT
+       (SELECT COUNT(*) FROM lyrics_attempts WHERE result = 'found') AS found,
+       (SELECT COUNT(*) FROM lyrics_attempts WHERE result = 'none') AS none,
+       (SELECT COUNT(*) FROM tracks t WHERE ${AUTO_WHERE}
+         AND NOT EXISTS (SELECT 1 FROM lyrics_attempts la WHERE la.track_id = t.id AND la.result <> 'error')) AS left`,
+    [longFormSeconds],
+  );
+  return { found: row?.found ?? 0, none: row?.none ?? 0, left: row?.left ?? 0 };
 }
 
 const stem = (name: string) => normKey(name.replace(/\.[^.]+$/, ''));

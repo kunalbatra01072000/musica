@@ -1,3 +1,4 @@
+import { linkMissingTrackArtists } from './repos/artists';
 import type { Db } from './types';
 
 /**
@@ -210,6 +211,25 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX genre_suggestions_status ON genre_suggestions(status, name);
   `,
+  // Songs can credit several artists ("A, B", "A feat. B"). tracks.artist_id keeps the full
+  // credit for display; this lists each artist for browsing, radio and stats.
+  `
+  CREATE TABLE track_artists (
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    artist_id INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (track_id, artist_id)
+  );
+  CREATE INDEX track_artists_artist ON track_artists(artist_id);
+  `,
+  // Songs the background lyrics generator has tried (so instrumentals aren't retried forever).
+  `
+  CREATE TABLE lyrics_attempts (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    tried_at INTEGER NOT NULL,
+    result TEXT NOT NULL CHECK (result IN ('found', 'none', 'error'))
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -229,5 +249,7 @@ export async function migrate(db: Db): Promise<number> {
     });
     version++;
   }
+  // Keeps the per-artist links complete (fills them in after upgrading to schema 6).
+  await linkMissingTrackArtists(db);
   return version;
 }

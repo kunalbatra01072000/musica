@@ -28,8 +28,8 @@ import {
   textOf,
   toLrc,
 } from '@/lyrics/editor';
-import { ensureOnline } from '@/online/apply';
-import { findLyrics } from '@/online/lrclib';
+import { cancelGeneration, TranscribeCancelled, transcribeTrack } from '@/lyrics/generate';
+import { withSpeechModel } from '@/lyrics/generateFlow';
 import { playTracks, seek, skipBy, togglePlay } from '@/player/engine';
 import { usePlayer } from '@/player/store';
 import { bumpLibrary } from '@/store/library';
@@ -161,30 +161,35 @@ export default function LyricsEditor() {
     await Sharing.shareAsync(f.uri, { mimeType: 'text/plain', UTI: 'public.plain-text', dialogTitle: 'Export lyrics' });
   };
 
-  const findOnline = async () => {
-    if (!track || !(await ensureOnline())) return;
-    setFinding(true);
-    try {
-      const found = await findLyrics({ title: track.title, artist: track.artist, album: track.album, duration: track.duration });
-      if (!found || found.instrumental) {
-        toast(found?.instrumental ? 'Listed as instrumental' : 'No lyrics found', 'help-circle');
-        return;
-      }
-      const parsed = linesFromLyrics(found.content);
-      setLines(parsed);
-      setText(textOf(parsed));
-      if (found.synced) {
+  /** Transcribes the song with the speech model and loads the result here to check the timing. */
+  const generate = () =>
+    withSpeechModel(async () => {
+      if (!track) return;
+      setFinding(true);
+      try {
+        const n = await transcribeTrack(track);
+        if (!n) {
+          toast('No words heard in this song', 'help-circle');
+          return;
+        }
+        const row = await (await openDb()).get<{ content: string }>(
+          "SELECT content FROM lyrics WHERE track_id = ? AND source = 'generated'",
+          [track.id],
+        );
+        if (!row) return;
+        const parsed = linesFromLyrics(row.content);
+        setLines(parsed);
+        setText(textOf(parsed));
         setMode('sync');
         setNext(parsed.length);
+        toast('Lyrics ready · check the timing', 'document-text');
+      } catch (e) {
+        if (e instanceof TranscribeCancelled) toast('Stopped', 'stop-circle');
+        else toast(String((e as Error)?.message ?? e), 'alert-circle');
+      } finally {
+        setFinding(false);
       }
-      toast(found.synced ? 'Found synced lyrics — check the timing' : 'Found lyrics — tap along to sync', 'cloud-done');
-    } catch {
-      toast('No connection', 'cloud-offline');
-    } finally {
-      setFinding(false);
-    }
-  };
-
+    });
   const synced = syncedCount(lines);
 
   return (
@@ -226,7 +231,7 @@ export default function LyricsEditor() {
             accessibilityLabel="Lyrics text"
           />
           <View style={{ flexDirection: 'row', gap: space.md }}>
-            <Button title="Find online" kind="secondary" icon="cloud-download-outline" loading={finding} style={{ flex: 1 }} onPress={() => void findOnline()} />
+            <Button title={finding ? 'Stop' : 'Generate'} kind="secondary" icon={finding ? 'stop-circle-outline' : 'sparkles-outline'} style={{ flex: 1 }} onPress={finding ? cancelGeneration : generate} />
             <Button title="Sync timing" icon="timer-outline" disabled={!text.trim()} style={{ flex: 1 }} onPress={toSync} />
           </View>
           <View style={styles.footerRow}>

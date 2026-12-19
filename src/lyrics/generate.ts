@@ -86,7 +86,10 @@ interface WhisperContext {
   transcribe(
     path: string,
     options: { language?: string; prompt?: string; onProgress?: (percent: number) => void },
-  ): { stop: () => Promise<void>; promise: Promise<{ segments: { text: string; t0: number; t1: number }[] }> };
+  ): {
+    stop: () => Promise<void>;
+    promise: Promise<{ segments: { text: string; t0: number; t1: number }[]; isAborted?: boolean }>;
+  };
   release(): Promise<void>;
 }
 interface WhisperModule {
@@ -100,21 +103,53 @@ export const cancelGeneration = () => void current?.stop();
 /** Thrown by transcribeTrack; the message says which step failed. */
 export class TranscribeError extends Error {}
 
+/** The transcription was stopped (Stop button, or a song you asked for took over); nothing saved. */
+export class TranscribeCancelled extends Error {}
+
+/** Whose job is running: a song you asked for, or the background generator. */
+export type TranscribeOwner = 'manual' | 'auto';
+
+let queue: Promise<unknown> = Promise.resolve();
+let running: TranscribeOwner | null = null;
+
+/** True while a background job transcribes. */
+export const autoTranscribing = () => running === 'auto';
+
 const reason = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error:\s*/, '');
 
 async function step<T>(label: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (e) {
+    if (e instanceof TranscribeCancelled) throw e;
     throw new TranscribeError(`${label}: ${reason(e)}`);
   }
 }
 
 /**
  * Transcribes a song on this phone and stores the result as `generated` lyrics.
- * Returns the number of lines.
+ * Returns the number of lines. Jobs run one at a time (one speech model in memory); a song you
+ * ask for stops a background job, which then tries that song again later.
  */
-export async function transcribeTrack(t: TrackRow, onProgress?: (f: number) => void): Promise<number> {
+export function transcribeTrack(
+  t: TrackRow,
+  onProgress?: (f: number) => void,
+  owner: TranscribeOwner = 'manual',
+): Promise<number> {
+  if (owner === 'manual' && running === 'auto') cancelGeneration();
+  const run = queue.then(async () => {
+    running = owner;
+    try {
+      return await transcribeNow(t, onProgress);
+    } finally {
+      running = null;
+    }
+  });
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+async function transcribeNow(t: TrackRow, onProgress?: (f: number) => void): Promise<number> {
   const media = MusicaMedia;
   const kind = installedModel();
   if (!media || !kind) throw new TranscribeError('Speech model not installed');
@@ -146,8 +181,9 @@ export async function transcribeTrack(t: TrackRow, onProgress?: (f: number) => v
         onProgress: (p: number) => onProgress?.(0.05 + (p / 100) * 0.95),
       });
       current = job;
+      let out;
       try {
-        return await job.promise;
+        out = await job.promise;
       } catch (e) {
         // Start from a fresh context next time in case this one is unusable.
         const old = ctx;
@@ -155,6 +191,8 @@ export async function transcribeTrack(t: TrackRow, onProgress?: (f: number) => v
         void old?.context.release().catch(() => {});
         throw e;
       }
+      if (out.isAborted) throw new TranscribeCancelled('Stopped');
+      return out;
     });
     const lines = segmentsToLines(res.segments);
     if (lines.length) {

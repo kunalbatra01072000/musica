@@ -2,9 +2,6 @@ import { router } from 'expo-router';
 import { AppState } from 'react-native';
 
 import type { TrackRow } from '../db/repos/library';
-import { fetchLyricsFor } from '../online/apply';
-import { loadOnline } from '../online/settings';
-import { bumpLibrary } from '../store/library';
 import { toast, useToast } from '../store/toast';
 import { showActions } from '../ui/sheets';
 import {
@@ -13,6 +10,7 @@ import {
   generatorAvailable,
   installedModel,
   type ModelKind,
+  TranscribeCancelled,
   TranscribeError,
   transcribeTrack,
   WHISPER_MODELS,
@@ -47,6 +45,10 @@ async function transcribe(t: TrackRow) {
 
 /** Shown for any failure; transcription errors already say which step failed. */
 function reportError(e: unknown) {
+  if (e instanceof TranscribeCancelled) {
+    toast('Stopped', 'stop-circle');
+    return;
+  }
   const msg = String((e as Error)?.message ?? e);
   toast(e instanceof TranscribeError ? msg : `Couldn't generate lyrics: ${msg}`, 'alert-circle');
 }
@@ -67,7 +69,19 @@ async function exclusive(run: () => Promise<void>): Promise<void> {
   }
 }
 
-function askForModel(t: TrackRow) {
+/**
+ * Offers the speech model download (if it isn't installed yet), then calls `then` once it's
+ * ready. Nothing happens if the sheet is dismissed.
+ */
+export function withSpeechModel(then: () => Promise<void> | void): void {
+  if (!generatorAvailable()) {
+    toast('Install the latest musica build to transcribe lyrics', 'information-circle');
+    return;
+  }
+  if (installedModel()) {
+    void then();
+    return;
+  }
   showActions({
     title: 'Download the speech model?',
     subtitle: 'One-time download. Songs are transcribed on this phone.',
@@ -85,38 +99,20 @@ function askForModel(t: TrackRow) {
             return;
           }
           // Transcribing needs the app in front (iOS can't use the GPU in the background), and a
-          // long download often ends with the user elsewhere: let them start it themselves then.
+          // long download often ends with the user elsewhere.
           if (AppState.currentState !== 'active') {
-            toast('Speech model ready · tap Generate again', 'checkmark-circle');
+            toast('Speech model ready', 'checkmark-circle');
             return;
           }
-          await transcribe(t);
+          busy = false;
+          await then();
         }),
     })),
   });
 }
 
-/** "Generate lyrics": LRCLIB when internet lookups are on, otherwise (or if not found) Whisper. */
+/** "Generate lyrics": transcribes the song on this phone (downloading the model first if needed). */
 export function generateLyricsFlow(t: TrackRow): Promise<void> {
-  return exclusive(async () => {
-    if (await loadOnline()) {
-      try {
-        const r = await withProgress('Looking up lyrics…', 'cloud-download', () => fetchLyricsFor(t));
-        if (r === 'synced' || r === 'plain') {
-          bumpLibrary();
-          toast(r === 'synced' ? 'Found synced lyrics' : 'Found lyrics · tap along to sync them', 'document-text');
-          router.push(`/lyrics/${t.id}`);
-          return;
-        }
-      } catch {
-        // offline: fall through to transcription
-      }
-    }
-    if (!generatorAvailable()) {
-      toast('Install the latest musica build to transcribe lyrics', 'information-circle');
-      return;
-    }
-    if (!installedModel()) return askForModel(t);
-    await transcribe(t);
-  });
+  withSpeechModel(() => exclusive(() => transcribe(t)));
+  return Promise.resolve();
 }

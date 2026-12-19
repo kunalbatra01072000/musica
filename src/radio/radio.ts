@@ -4,7 +4,10 @@ export type Rng = () => number;
 
 export interface Candidate {
   id: number;
+  /** The track's credit ("A, B" is its own artist); used to space artists apart. */
   artistId: number | null;
+  /** Every artist the track credits. */
+  artistIds: number[];
   albumId: number | null;
   year: number | null;
   genres: string[];
@@ -28,7 +31,7 @@ export function scoreCandidate(seed: Seed, c: Candidate): number {
     const shared = c.genres.filter((g) => seed.genres.has(g)).length;
     tag += 0.6 * (shared / Math.max(seed.genres.size, c.genres.length));
   }
-  if (c.artistId !== null && seed.artistIds.has(c.artistId)) tag += 0.25;
+  if (c.artistIds.some((a) => seed.artistIds.has(a))) tag += 0.25;
   if (seed.year && c.year && Math.abs(seed.year - c.year) <= 5) tag += 0.15;
   if (seed.vec && c.vec) return 0.75 * similarity(seed.vec, c.vec) + 0.25 * tag;
   return tag * 0.8;
@@ -43,10 +46,12 @@ const artistOf = (c: Candidate) => c.artistId ?? -c.id;
 export function radioOrder(
   seed: Seed,
   candidates: Candidate[],
-  opts: { limit?: number; perArtist?: number; rng?: Rng } = {},
+  opts: { limit?: number; perArtist?: number; rng?: Rng; spaceArtists?: boolean } = {},
 ): number[] {
   const limit = opts.limit ?? 50;
-  const perArtist = opts.perArtist ?? 4;
+  // An artist's own radio can't spread artists apart.
+  const spaced = opts.spaceArtists ?? true;
+  const perArtist = spaced ? (opts.perArtist ?? 4) : Infinity;
   const rng = opts.rng ?? Math.random;
   const eligible = candidates.filter((c) => !seed.ids.has(c.id));
   let ranked = eligible
@@ -68,7 +73,7 @@ export function radioOrder(
   const waiting: Candidate[] = [];
   const fits = (c: Candidate) =>
     (counts.get(artistOf(c)) ?? 0) < perArtist &&
-    !picked.slice(-2).some((p) => artistOf(p) === artistOf(c));
+    (!spaced || !picked.slice(-2).some((p) => artistOf(p) === artistOf(c)));
   const take = (c: Candidate) => {
     picked.push(c);
     counts.set(artistOf(c), (counts.get(artistOf(c)) ?? 0) + 1);

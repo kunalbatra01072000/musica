@@ -5,13 +5,12 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { exportBackup, pickAndRestore } from '@/backup/backup';
-import { openDb } from '@/db/client';
 import { countPendingSuggestions } from '@/db/repos/analysis';
-import { tracksWithoutLyrics } from '@/health/health';
-import { findLyricsBulk } from '@/health/actions';
 import { useQuery } from '@/hooks/useQuery';
 import { pickAudioFiles, pickFolder, pickLyricsFiles } from '@/import/sources';
+import { refreshAutoLyrics, setAutoLyrics, useAutoLyrics } from '@/lyrics/auto';
 import { deleteModels, installedModel, WHISPER_MODELS } from '@/lyrics/generate';
+import { withSpeechModel } from '@/lyrics/generateFlow';
 import { refreshAnalysisProgress, useAnalysis } from '@/ml/queue';
 import { setOnline, useOnline } from '@/online/settings';
 import { CROSSFADE_OPTIONS, fmtRate, SPEEDS } from '@/player/crossfade';
@@ -126,9 +125,18 @@ function SmartSection() {
   const { running, done, failed, total, auto } = useAnalysis();
   const { data: pending } = useQuery((db) => countPendingSuggestions(db));
   const [model, setModel] = useState(installedModel);
+  const autoLyrics = useAutoLyrics();
   useEffect(() => {
     void refreshAnalysisProgress();
+    void refreshAutoLyrics();
   }, []);
+  const lyricsStatus = !autoLyrics.enabled
+    ? undefined
+    : autoLyrics.running && autoLyrics.left
+      ? `${autoLyrics.left} to go`
+      : autoLyrics.left
+        ? 'Paused'
+        : 'Up to date';
   const analysis = running
     ? `${Math.round((done / Math.max(1, total)) * 100)}%`
     : total && done + failed >= total
@@ -167,9 +175,32 @@ function SmartSection() {
       />
       <Divider inset={56} />
       <Row
+        icon="musical-notes"
+        color="#D6409F"
+        title="Lyrics for every song"
+        value={lyricsStatus}
+        right={
+          <Switch
+            value={autoLyrics.enabled}
+            onValueChange={(v) => {
+              haptic.tap();
+              if (!v) return void setAutoLyrics(false);
+              withSpeechModel(async () => {
+                setModel(installedModel());
+                await setAutoLyrics(true);
+              });
+            }}
+            trackColor={{ true: colors.accent }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Generate lyrics for every song"
+          />
+        }
+      />
+      <Divider inset={56} />
+      <Row
         icon="mic"
         color="#D6409F"
-        title="Lyrics transcription"
+        title="Speech model"
         value={model ? `${WHISPER_MODELS[model].label} · ${WHISPER_MODELS[model].mb} MB` : 'Not downloaded'}
         onPress={
           model
@@ -180,6 +211,7 @@ function SmartSection() {
                   confirm: 'Delete',
                   destructive: true,
                   onConfirm: () => {
+                    void setAutoLyrics(false);
                     deleteModels();
                     setModel(null);
                   },
@@ -218,13 +250,6 @@ function InternetSection() {
           <>
             <Divider inset={56} />
             <Row
-              icon="document-text"
-              color="#D6409F"
-              title="Find missing lyrics"
-              onPress={async () => findLyricsBulk(await tracksWithoutLyrics(await openDb()))}
-            />
-            <Divider inset={56} />
-            <Row
               icon="image"
               color="#F76B15"
               title="Find missing covers"
@@ -234,8 +259,8 @@ function InternetSection() {
         )}
       </Card>
       <Txt variant="subhead" tone="tertiary" style={styles.note}>
-        Only used to find lyrics (LRCLIB) and album covers (iTunes, Cover Art Archive) when you ask.
-        Song titles are sent; nothing else leaves your phone.
+        Only used to find album covers (iTunes, Cover Art Archive) when you ask. Album and artist
+        names are sent; nothing else leaves your phone.
       </Txt>
     </>
   );

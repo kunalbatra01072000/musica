@@ -91,7 +91,7 @@ export async function overview(db: Db, r: Range): Promise<Overview> {
   const row = await db.get<Omit<Overview, 'newTracks' | 'newArtists'>>(
     `${PLAYS}
      SELECT COUNT(*) AS plays, COALESCE(SUM(pe.secs), 0) AS seconds,
-       COUNT(DISTINCT pe.track_id) AS tracks, COUNT(DISTINCT t.artist_id) AS artists,
+       COUNT(DISTINCT pe.track_id) AS tracks, (SELECT COUNT(DISTINCT ta.artist_id) FROM track_artists ta WHERE ta.track_id IN (SELECT track_id FROM pe)) AS artists,
        COUNT(DISTINCT t.album_id) AS albums, COUNT(DISTINCT ${LOCAL('%Y-%m-%d')}) AS days
      FROM pe JOIN tracks t ON t.id = pe.track_id`,
     p,
@@ -100,8 +100,8 @@ export async function overview(db: Db, r: Range): Promise<Overview> {
     `SELECT
        (SELECT COUNT(*) FROM (SELECT track_id FROM play_events GROUP BY track_id
           HAVING MIN(played_at) >= ? AND MIN(played_at) < ?)) AS tracks,
-       (SELECT COUNT(*) FROM (SELECT t.artist_id FROM play_events e JOIN tracks t ON t.id = e.track_id
-          WHERE t.artist_id IS NOT NULL GROUP BY t.artist_id
+       (SELECT COUNT(*) FROM (SELECT ta.artist_id FROM play_events e JOIN track_artists ta ON ta.track_id = e.track_id
+          GROUP BY ta.artist_id
           HAVING MIN(e.played_at) >= ? AND MIN(e.played_at) < ?)) AS artists`,
     [r.from, r.to, r.from, r.to],
   );
@@ -141,10 +141,10 @@ export function topArtists(db: Db, r: Range, limit = 10): Promise<TopArtist[]> {
   return db.all<TopArtist>(
     `${PLAYS}
      SELECT ar.id, ar.name, COUNT(*) AS plays, SUM(pe.secs) AS seconds,
-       COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM tracks t2 JOIN albums al ON al.id = t2.album_id
-         WHERE t2.artist_id = ar.id AND al.artwork_path IS NOT NULL
+       COALESCE(ar.artwork_path, (SELECT al.artwork_path FROM track_artists ta2 JOIN tracks t2 ON t2.id = ta2.track_id JOIN albums al ON al.id = t2.album_id
+         WHERE ta2.artist_id = ar.id AND al.artwork_path IS NOT NULL
          ORDER BY t2.play_count DESC LIMIT 1)) AS artwork
-     FROM pe JOIN tracks t ON t.id = pe.track_id JOIN artists ar ON ar.id = t.artist_id
+     FROM pe JOIN track_artists ta ON ta.track_id = pe.track_id JOIN artists ar ON ar.id = ta.artist_id
      GROUP BY ar.id ORDER BY seconds DESC, plays DESC LIMIT ?`,
     [r.from, r.to, limit],
   );

@@ -3,7 +3,6 @@ import { deleteTracks, type TrackRow } from '../db/repos/library';
 import { useImport } from '../import/queue';
 import { gcArtwork } from '../lib/maintenance';
 import { deleteQuietly } from '../lib/paths';
-import { fetchLyricsFor, ensureOnline, runBulk } from '../online/apply';
 import { refreshQueue } from '../player/engine';
 import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
@@ -83,29 +82,6 @@ export async function freeOrphans(onDone?: () => void) {
       onDone?.();
     },
   });
-}
-
-/** Looks up lyrics for many tracks on LRCLIB (about one request per second). */
-export async function findLyricsBulk(tracks: TrackRow[]) {
-  if (!tracks.length || !(await ensureOnline())) return;
-  let synced = 0;
-  const res = await runBulk(
-    'Finding lyrics',
-    tracks,
-    async (t) => {
-      const r = await fetchLyricsFor(t);
-      if (r === 'synced') synced++;
-      return r === 'synced' || r === 'plain';
-    },
-    { delayMs: 400, icon: 'document-text' },
-  );
-  if (res.done)
-    toast(
-      res.ok
-        ? `Found lyrics for ${res.ok} of ${res.done}${synced ? ` · ${synced} synced` : ''}`
-        : 'No lyrics found',
-      res.ok ? 'document-text' : 'help-circle',
-    );
 }
 
 export { fmtMb };

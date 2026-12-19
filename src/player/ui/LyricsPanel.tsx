@@ -24,7 +24,7 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
           No lyrics
         </Txt>
         <View style={{ gap: space.sm, alignSelf: 'stretch', paddingHorizontal: space.xxxl }}>
-          <Button title="Find or generate" icon="mic-outline" kind="secondary" onPress={() => void generateLyricsFlow(track)} />
+          <Button title="Generate lyrics" icon="sparkles-outline" kind="secondary" onPress={() => void generateLyricsFlow(track)} />
           <Button title="Write & sync" icon="create-outline" kind="secondary" onPress={onEdit} />
           <Button
             title="Add .lrc file"

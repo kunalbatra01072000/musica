@@ -12,7 +12,6 @@ import {
   untaggedTracks,
 } from '../health/health';
 import { confident, scoreCandidate, similarity } from '../online/artwork';
-import { findLyrics, type LrclibRecord, pickBest } from '../online/lrclib';
 import { testDb } from './fixtures/db';
 
 let n = 0;
@@ -119,51 +118,7 @@ describe('library health', () => {
   });
 });
 
-const rec = (o: Partial<LrclibRecord>): LrclibRecord => ({
-  id: 1,
-  trackName: 'Song',
-  artistName: 'Ana',
-  albumName: null,
-  duration: 200,
-  instrumental: false,
-  plainLyrics: 'la la',
-  syncedLyrics: null,
-  ...o,
-});
-
 describe('online lookups', () => {
-  it('prefers synced lyrics within the duration window', () => {
-    const q = { title: 'Song', artist: 'Ana', duration: 201 };
-    const best = pickBest(
-      [
-        rec({ id: 1 }),
-        rec({ id: 2, syncedLyrics: '[00:01.00]la', duration: 203 }),
-        rec({ id: 3, syncedLyrics: '[00:01.00]la', duration: 260 }),
-        rec({ id: 4, artistName: 'Someone else', syncedLyrics: '[00:01.00]x' }),
-      ],
-      q,
-    );
-    expect(best?.id).toBe(2);
-    expect(pickBest([rec({ duration: 300 })], q)).toBeNull();
-  });
-
-  it('falls back from the exact lookup to search', async () => {
-    const calls: string[] = [];
-    const fake = (async (url: string) => {
-      calls.push(url);
-      if (url.includes('/api/get')) return { ok: false, status: 404, json: async () => null };
-      return {
-        ok: true,
-        status: 200,
-        json: async () => [rec({ syncedLyrics: '[00:02.00]hello' })],
-      };
-    }) as unknown as typeof fetch;
-    const found = await findLyrics({ title: 'Song', artist: 'Ana', duration: 200 }, fake);
-    expect(found).toEqual({ content: '[00:02.00]hello', synced: true, instrumental: false });
-    expect(calls[0]).toContain('track_name=Song');
-    expect(calls[1]).toContain('/api/search');
-  });
-
   it('scores artwork candidates', () => {
     expect(similarity('Abbey Road (Remastered)', 'abbey road')).toBe(1);
     const q = { title: 'Abbey Road', artist: 'The Beatles' };
