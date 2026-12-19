@@ -70,7 +70,10 @@ export function startAnalysis(retryFailed = false): void {
           if (r.suggestions.length) await addSuggestions(db, id, r.suggestions);
         } catch (e) {
           if (e instanceof ModelUnavailableError) {
-            toast("Couldn't start the music model", 'alert-circle');
+            // Don't retry (and fail) on every launch; the user can start it again in Settings.
+            await setSetting(db, 'ml.auto', false);
+            useAnalysis.setState({ auto: false });
+            toast(`Genre detection is unavailable: ${e.message}`, 'alert-circle');
             break;
           }
           // Unreadable file or format: remember it so the queue moves on.

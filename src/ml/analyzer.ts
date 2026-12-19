@@ -1,5 +1,6 @@
 import { Asset } from 'expo-asset';
 import { File, Paths } from 'expo-file-system';
+import { type TurboModule, TurboModuleRegistry } from 'react-native';
 import type { TfliteModel } from 'react-native-fast-tflite';
 
 import type { AnalysisResult } from '../db/repos/analysis';
@@ -18,10 +19,28 @@ const SEGMENT_SECONDS = 6;
 /** The model itself couldn't be loaded: stop the queue instead of marking tracks as failed. */
 export class ModelUnavailableError extends Error {}
 
+/**
+ * True when Nitro (which react-native-fast-tflite is built on) is installed in this JS runtime.
+ * Checked before requiring the library: an import-time throw is fatal in release builds even
+ * inside try/catch, so a broken native setup must disable analysis instead of crashing the app.
+ * Mirrors Nitro's own install step, which then reuses the installed proxy.
+ */
+function nitroReady(): boolean {
+  const g = globalThis as { NitroModulesProxy?: unknown };
+  if (g.NitroModulesProxy != null) return true;
+  try {
+    const nitro = TurboModuleRegistry.get<{ install(): string | null | undefined } & TurboModule>('NitroModules');
+    return !!nitro && nitro.install() == null && g.NitroModulesProxy != null;
+  } catch {
+    return false;
+  }
+}
+
 let model: Promise<TfliteModel> | null = null;
 function getModel(): Promise<TfliteModel> {
   if (!model) {
     model = (async () => {
+      if (!nitroReady()) throw new Error('On-device analysis isn’t available in this build');
       // Required lazily: the library creates native objects as soon as it is imported.
       /* eslint-disable @typescript-eslint/no-require-imports */
       const { loadTensorflowModel } =

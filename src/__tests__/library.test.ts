@@ -472,4 +472,22 @@ describe('import destinations', () => {
     // Gone destinations are reported.
     expect(await placeImported(db, lost.trackId, { kind: 'album', albumId: 9999, name: 'x' })).toBe(false);
   });
+
+  it('creates a new album or artist on the first imported song', async () => {
+    const { db, outcomes } = await seed();
+    const [alpha, , gamma] = outcomes.map((o) => (o as { trackId: number }).trackId);
+    // Songs by different artists still end up in one new album.
+    const dest = { kind: 'newAlbum' as const, name: 'Road Mix' };
+    await placeImported(db, alpha!, dest);
+    await placeImported(db, gamma!, dest);
+    const a = await getTrack(db, alpha!);
+    const g = await getTrack(db, gamma!);
+    expect(a!.album).toBe('Road Mix');
+    expect(g!.albumId).toBe(a!.albumId);
+    // The new album adopts the cover of the first song's old album.
+    expect((await getAlbum(db, a!.albumId!))!.artwork).toBe('artwork/0.jpg');
+
+    await placeImported(db, gamma!, { kind: 'newArtist', name: 'Night Owls' });
+    expect((await getTrack(db, gamma!))!.artist).toBe('Night Owls');
+  });
 });

@@ -35,6 +35,8 @@ import {
   deleteTracksFlow,
   openAlbumActions,
   openImportSheet,
+  newAlbumFlow,
+  newArtistFlow,
   openTrackActions,
   queueNext,
   toggleFavorite,
@@ -389,12 +391,20 @@ function Albums() {
   const tileW = (width - layout.gutter * 2 - space.lg) / 2;
   if (loading) return <RowSkeletons />;
   if (!data?.length)
-    return <EmptyState icon="disc-outline" title="No albums yet" style={{ marginTop: 60 }} />;
+    return (
+      <EmptyState
+        icon="disc-outline"
+        title="No albums yet"
+        action={{ label: 'New album', icon: 'add', onPress: newAlbumFlow }}
+        style={{ marginTop: 60 }}
+      />
+    );
   return (
     <FlashList
       data={data}
       numColumns={2}
       keyExtractor={(a) => String(a.id)}
+      ListHeaderComponent={<NewButton label="New album" onPress={newAlbumFlow} />}
       contentContainerStyle={{
         paddingHorizontal: layout.gutter,
         paddingBottom: pad,
@@ -425,11 +435,23 @@ function Artists() {
   const { data, loading } = useQuery((db) => listArtists(db));
   if (loading) return <RowSkeletons />;
   if (!data?.length)
-    return <EmptyState icon="person-outline" title="No artists yet" style={{ marginTop: 60 }} />;
+    return (
+      <EmptyState
+        icon="person-outline"
+        title="No artists yet"
+        action={{ label: 'New artist', icon: 'add', onPress: newArtistFlow }}
+        style={{ marginTop: 60 }}
+      />
+    );
   return (
     <FlashList
       data={data}
       keyExtractor={(a) => String(a.id)}
+      ListHeaderComponent={
+        <View style={{ paddingHorizontal: layout.gutter, paddingTop: space.sm }}>
+          <NewButton label="New artist" onPress={newArtistFlow} />
+        </View>
+      }
       contentContainerStyle={{ paddingBottom: pad }}
       renderItem={({ item }) => (
         <ListRow
@@ -442,6 +464,28 @@ function Artists() {
         />
       )}
     />
+  );
+}
+
+/** Accent pill that starts creating something new (an album or an artist). */
+function NewButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <PressableScale
+      style={[
+        styles.shuffle,
+        { backgroundColor: colors.accentSoft, alignSelf: 'flex-start', marginBottom: space.lg },
+      ]}
+      onPress={onPress}
+      hapticOnPress
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Ionicons name="add" size={16} color={colors.accent} />
+      <Txt variant="subhead" tone="accent" style={{ fontWeight: '700' }}>
+        {label}
+      </Txt>
+    </PressableScale>
   );
 }
 

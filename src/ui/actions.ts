@@ -222,12 +222,34 @@ export function openImportSheet(dest?: ImportDestination, extra: SheetAction[] =
       { label: 'Files', icon: 'document-outline', onPress: () => void pickAudioFiles() },
       { label: 'Folder', icon: 'folder-open-outline', onPress: () => void pickFolder() },
       { label: 'From a computer (Wi‑Fi)', icon: 'laptop-outline', onPress: () => router.push('/transfer') },
+      { label: 'Into a new album…', icon: 'disc-outline', onPress: newAlbumFlow },
+      { label: 'Into a new artist…', icon: 'person-add-outline', onPress: newArtistFlow },
       {
         label: 'Lyrics (.lrc)',
         icon: 'document-text-outline',
         onPress: () => void pickLyricsFiles(),
       },
     ],
+  });
+}
+
+/** Names a new album, then imports music into it (it's created when the first song lands). */
+export function newAlbumFlow() {
+  showPrompt({
+    title: 'New album',
+    placeholder: 'Album name',
+    confirm: 'Next',
+    onSubmit: (name) => openImportSheet({ kind: 'newAlbum', name }),
+  });
+}
+
+/** Names a new artist, then imports music by them. */
+export function newArtistFlow() {
+  showPrompt({
+    title: 'New artist',
+    placeholder: 'Artist name',
+    confirm: 'Next',
+    onSubmit: (name) => openImportSheet({ kind: 'newArtist', name }),
   });
 }
 

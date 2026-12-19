@@ -12,7 +12,10 @@ import type { Db } from '../db/types';
 export type ImportDestination =
   | { kind: 'album'; albumId: number; name: string }
   | { kind: 'artist'; artistId: number; name: string }
-  | { kind: 'playlist'; playlistId: number; name: string };
+  | { kind: 'playlist'; playlistId: number; name: string }
+  /** Created when the first song lands; later songs of the same import join it. */
+  | { kind: 'newAlbum'; name: string; albumId?: number }
+  | { kind: 'newArtist'; name: string };
 
 /**
  * Puts an imported (or already-imported duplicate) song into its destination.
@@ -26,6 +29,27 @@ export async function placeImported(
   const track = await getTrack(db, trackId);
   if (!track) return false;
   switch (dest.kind) {
+    case 'newAlbum': {
+      if (dest.albumId && (await getAlbum(db, dest.albumId)))
+        return placeImported(db, trackId, {
+          kind: 'album',
+          albumId: dest.albumId,
+          name: dest.name,
+        });
+      const from = track.albumId ? await getAlbum(db, track.albumId) : null;
+      const { albumId } = await moveTracksToAlbum(db, [trackId], { newTitle: dest.name });
+      dest.albumId = albumId;
+      if (from?.artwork)
+        await db.run(
+          'UPDATE albums SET artwork_path = ?, palette = ? WHERE id = ? AND artwork_path IS NULL',
+          [from.artwork, from.palette, albumId],
+        );
+      return true;
+    }
+    case 'newArtist': {
+      if (track.artist !== dest.name) await updateTracks(db, [trackId], { artist: dest.name });
+      return true;
+    }
     case 'album': {
       const album = await getAlbum(db, dest.albumId);
       if (!album) return false;
