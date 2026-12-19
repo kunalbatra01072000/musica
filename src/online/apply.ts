@@ -9,9 +9,10 @@ import { deleteQuietly, stagingDir, uuid } from '../lib/paths';
 import { refreshQueue } from '../player/engine';
 import { bumpLibrary } from '../store/library';
 import { toast, useToast } from '../store/toast';
+import { confirm } from '../ui/sheets';
 import type { ArtCandidate } from './artwork';
 import { findLyrics } from './lrclib';
-import { loadOnline, sleep, USER_AGENT } from './settings';
+import { loadOnline, setOnline, sleep, USER_AGENT } from './settings';
 
 export type LyricsOutcome = 'synced' | 'plain' | 'instrumental' | 'none';
 
@@ -45,16 +46,21 @@ export async function applyArtwork(albumId: number, c: ArtCandidate): Promise<vo
 }
 
 /** Asks for internet permission if lookups are off. Resolves true when allowed. */
+/**
+ * True when internet lookups are on. Otherwise asks to turn them on in a sheet, which (unlike a
+ * toast) also shows inside editors presented as iOS modals. Stays pending if the user declines.
+ */
 export async function ensureOnline(): Promise<boolean> {
   if (await loadOnline()) return true;
-  toast('Turn on internet lookups in Settings first', 'cloud-offline', {
-    label: 'Settings',
-    onPress: () => {
-      // Lazy import keeps expo-router out of non-UI callers.
-      void import('expo-router').then(({ router }) => router.push('/settings'));
-    },
-  });
-  return false;
+  return new Promise((resolve) =>
+    confirm({
+      title: 'Look this up online?',
+      message:
+        'Internet lookups are off. Turn them on to find covers and lyrics (iTunes, MusicBrainz, LRCLIB). Only names are sent, never your music. You can turn this off in Settings.',
+      confirm: 'Turn on',
+      onConfirm: () => void setOnline(true).then(() => resolve(true)),
+    }),
+  );
 }
 
 let cancelled = false;

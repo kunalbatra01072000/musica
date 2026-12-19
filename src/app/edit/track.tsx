@@ -17,6 +17,7 @@ import { getLyrics, removeAllLyrics } from '@/db/repos/lyrics';
 import { useQuery } from '@/hooks/useQuery';
 import { storeArtwork } from '@/lib/device';
 import { gcArtwork } from '@/lib/maintenance';
+import { generateLyricsFlow } from '@/lyrics/generateFlow';
 import { refreshQueue } from '@/player/engine';
 import { bumpLibrary } from '@/store/library';
 import { toast } from '@/store/toast';
@@ -24,6 +25,7 @@ import { layout, radius, space } from '@/theme/tokens';
 import { Field, FieldRow } from '@/ui/Field';
 import { Artwork, Button, Card, IconButton, plural, PressableScale, Txt } from '@/ui/primitives';
 import { confirm, SheetHost } from '@/ui/sheets';
+import { ToastHost } from '@/ui/ToastHost';
 
 type Form = Record<
   | 'title'
@@ -311,30 +313,43 @@ export default function EditTrack() {
 
         {!bulk && first && (
           <Card style={styles.lyrics}>
-            <View style={{ flex: 1 }}>
-              <Txt variant="callout" style={{ fontWeight: '600' }}>
-                Lyrics
-              </Txt>
-              <Txt variant="subhead" tone="secondary">
-                {lyrics === 'synced' ? 'Synced' : lyrics === 'plain' ? 'Plain text' : 'None'}
-              </Txt>
+            <View style={styles.lyricsHead}>
+              <View style={{ flex: 1 }}>
+                <Txt variant="callout" style={{ fontWeight: '600' }}>
+                  Lyrics
+                </Txt>
+                <Txt variant="subhead" tone="secondary">
+                  {lyrics === 'synced' ? 'Synced' : lyrics === 'plain' ? 'Plain text' : 'None'}
+                </Txt>
+              </View>
+              {lyrics !== 'none' && (
+                <Button
+                  title="Remove"
+                  kind="ghost"
+                  onPress={async () => {
+                    const db = await openDb();
+                    await removeAllLyrics(db, first.id);
+                    bumpLibrary();
+                  }}
+                />
+              )}
             </View>
-            {lyrics !== 'none' && (
+            <View style={styles.lyricsActions}>
               <Button
-                title="Remove"
-                kind="ghost"
-                onPress={async () => {
-                  const db = await openDb();
-                  await removeAllLyrics(db, first.id);
-                  bumpLibrary();
-                }}
+                title={lyrics === 'none' ? 'Generate lyrics' : 'Regenerate'}
+                icon="sparkles-outline"
+                kind={lyrics === 'none' ? 'primary' : 'secondary'}
+                style={{ flex: 1 }}
+                onPress={() => void generateLyricsFlow(first)}
               />
-            )}
-            <Button
-              title={lyrics === 'none' ? 'Add' : 'Edit'}
-              kind="secondary"
-              onPress={() => router.push(`/lyrics/${first.id}`)}
-            />
+              <Button
+                title={lyrics === 'none' ? 'Write' : 'Edit'}
+                icon="create-outline"
+                kind="secondary"
+                style={{ flex: 1 }}
+                onPress={() => router.push(`/lyrics/${first.id}`)}
+              />
+            </View>
           </Card>
         )}
 
@@ -347,6 +362,7 @@ export default function EditTrack() {
         />
       </ScrollView>
       <SheetHost />
+      <ToastHost />
     </KeyboardAvoidingView>
   );
 }
@@ -363,5 +379,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: radius.full,
   },
-  lyrics: { flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.lg },
+  lyrics: { gap: space.md, padding: space.lg },
+  lyricsHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  lyricsActions: { flexDirection: 'row', gap: space.sm },
 });

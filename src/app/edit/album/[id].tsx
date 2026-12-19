@@ -25,6 +25,7 @@ import { Field } from '@/ui/Field';
 import { Artwork, Button, IconButton, PressableScale, Txt } from '@/ui/primitives';
 import { ReorderableList } from '@/ui/Reorderable';
 import { confirm, SheetHost } from '@/ui/sheets';
+import { ToastHost } from '@/ui/ToastHost';
 
 const ROW = 56;
 
@@ -222,6 +223,7 @@ export default function EditAlbum() {
         }
       />
       <SheetHost />
+      <ToastHost />
     </KeyboardAvoidingView>
   );
 }

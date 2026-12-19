@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { type ComponentRef, useEffect, useMemo, useRef } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { TrackRow } from '../../db/repos/library';
 import { getLyrics } from '../../db/repos/lyrics';
@@ -11,8 +11,6 @@ import { space } from '../../theme/tokens';
 import { Button, IconButton, Txt } from '../../ui/primitives';
 import { seek } from '../engine';
 import { usePlayer } from '../store';
-
-const LINE_H = 60;
 
 export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => void }) {
   const trackId = track.id;
@@ -65,49 +63,54 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
 function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
   const position = usePlayer((s) => s.position);
   const active = activeLineIndex(lines, position + 0.25);
-  const list = useRef<FlatList<LyricLine>>(null);
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const userScrolledAt = useRef(0);
+  // Lines wrap to any height, so scroll targets come from each line's measured position.
+  const tops = useRef<number[]>([]);
+  const viewport = useRef(0);
 
   useEffect(() => {
     // Pause auto-follow for a few seconds after the user scrolls.
     if (active < 0 || Date.now() - userScrolledAt.current < 4000) return;
-    list.current?.scrollToIndex({ index: active, viewPosition: 0.3, animated: true });
+    const y = tops.current[active];
+    if (y === undefined) return;
+    scroller.current?.scrollTo({ y: Math.max(0, y - viewport.current * 0.3), animated: true });
   }, [active]);
 
   return (
-    <FlatList
-      ref={list}
-      data={lines}
-      keyExtractor={(l, i) => `${i}-${l.time}`}
-      getItemLayout={(_, index) => ({ length: LINE_H, offset: LINE_H * index, index })}
+    <ScrollView
+      ref={scroller}
+      onLayout={(e) => (viewport.current = e.nativeEvent.layout.height)}
       onScrollBeginDrag={() => (userScrolledAt.current = Date.now())}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingVertical: 160, paddingHorizontal: space.xl }}
-      renderItem={({ item, index }) => {
+    >
+      {lines.map((item, index) => {
         const isActive = index === active;
         return (
           <Pressable
+            key={`${index}-${item.time}`}
             onPress={() => void seek(item.time)}
+            onLayout={(e) => (tops.current[index] = e.nativeEvent.layout.y)}
             style={styles.line}
             accessibilityRole="button"
           >
             <Txt
               variant="title"
               tone="white"
-              numberOfLines={2}
               style={{ opacity: isActive ? 1 : index < active ? 0.32 : 0.5 }}
             >
               {item.text || '♪'}
             </Txt>
           </Pressable>
         );
-      }}
-    />
+      })}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.lg },
-  line: { height: LINE_H, justifyContent: 'center' },
+  line: { paddingVertical: space.sm },
   edit: { position: 'absolute', right: space.lg, top: 0 },
 });

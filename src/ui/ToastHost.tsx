@@ -1,6 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown, LinearTransition } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { create } from 'zustand';
 
 import { usePlayer } from '../player/store';
 import { useToast } from '../store/toast';
@@ -9,23 +12,41 @@ import { layout, radius, space } from '../theme/tokens';
 import { Glass, type IconName, Txt } from './primitives';
 
 /**
+ * Like sheet hosts, toast hosts stack: only the most recently mounted one renders. Editor screens
+ * are separate native modals on iOS, so they mount their own host to keep toasts visible.
+ */
+const useHosts = create<{ ids: number[] }>(() => ({ ids: [] }));
+let hostSeq = 0;
+
+/**
  * Toasts sit at the bottom, above the tab bar and mini player, so they never cover navigation.
  * Tap one to dismiss it; long-running work (imports, downloads) keeps going in the background.
  */
 export function ToastHost({
   bottomOffset,
-  aboveMiniPlayer,
+  aboveMiniPlayer = false,
 }: {
-  bottomOffset: number;
-  aboveMiniPlayer: boolean;
+  /** Defaults to just above the bottom safe area. */
+  bottomOffset?: number;
+  aboveMiniPlayer?: boolean;
 }) {
+  const [hostId] = useState(() => ++hostSeq);
+  const isTop = useHosts((s) => s.ids.at(-1) === hostId);
   const t = useToast((s) => s.toast);
   const hide = useToast((s) => s.hide);
   const hasQueue = usePlayer((s) => s.queue.length > 0);
   const { colors } = useTheme();
-  if (!t) return null;
+  const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    useHosts.setState((s) => ({ ids: [...s.ids, hostId] }));
+    return () => useHosts.setState((s) => ({ ids: s.ids.filter((x) => x !== hostId) }));
+  }, [hostId]);
+
+  if (!t || !isTop) return null;
   const bottom =
-    bottomOffset + (aboveMiniPlayer && hasQueue ? layout.miniPlayerHeight + space.sm : 0);
+    (bottomOffset ?? insets.bottom + space.sm) +
+    (aboveMiniPlayer && hasQueue ? layout.miniPlayerHeight + space.sm : 0);
   return (
     <View
       pointerEvents="box-none"

@@ -38,6 +38,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type as typeScale } from '@/theme/tokens';
 import { Button, fmtTime, haptic, IconButton, PressableScale, Txt } from '@/ui/primitives';
 import { confirm, SheetHost } from '@/ui/sheets';
+import { ToastHost } from '@/ui/ToastHost';
 
 /** People tap a little after the line starts; stamps are moved back by this much. */
 const REACTION = 0.2;
@@ -328,6 +329,7 @@ export default function LyricsEditor() {
         </View>
       )}
       <SheetHost />
+      <ToastHost />
     </KeyboardAvoidingView>
   );
 }

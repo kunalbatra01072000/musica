@@ -33,6 +33,7 @@ import { layout, radius, space, type as typeScale } from '@/theme/tokens';
 import { Field } from '@/ui/Field';
 import { Button, Card, Chip, IconButton, plural, Txt } from '@/ui/primitives';
 import { SheetHost, showActions } from '@/ui/sheets';
+import { ToastHost } from '@/ui/ToastHost';
 
 const FIELDS = Object.keys(FIELD_LABEL) as RuleField[];
 const SORTS: { key: SortField; label: string }[] = [
@@ -216,6 +217,7 @@ export default function SmartEditor() {
         </Txt>
       </ScrollView>
       <SheetHost />
+      <ToastHost />
     </KeyboardAvoidingView>
   );
 }
