@@ -85,8 +85,13 @@ describe('library health', () => {
       drop.id,
     ]);
     await db.run("INSERT INTO lyrics (track_id, source, synced, content) VALUES (?, 'lrc', 0, 'words')", [drop.id]);
+    await db.run("UPDATE tracks SET artwork_path = 'artwork/own.jpg', palette = 'p' WHERE id = ?", [drop.id]);
 
     expect(await mergeDuplicates(db, keep.id, [drop.id])).toEqual([drop.path]);
+    expect(await db.get('SELECT artwork_path, palette FROM tracks WHERE id = ?', [keep.id])).toEqual({
+      artwork_path: 'artwork/own.jpg',
+      palette: 'p',
+    });
     const row = await db.get<{ play_count: number; favorite: number }>(
       'SELECT play_count, favorite FROM tracks WHERE id = ?',
       [keep.id],

@@ -195,6 +195,14 @@ export async function mergeDuplicates(db: Db, keepId: number, dropIds: number[])
        SELECT ?, source, synced, content FROM lyrics WHERE track_id IN (${marks})`,
       [keepId, ...drops],
     );
+    // A song cover set on a dropped copy moves over if the kept copy has none.
+    await db.run(
+      `UPDATE tracks SET (artwork_path, palette) = (
+         SELECT artwork_path, palette FROM tracks WHERE id IN (${marks}) AND artwork_path IS NOT NULL LIMIT 1)
+       WHERE id = ? AND artwork_path IS NULL
+         AND EXISTS (SELECT 1 FROM tracks WHERE id IN (${marks}) AND artwork_path IS NOT NULL)`,
+      [...drops, keepId, ...drops],
+    );
     await db.run('UPDATE tracks SET play_count = ?, favorite = ?, last_played_at = ?, rating = ? WHERE id = ?', [
       agg?.plays ?? 0,
       agg?.fav ?? 0,

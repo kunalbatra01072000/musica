@@ -1,3 +1,4 @@
+import { Asset } from 'expo-asset';
 import {
   type AudioPlayer,
   type AudioPlaylist,
@@ -9,6 +10,7 @@ import {
 } from 'expo-audio';
 import { AppState, Platform } from 'react-native';
 
+import nowPlayingFallback from '../../assets/now-playing.jpg';
 import { openDb } from '../db/client';
 import {
   finishPlayEvent,
@@ -73,12 +75,25 @@ const get = () => usePlayer.getState();
 
 const source = (t: TrackRow) => ({ uri: absUri(t.filePath)!, name: t.title });
 
+/** Local file URI of the musica cover shown on the lock screen for songs without artwork. */
+let fallbackArtwork: string | undefined;
+
+async function loadFallbackArtwork() {
+  try {
+    const a = Asset.fromModule(nowPlayingFallback);
+    await a.downloadAsync();
+    fallbackArtwork = a.localUri ?? undefined;
+  } catch {
+    // Lock screen just shows no artwork.
+  }
+}
+
 function lockMeta(t: TrackRow) {
   return {
     title: t.title,
     artist: t.artist ?? undefined,
     albumTitle: t.album ?? undefined,
-    artworkUrl: absUri(t.artwork),
+    artworkUrl: absUri(t.artwork) ?? fallbackArtwork,
   };
 }
 
@@ -131,6 +146,7 @@ function ensurePlaylist(): Promise<AudioPlaylist> {
       shouldPlayInBackground: true,
       interruptionMode: 'doNotMix',
     });
+    await loadFallbackArtwork();
     // Android 13+: media controls in the notification shade need this permission.
     if (Platform.OS === 'android')
       void requestNotificationPermissionsAsync().catch(() => undefined);

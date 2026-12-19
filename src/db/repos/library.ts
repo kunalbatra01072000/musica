@@ -12,8 +12,11 @@ export interface TrackRow {
   album: string | null;
   albumId: number | null;
   albumArtist: string | null;
+  /** Song artwork if set, else the album's. */
   artwork: string | null;
   palette: string | null;
+  /** The song's own artwork override (null = uses the album artwork). */
+  ownArtwork: string | null;
   duration: number;
   trackNo: number | null;
   discNo: number | null;
@@ -81,7 +84,9 @@ export const TRACK_SELECT = `
     t.composer, t.favorite, t.rating, t.play_count AS playCount, t.last_played_at AS lastPlayedAt,
     t.added_at AS addedAt, t.file_path AS filePath, t.format, t.original_name AS originalName,
     t.bitrate, t.artist_id AS artistId, ar.name AS artist, t.album_id AS albumId, al.title AS album,
-    aa.name AS albumArtist, al.artwork_path AS artwork, al.palette,
+    aa.name AS albumArtist, COALESCE(t.artwork_path, al.artwork_path) AS artwork,
+    CASE WHEN t.artwork_path IS NOT NULL THEN t.palette ELSE al.palette END AS palette,
+    t.artwork_path AS ownArtwork,
     ${LONG_FORM_SQL} AS longForm, t.long_form AS longFormPref, t.resume_position AS resumePosition
   FROM tracks t
   LEFT JOIN artists ar ON ar.id = t.artist_id
@@ -158,6 +163,17 @@ export async function setAlbumArtwork(
     meta.palette = palette;
     await db.run('UPDATE albums SET original_meta = ? WHERE id = ?', [JSON.stringify(meta), albumId]);
   }
+}
+
+/** Sets (or with `path` null, clears) the songs' own artwork, which overrides the album's. */
+export async function setTrackArtwork(
+  db: Db,
+  ids: number[],
+  path: string | null,
+  palette: Palette | null,
+): Promise<void> {
+  const p = path && palette ? JSON.stringify(palette) : null;
+  for (const id of ids) await db.run('UPDATE tracks SET artwork_path = ?, palette = ? WHERE id = ?', [path, p, id]);
 }
 
 export interface TrackInsert {
@@ -560,6 +576,7 @@ export async function resetTracks(db: Db, ids: number[]): Promise<void> {
       composer: o.composer,
       genres: o.genres,
     });
+    await setTrackArtwork(db, [id], null, null);
   }
 }
 
@@ -645,7 +662,12 @@ export async function cleanupOrphans(db: Db): Promise<string[]> {
     AND id NOT IN (SELECT DISTINCT album_artist_id FROM albums WHERE album_artist_id IS NOT NULL)`);
   await db.run('DELETE FROM genres WHERE id NOT IN (SELECT DISTINCT genre_id FROM track_genres)');
   const stillUsed = new Set(
-    (await db.all<{ p: string }>('SELECT artwork_path AS p FROM albums WHERE artwork_path IS NOT NULL')).map((r) => r.p),
+    (
+      await db.all<{ p: string }>(
+        `SELECT artwork_path AS p FROM albums WHERE artwork_path IS NOT NULL
+         UNION SELECT artwork_path AS p FROM tracks WHERE artwork_path IS NOT NULL`,
+      )
+    ).map((r) => r.p),
   );
   return art.map((a) => a.artwork_path).filter((p) => !stillUsed.has(p));
 }

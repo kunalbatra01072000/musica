@@ -3,10 +3,12 @@ import { Directory, File, Paths } from 'expo-file-system';
 import type { Db } from '../db/types';
 import { ARTWORK, relPath, stagingDir } from './paths';
 
-/** Deletes artwork files no longer referenced by any album (current or original) or playlist. */
+/** Deletes artwork files no longer referenced by any album (current or original), song or playlist. */
 export async function gcArtwork(db: Db): Promise<number> {
   const rows = await db.all<{ a: string | null; o: string | null }>(
-    'SELECT artwork_path AS a, original_meta AS o FROM albums UNION ALL SELECT artwork_path AS a, NULL AS o FROM playlists',
+    `SELECT artwork_path AS a, original_meta AS o FROM albums
+     UNION ALL SELECT artwork_path AS a, NULL AS o FROM tracks WHERE artwork_path IS NOT NULL
+     UNION ALL SELECT artwork_path AS a, NULL AS o FROM playlists`,
   );
   const used = new Set<string>();
   for (const r of rows) {

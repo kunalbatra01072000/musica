@@ -14,6 +14,7 @@ import {
   resetTracks,
   search,
   setFavorite,
+  setTrackArtwork,
   trackGenres,
   updateAlbum,
   updateTracks,
@@ -202,6 +203,19 @@ describe('library edits', () => {
 
     await resetAlbum(db, merged);
     expect((await getAlbum(db, merged))!.title).toBe('Second');
+  });
+
+  it('lets a song override its album artwork until reset', async () => {
+    const { db } = await seed();
+    const [album] = await listAlbums(db);
+    const [a, b] = await albumTracks(db, album!.id);
+    await setTrackArtwork(db, [a!.id], 'artwork/song.jpg', { bg: '#111', fg: '#eee' } as never);
+    expect(await getTrack(db, a!.id)).toMatchObject({ artwork: 'artwork/song.jpg', ownArtwork: 'artwork/song.jpg' });
+    expect(JSON.parse((await getTrack(db, a!.id))!.palette!)).toEqual({ bg: '#111', fg: '#eee' });
+    expect(await getTrack(db, b!.id)).toMatchObject({ artwork: album!.artwork, ownArtwork: null });
+
+    await resetTracks(db, [a!.id]);
+    expect(await getTrack(db, a!.id)).toMatchObject({ ownArtwork: null, artwork: album!.artwork });
   });
 
   it('bulk-assigns genres, favorites, plays and deletes', async () => {
