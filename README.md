@@ -1,6 +1,6 @@
 # musica
 
-An offline music player for iOS and Android. Import your own files, organize and edit your library, and play it through a polished, animated UI. Everything stays on the device: no accounts, no network.
+An offline music player for iOS and Android. Import your own files, organize and edit your library, and play it through a polished, animated UI. Everything stays on the device: no accounts and no network, unless you turn on the optional lyrics/artwork lookups.
 
 <p align="center"><img src="assets/icon.png" width="96" alt="musica icon" /></p>
 
@@ -16,7 +16,16 @@ An offline music player for iOS and Android. Import your own files, organize and
 - **Editing:** edit one or many tracks and albums, replace album artwork, add genres in bulk, and **reset to original** tags at any time. Edits live in the app DB only; your files are never modified.
 - **Playlists:** manual playlists (multi-select from the whole library, drag to reorder) and **smart playlists** (rules with all/any, sort, and limit, plus a live match count).
 - **Special albums:** On Repeat, Fresh, Rewind, Loved, Unheard, daily genre mixes, and decades.
-- **Lyrics:** embedded and imported `.lrc` (auto-matched by file name or "Artist - Title"), with synced highlighting and tap-to-seek.
+- **Lyrics:** embedded and imported `.lrc` (auto-matched by file name or "Artist - Title"), with synced highlighting and tap-to-seek. A **sync editor** stamps plain lyrics line by line while the song plays. **Find or generate** fetches synced lyrics from LRCLIB (when online lookups are on), or transcribes the song on the device with Whisper (one-time model download of 142 or 466 MB).
+- **Genre suggestions (v2):** an on-device model (Discogs-EffNet, TFLite) listens to a few seconds of each track and suggests genres per album. You accept or dismiss each one, and nothing changes until you accept.
+- **Radio & smart shuffle (v2):** "Start radio" from any song, album or artist plays similar-sounding tracks from your library (using the same on-device audio embeddings). Smart shuffle avoids back-to-back repeats of an artist and keeps the mood flowing.
+- **Wi‑Fi transfer (v2):** open the page shown on your phone in a PC browser on the same network, then drag in songs and `.lrc` files.
+- **Home-screen widget (v2):** Now Playing with artwork and play/pause/skip (Android; iOS is experimental, see [docs/INSTALL.md](docs/INSTALL.md#home-screen-widget)).
+- **Audiobooks & long tracks (v2):** chapters (ID3 CHAP, MP4 and Nero chapter lists), resume where you left off, ±15/30 s skips, and playback speed. Long files are detected automatically, or you can mark them yourself.
+- **Crossfade (v2):** optional, 2–12 s.
+- **Stats & Wrapped (v2):** listening time, top songs, artists and genres per week, month and year, plus an animated Wrapped story.
+- **Library health (v2):** missing artwork, lyrics and genres; untitled or unknown-artist tracks; and duplicates (merge keeps plays and loves).
+- **Online lookups (v2, opt-in):** off by default. When on, the app requests only lyrics (LRCLIB) and album artwork (iTunes, then Cover Art Archive). Apart from that, the only download is a Whisper model, and only when you ask for one.
 - **Backup:** export a zip (library only, or library plus music) and restore it.
 - **Design:** light, dark, or system theme; artwork-tinted player; spring animations; haptics; swipe actions (left: play next, right: love); respects Reduce Motion.
 
@@ -33,7 +42,14 @@ src/
   player/       engine (windowed native playlist), store, queue ops, play counting, UI
   auto/         Android Auto browse tree, play resolution, and the bridge to modules/musica-auto
   playlists/    smart-rule → SQL compiler, special albums
-  lyrics/       LRC parser
+  lyrics/       LRC parser, sync editor helpers, LRCLIB lookup, Whisper transcription
+  ml/           mel spectrogram, Discogs-EffNet inference, embeddings, genre suggestions, analysis queue
+  radio/        similarity radio and smart shuffle
+  stats/        listening stats and Wrapped
+  health/       library health checks and duplicate merge
+  online/       opt-in LRCLIB lyrics and iTunes / Cover Art Archive artwork lookups
+  transfer/     Wi‑Fi upload page
+  widgets/      home-screen widget layouts (expo-widgets) and the player → widget sync
   backup/       streaming zip export / restore
   lib/          bytes/text/png/color helpers, paths, maintenance
   ui/           design primitives, sheets, toasts, list items, reorderable list
@@ -41,6 +57,10 @@ src/
 modules/
   musica-auto/  Android-only native module: Media3 MediaLibraryService for Android Auto,
                 a player facade that forwards commands to JS, and an artwork ContentProvider
+  musica-media/ Android + iOS native module: decode audio to 16 kHz mono PCM, the Wi‑Fi
+                upload server, and keep-awake
+plugins/        local config plugins (Android-only widget config unless MUSICA_IOS_WIDGET=1)
+assets/models/  Discogs-EffNet TFLite model (see its README for license and how it was converted)
 ```
 
 ## Develop
@@ -60,6 +80,6 @@ Tests use Node's built-in `node:sqlite`, so the real migrations, FTS5 triggers, 
 
 Builds run on GitHub Actions. You sideload the iPhone build with a free Apple ID through Sideloadly, and install the Android APK directly. See **[docs/INSTALL.md](docs/INSTALL.md)**.
 
-## Roadmap
+## Credits
 
-- **Phase 2:** on-device ML genre suggestions (mel-spectrogram features + TFLite/Core ML native module).
+The genre model is [Discogs-EffNet](https://essentia.upf.edu/models.html) by the Music Technology Group (Universitat Pompeu Fabra), licensed CC BY-NC-SA 4.0. That's fine for personal use, but not for a commercial release. Transcription uses [whisper.cpp](https://github.com/ggerganov/whisper.cpp) through whisper.rn.
