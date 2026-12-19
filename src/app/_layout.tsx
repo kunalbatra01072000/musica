@@ -73,8 +73,6 @@ function Shell() {
     };
   }, [isDark, colors]);
 
-  useIncomingAndroidShares();
-
   const modal = {
     presentation: Platform.OS === 'ios' ? ('formSheet' as const) : ('modal' as const),
     headerShown: true,
@@ -112,13 +110,17 @@ function Shell() {
         {!inEditor && <PlayerOverlay bottomOffset={bottomOffset} />}
         <ToastHost />
         <SheetHost />
+        {Platform.OS === 'android' && <AndroidShareReceiver />}
       </View>
     </ThemeProvider>
   );
 }
 
-/** Android "Share to musica" (ACTION_SEND / SEND_MULTIPLE with audio/*). */
-function useIncomingAndroidShares() {
+/**
+ * Android "Share to musica" (ACTION_SEND / SEND_MULTIPLE with audio/*). Android only: on iOS
+ * expo-sharing reads payloads from an App Group, which free Apple IDs can't have, and throws.
+ */
+function AndroidShareReceiver() {
   const { resolvedSharedPayloads, clearSharedPayloads } = useIncomingShare();
   useEffect(() => {
     if (!resolvedSharedPayloads.length) return;
@@ -128,4 +130,5 @@ function useIncomingAndroidShares() {
     if (files.length) handleIncomingFiles(files);
     clearSharedPayloads();
   }, [resolvedSharedPayloads, clearSharedPayloads]);
+  return null;
 }
