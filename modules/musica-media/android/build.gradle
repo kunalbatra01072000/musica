@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.musicamedia'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.musicamedia"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // Tiny embedded HTTP server for Wi-Fi transfer.
+  implementation 'org.nanohttpd:nanohttpd:2.3.1'
+}

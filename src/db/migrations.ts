@@ -178,6 +178,28 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE play_events ADD COLUMN listened REAL;
   CREATE INDEX play_events_time ON play_events(played_at);
   `,
+  // v2: on-device audio analysis (genre suggestions, "sounds like" radio).
+  `
+  CREATE TABLE track_analysis (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    analyzed_at INTEGER NOT NULL,
+    -- Projected, quantised audio embedding (base64 int8); NULL when analysis failed.
+    embedding TEXT,
+    -- Top styles as JSON [[labelIndex, score], ...].
+    styles TEXT,
+    error TEXT
+  );
+
+  CREATE TABLE genre_suggestions (
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    score REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'dismissed')),
+    PRIMARY KEY (track_id, name)
+  );
+  CREATE INDEX genre_suggestions_status ON genre_suggestions(status, name);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

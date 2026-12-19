@@ -109,7 +109,8 @@ function loadPrefs(): Promise<void> {
     const db = await openDb();
     const rate = await getSetting(db, 'player.rate', 1);
     const crossfade = await getSetting(db, 'player.crossfade', 0);
-    set({ rate, crossfade });
+    const smartShuffle = await getSetting(db, 'player.smartShuffle', true);
+    set({ rate, crossfade, smartShuffle });
   })().catch(() => undefined);
   return prefsLoaded;
 }
@@ -556,6 +557,13 @@ export function setCrossfade(seconds: number): void {
   if (!seconds) cancelFade();
   void openDb()
     .then((db) => setSetting(db, 'player.crossfade', seconds))
+    .catch(() => undefined);
+}
+
+export function setSmartShuffle(on: boolean): void {
+  set({ smartShuffle: on });
+  void openDb()
+    .then((db) => setSetting(db, 'player.smartShuffle', on))
     .catch(() => undefined);
 }
 

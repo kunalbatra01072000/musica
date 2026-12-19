@@ -5,10 +5,11 @@ import { artistAlbums, artistTracks, getArtist } from '@/db/repos/library';
 import { useQuery } from '@/hooks/useQuery';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
+import { startRadio } from '@/radio/start';
 import { layout, space } from '@/theme/tokens';
 import { openAlbumActions, openTrackActions } from '@/ui/actions';
 import { AlbumTile, TrackItem } from '@/ui/items';
-import { Artwork, EmptyState, IconButton, plural, SectionHeader, Txt } from '@/ui/primitives';
+import { Artwork, Button, EmptyState, IconButton, plural, SectionHeader, Txt } from '@/ui/primitives';
 import { FloatingBar, PlayShuffle, useBottomPad } from '@/ui/Screen';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useState } from 'react';
@@ -48,6 +49,16 @@ export default function ArtistScreen() {
             </Txt>
           )}
           <PlayShuffle tracks={all} context={name} />
+          {all.length > 0 && (
+            <Button
+              title="Artist radio"
+              icon="radio-outline"
+              kind="ghost"
+              onPress={() =>
+                void startRadio({ title: name, seedTracks: all.slice(0, 12), artistId, lead: 1 })
+              }
+            />
+          )}
         </View>
 
         {all.length > 0 && (

@@ -1,0 +1,54 @@
+import ExpoModulesCore
+import UIKit
+
+private func pathURL(_ uriOrPath: String) -> URL {
+  if uriOrPath.hasPrefix("file://"), let url = URL(string: uriOrPath) { return url }
+  return URL(fileURLWithPath: uriOrPath)
+}
+
+/// Audio decoding for on-device analysis, plus the Wi-Fi transfer server. See src/native/media.ts.
+public class MusicaMediaModule: Module {
+  private var server: TransferServer?
+
+  public func definition() -> ModuleDefinition {
+    Name("MusicaMedia")
+
+    Events("onUpload")
+
+    AsyncFunction("decodePcm") { (uri: String, outPath: String, start: Double, duration: Double, format: String) throws -> Double in
+      let count = try PcmDecoder.decode(url: pathURL(uri), out: pathURL(outPath), start: start, duration: duration, format: format)
+      return Double(count)
+    }
+
+    Function("lanAddress") { () -> String? in
+      return lanAddress()
+    }
+
+    AsyncFunction("startServer") { (port: Int, dir: String, page: String) throws -> [String: Any] in
+      self.server?.stop()
+      let s = try TransferServer(port: UInt16(port), dir: pathURL(dir), page: page) { [weak self] name, url, size in
+        self?.sendEvent("onUpload", ["name": name, "uri": url.absoluteString, "size": size])
+      }
+      self.server = s
+      var result: [String: Any] = ["port": port]
+      if let ip = lanAddress() { result["ip"] = ip }
+      return result
+    }
+
+    Function("stopServer") {
+      self.server?.stop()
+      self.server = nil
+    }
+
+    Function("setKeepAwake") { (on: Bool) in
+      DispatchQueue.main.async {
+        UIApplication.shared.isIdleTimerDisabled = on
+      }
+    }
+
+    OnDestroy {
+      self.server?.stop()
+      self.server = nil
+    }
+  }
+}

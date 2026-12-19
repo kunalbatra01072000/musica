@@ -22,6 +22,8 @@ export interface PlayerState {
   rate: number;
   /** Crossfade length in seconds (0 = off). */
   crossfade: number;
+  /** "Shuffle" buttons order songs so they flow (uses on-device analysis). */
+  smartShuffle: boolean;
   /** Chapters of the current track (long-form only). */
   chapters: Chapter[];
 }
@@ -39,6 +41,7 @@ export const usePlayer = create<PlayerState>(() => ({
   context: null,
   rate: 1,
   crossfade: 0,
+  smartShuffle: true,
   chapters: [],
 }));
 

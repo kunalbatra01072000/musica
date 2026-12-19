@@ -1,0 +1,196 @@
+import {
+  acceptSuggestion,
+  addSuggestions,
+  countPendingSuggestions,
+  dismissSuggestion,
+  loadCandidates,
+  pendingSuggestions,
+  saveAnalysis,
+  unanalyzedIds,
+} from '../db/repos/analysis';
+import { insertTrack, setTrackGenres, trackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
+import type { Db } from '../db/types';
+import { centroid, decode, encode, normalize, project, similarity } from '../ml/embedding';
+import { splitLabel, suggestGenres, topStyles } from '../ml/genres';
+import { DISCOGS_LABELS } from '../ml/labels';
+import { segmentsToLines } from '../lyrics/generate';
+import { hzToMel, melFilterbank, melSpectrogram, melToHz, N_MELS, PATCH, patches, SR } from '../ml/mel';
+import { type Candidate, radioOrder, smartShuffle } from '../radio/radio';
+import { testDb } from './fixtures/db';
+
+const tone = (hz: number, seconds: number) =>
+  Float32Array.from({ length: Math.round(SR * seconds) }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * i) / SR));
+
+describe('mel spectrogram', () => {
+  it('uses the Slaney mel scale and unit-area filters', () => {
+    expect(hzToMel(1000)).toBeCloseTo(15);
+    expect(melToHz(hzToMel(4321))).toBeCloseTo(4321);
+    const bank = melFilterbank();
+    expect(bank).toHaveLength(N_MELS);
+    expect(bank.every((b) => b.weights.length > 0)).toBe(true);
+  });
+
+  it('puts a pure tone in the matching band and cuts 128-frame patches', () => {
+    const mel = melSpectrogram(tone(1000, 3));
+    expect(mel.frames).toBe(Math.floor((3 * SR) / 256) + 1);
+    const mid = Math.floor(mel.frames / 2) * N_MELS;
+    const row = Array.from(mel.data.subarray(mid, mid + N_MELS));
+    const peak = row.indexOf(Math.max(...row));
+    // Band centres are evenly spaced in mel between 0 and mel(8 kHz).
+    const centre = melToHz(((peak + 1) * hzToMel(SR / 2)) / (N_MELS + 1));
+    expect(Math.abs(centre - 1000)).toBeLessThan(120);
+    expect(Math.min(...row)).toBeGreaterThanOrEqual(0);
+    const p = patches(mel);
+    expect(p[0]).toHaveLength(PATCH * N_MELS);
+    expect(p).toHaveLength(Math.floor((mel.frames - PATCH) / 62) + 1);
+  });
+});
+
+describe('embeddings', () => {
+  it('projects, quantises and keeps similarity', () => {
+    const a = Float32Array.from({ length: 1280 }, (_, i) => Math.sin(i));
+    const b = Float32Array.from({ length: 1280 }, (_, i) => Math.sin(i) + 0.05 * Math.cos(i * 7));
+    const c = Float32Array.from({ length: 1280 }, (_, i) => Math.cos(i * 3.3));
+    const [ea, eb, ec] = [a, b, c].map((v) => decode(encode(project(v))));
+    expect(ea).toHaveLength(128);
+    expect(similarity(ea!, ea!)).toBeGreaterThan(0.98);
+    expect(similarity(ea!, eb!)).toBeGreaterThan(similarity(ea!, ec!));
+    expect(similarity(centroid([ea!, ea!])!, ea!)).toBeGreaterThan(0.98);
+    expect(normalize(Float32Array.of(3, 4))).toEqual(Float32Array.of(0.6, 0.8));
+  });
+});
+
+const vec = (x: number, y: number) => decode(encode(normalize(Float32Array.of(x, y))));
+const cand = (id: number, artistId: number, v: Int8Array | null, genres: string[] = []): Candidate => ({
+  id,
+  artistId,
+  albumId: null,
+  year: null,
+  genres,
+  vec: v,
+});
+
+describe('radio', () => {
+  const rng = () => 0;
+
+  it('ranks by sound, spaces out artists and skips the seed', () => {
+    const seed = { vec: vec(1, 0), artistIds: new Set([1]), genres: new Set<string>(), year: null, ids: new Set([1]) };
+    const pool = [
+      cand(1, 1, vec(1, 0)),
+      cand(2, 2, vec(1, 0.05)),
+      cand(3, 2, vec(1, 0.1)),
+      cand(4, 3, vec(0.9, 0.3)),
+      cand(5, 4, vec(-1, 0)),
+    ];
+    const order = radioOrder(seed, pool, { limit: 3, rng: () => 0.99 });
+    expect(order).not.toContain(1);
+    expect(order).not.toContain(5);
+    // 2 and 3 share an artist, so 4 goes between them.
+    expect(order).toEqual([2, 4, 3]);
+  });
+
+  it('falls back to tags without embeddings', () => {
+    const seed = { vec: null, artistIds: new Set<number>(), genres: new Set(['rock']), year: null, ids: new Set<number>() };
+    const order = radioOrder(seed, [cand(1, 1, null, ['pop']), cand(2, 2, null, ['rock'])], { rng });
+    expect(order).toEqual([2]);
+  });
+
+  it('smart shuffle keeps every track once and avoids back-to-back artists', () => {
+    const items = [1, 2, 3, 4, 5, 6].map((i) => cand(i, i % 2, vec(1, i / 10)));
+    const out = smartShuffle(items, rng);
+    expect([...out].sort()).toEqual([1, 2, 3, 4, 5, 6]);
+    for (let i = 1; i < out.length; i++) expect(out[i]! % 2).not.toBe(out[i - 1]! % 2);
+  });
+});
+
+async function addTrack(db: Db, title: string, album: string, duration = 200) {
+  const artistId = await upsertArtist(db, 'Ana');
+  const al = await upsertAlbum(db, { title: album, albumArtist: 'Ana', addedAt: 1 });
+  return insertTrack(db, {
+    filePath: `music/${title}.mp3`,
+    fileHash: title,
+    originalName: `${title}.mp3`,
+    format: 'mp3',
+    size: 1,
+    duration,
+    title,
+    artistId,
+    albumId: al.id,
+    addedAt: 1,
+    originalTags: { title, artist: 'Ana', album, albumArtist: 'Ana', genres: [], trackNo: null, discNo: null, year: null, composer: null },
+  });
+}
+
+describe('analysis store', () => {
+  it('tracks progress, loads embeddings and groups suggestions by album', async () => {
+    const db = await testDb();
+    const a = await addTrack(db, 'A', 'LP');
+    const b = await addTrack(db, 'B', 'LP');
+    await addTrack(db, 'Book', 'Audio', 3600);
+    expect((await unanalyzedIds(db)).sort()).toEqual([a, b]);
+
+    await saveAnalysis(db, a, { embedding: encode(normalize(Float32Array.of(1, 0))), styles: [[3, 0.9]] });
+    expect(await unanalyzedIds(db)).toEqual([b]);
+    const cands = await loadCandidates(db, [a, b]);
+    expect(cands.find((c) => c.id === a)?.vec).toHaveLength(2);
+    expect(cands.find((c) => c.id === b)?.vec).toBeNull();
+
+    await addSuggestions(db, a, [{ name: 'Rock', score: 0.8 }, { name: 'Indie Rock', score: 0.5 }]);
+    await addSuggestions(db, b, [{ name: 'Rock', score: 0.6 }]);
+    const groups = await pendingSuggestions(db);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.names[0]).toMatchObject({ name: 'Rock', tracks: 2 });
+    expect(await countPendingSuggestions(db)).toBe(2);
+
+    await acceptSuggestion(db, [a, b], 'Rock');
+    expect((await trackGenres(db, b)).map((g) => g.name)).toEqual(['Rock']);
+    await dismissSuggestion(db, [a], 'Indie Rock');
+    expect(await pendingSuggestions(db)).toEqual([]);
+
+    // Re-analysis keeps decisions.
+    await addSuggestions(db, a, [{ name: 'Indie Rock', score: 0.7 }]);
+    expect(await countPendingSuggestions(db)).toBe(0);
+    await setTrackGenres(db, a, []);
+  });
+});
+
+describe('genre suggestions', () => {
+  const idx = (label: string) => DISCOGS_LABELS.indexOf(label);
+  const acts = (pairs: [string, number][]) => {
+    const a = new Float32Array(DISCOGS_LABELS.length).fill(0.01);
+    for (const [l, v] of pairs) a[idx(l)] = v;
+    return a;
+  };
+
+  it('maps labels to friendly genres and styles', () => {
+    expect(DISCOGS_LABELS).toHaveLength(400);
+    expect(splitLabel(idx('Folk, World, & Country---Hindustani'))).toEqual({ parent: 'Folk & World', style: 'Hindustani' });
+    expect(topStyles(acts([['Rock---Indie Rock', 0.9]]), 1)).toEqual([[idx('Rock---Indie Rock'), 0.9]]);
+  });
+
+  it('suggests the main genre plus strong styles, skipping weak ones and Non-Music', () => {
+    const s = suggestGenres(
+      acts([
+        ['Rock---Indie Rock', 0.62],
+        ['Rock---Alternative Rock', 0.4],
+        ['Pop---Indie Pop', 0.45],
+        ['Electronic---Ambient', 0.05],
+        ['Non-Music---Field Recording', 0.9],
+      ]),
+    );
+    expect(s.map((x) => x.name)).toEqual(['Rock', 'Pop', 'Indie Rock', 'Indie Pop']);
+  });
+});
+
+describe('lyrics transcription cleanup', () => {
+  it('drops music markers and runaway repeats, converts 10 ms units', () => {
+    const lines = segmentsToLines([
+      { text: ' [Music] ', t0: 0, t1: 500 },
+      { text: 'Hello  world', t0: 512, t1: 900 },
+      { text: '♪', t0: 900, t1: 1000 },
+      ...Array.from({ length: 6 }, (_, i) => ({ text: 'Again', t0: 1000 + i * 100, t1: 1100 + i * 100 })),
+    ]);
+    expect(lines[0]).toEqual({ time: 5.12, text: 'Hello world' });
+    expect(lines.filter((l) => l.text === 'Again')).toHaveLength(3);
+  });
+});

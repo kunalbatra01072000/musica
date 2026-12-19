@@ -1,18 +1,21 @@
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { exportBackup, pickAndRestore } from '@/backup/backup';
 import { openDb } from '@/db/client';
+import { countPendingSuggestions } from '@/db/repos/analysis';
 import { tracksWithoutLyrics } from '@/health/health';
 import { findLyricsBulk } from '@/health/actions';
 import { useQuery } from '@/hooks/useQuery';
 import { pickAudioFiles, pickFolder, pickLyricsFiles } from '@/import/sources';
+import { deleteModels, installedModel, WHISPER_MODELS } from '@/lyrics/generate';
+import { refreshAnalysisProgress, useAnalysis } from '@/ml/queue';
 import { setOnline, useOnline } from '@/online/settings';
 import { CROSSFADE_OPTIONS, fmtRate, SPEEDS } from '@/player/crossfade';
-import { loadPlayerPrefs, setCrossfade, setRate } from '@/player/engine';
+import { loadPlayerPrefs, setCrossfade, setRate, setSmartShuffle } from '@/player/engine';
 import { usePlayer } from '@/player/store';
 import { toast, useToast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -117,6 +120,75 @@ function PlaybackSection() {
   );
 }
 
+function SmartSection() {
+  const { colors } = useTheme();
+  const smart = usePlayer((s) => s.smartShuffle);
+  const { running, done, total } = useAnalysis();
+  const { data: pending } = useQuery((db) => countPendingSuggestions(db));
+  const [model, setModel] = useState(installedModel);
+  useEffect(() => {
+    void refreshAnalysisProgress();
+  }, []);
+  const analysis = running
+    ? `${Math.round((done / Math.max(1, total)) * 100)}%`
+    : pending
+      ? `${pending} new`
+      : total && done >= total
+        ? 'Up to date'
+        : undefined;
+  return (
+    <Card>
+      <Row
+        icon="pricetags"
+        color="#12A594"
+        title="Genre suggestions"
+        value={analysis}
+        onPress={() => router.push('/suggestions')}
+      />
+      <Divider inset={56} />
+      <Row
+        icon="shuffle"
+        color="#6B4EFF"
+        title="Smart shuffle"
+        right={
+          <Switch
+            value={smart}
+            onValueChange={(v) => {
+              haptic.tap();
+              setSmartShuffle(v);
+            }}
+            trackColor={{ true: colors.accent }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Smart shuffle"
+          />
+        }
+      />
+      <Divider inset={56} />
+      <Row
+        icon="mic"
+        color="#D6409F"
+        title="Lyrics transcription"
+        value={model ? `${WHISPER_MODELS[model].label} · ${WHISPER_MODELS[model].mb} MB` : 'Not downloaded'}
+        onPress={
+          model
+            ? () =>
+                confirm({
+                  title: 'Delete the speech model?',
+                  message: 'Frees space. It downloads again the next time you generate lyrics.',
+                  confirm: 'Delete',
+                  destructive: true,
+                  onConfirm: () => {
+                    deleteModels();
+                    setModel(null);
+                  },
+                })
+            : undefined
+        }
+      />
+    </Card>
+  );
+}
+
 function InternetSection() {
   const { colors } = useTheme();
   const online = useOnline((s) => s.enabled);
@@ -135,6 +207,7 @@ function InternetSection() {
                 void setOnline(v);
               }}
               trackColor={{ true: colors.accent }}
+              thumbColor="#FFFFFF"
               accessibilityLabel="Allow internet lookups"
             />
           }
@@ -288,6 +361,14 @@ export default function Settings() {
         </Card>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
+          SMART FEATURES
+        </Txt>
+        <SmartSection />
+        <Txt variant="subhead" tone="tertiary" style={styles.note}>
+          Your music is analysed on this phone to suggest genres, power radios and smart shuffle.
+        </Txt>
+
+        <Txt variant="caption" tone="secondary" style={styles.label}>
           LIBRARY
         </Txt>
         <Card>
@@ -317,6 +398,13 @@ export default function Settings() {
             color="#F76B15"
             title="Import folder"
             onPress={() => void pickFolder()}
+          />
+          <Divider inset={56} />
+          <Row
+            icon="laptop"
+            color="#3E63DD"
+            title="Wi‑Fi transfer"
+            onPress={() => router.push('/transfer')}
           />
           <Divider inset={56} />
           <Row

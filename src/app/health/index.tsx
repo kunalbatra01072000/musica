@@ -98,6 +98,8 @@ export default function Health() {
       ]
     : [];
   const toFix = rows.filter((r) => !r.optional && r.count).length;
+  const genreRow = rows.find((r) => r.key === 'genres');
+  if (genreRow && genreRow.count) genreRow.onPress = () => router.push('/suggestions');
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: pad }} showsVerticalScrollIndicator={false}>

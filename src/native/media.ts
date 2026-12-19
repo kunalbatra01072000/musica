@@ -1,0 +1,26 @@
+import { type NativeModule, requireOptionalNativeModule } from 'expo';
+
+type Events = {
+  onUpload(e: { name: string; uri: string; size: number }): void;
+};
+
+declare class MusicaMediaModule extends NativeModule<Events> {
+  /**
+   * Decodes [start, start + duration) seconds (duration <= 0: to the end) to 16 kHz mono and writes
+   * raw float32 ("f32") or 16-bit WAV ("wav") to `outPath`. Resolves with the sample count.
+   */
+  decodePcm(
+    uri: string,
+    outPath: string,
+    start: number,
+    duration: number,
+    format: 'f32' | 'wav',
+  ): Promise<number>;
+  lanAddress(): string | null;
+  startServer(port: number, dir: string, page: string): Promise<{ ip?: string | null; port: number }>;
+  stopServer(): void;
+  setKeepAwake(on: boolean): void;
+}
+
+/** modules/musica-media. Null in Jest and in builds made before the module existed. */
+export const MusicaMedia = requireOptionalNativeModule<MusicaMediaModule>('MusicaMedia');

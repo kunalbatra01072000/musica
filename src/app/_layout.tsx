@@ -9,8 +9,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { openDb } from '@/db/client';
 import { handleIncomingFiles } from '@/import/sources';
+import { useImport } from '@/import/queue';
 import { clearStaging, gcArtwork } from '@/lib/maintenance';
 import { ensureDirs } from '@/lib/paths';
+import { analyzeNewTracks } from '@/ml/queue';
 import { loadOnline } from '@/online/settings';
 import { restoreQueue } from '@/player/engine';
 import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
@@ -34,6 +36,8 @@ export default function RootLayout() {
         void gcArtwork(db).catch(() => {});
         void restoreQueue().catch(() => {});
         void loadOnline().catch(() => {});
+        // Resume on-device analysis if the user turned it on.
+        void analyzeNewTracks().catch(() => {});
       } finally {
         setReady(true);
         void SplashScreen.hideAsync();
@@ -77,6 +81,15 @@ function Shell() {
 
   useIncomingAndroidShares();
 
+  // New songs join the analysis queue once an import finishes.
+  useEffect(
+    () =>
+      useImport.subscribe((s, prev) => {
+        if (prev.running && !s.running && s.added) void analyzeNewTracks().catch(() => {});
+      }),
+    [],
+  );
+
   const modal = {
     presentation: Platform.OS === 'ios' ? ('formSheet' as const) : ('modal' as const),
     headerShown: true,
@@ -107,6 +120,8 @@ function Shell() {
           <Stack.Screen name="playlist/[id]" />
           <Stack.Screen name="collection/[key]" />
           <Stack.Screen name="stats" />
+          <Stack.Screen name="suggestions" />
+          <Stack.Screen name="transfer" />
           <Stack.Screen name="health/index" />
           <Stack.Screen name="health/[check]" />
           <Stack.Screen

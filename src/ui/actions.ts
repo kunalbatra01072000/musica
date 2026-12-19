@@ -14,7 +14,9 @@ import { addToPlaylist, createPlaylist, listPlaylists, removeEntries } from '../
 import { attachLyrics, pickAudioFiles, pickFolder, pickLyricsFiles } from '../import/sources';
 import { gcArtwork } from '../lib/maintenance';
 import { deleteQuietly } from '../lib/paths';
+import { generateLyricsFlow } from '../lyrics/generateFlow';
 import { addToQueue, playNext, refreshQueue } from '../player/engine';
+import { startRadio } from '../radio/start';
 import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
 import { plural } from './primitives';
@@ -103,6 +105,11 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
     { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext([t]) },
     { label: 'Add to queue', icon: 'list', onPress: () => void queueLast([t]) },
     {
+      label: 'Start radio',
+      icon: 'radio-outline',
+      onPress: () => void startRadio({ title: t.title, seedTracks: [t] }),
+    },
+    {
       label: 'Add to playlist',
       icon: 'add-circle-outline',
       onPress: () => void addTracksToPlaylist([t.id]),
@@ -145,14 +152,18 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
       },
     },
     {
-      label: 'Edit lyrics',
+      label: 'Lyrics…',
       icon: 'chatbubble-ellipses-outline',
-      onPress: () => router.push(`/lyrics/${t.id}`),
-    },
-    {
-      label: 'Add lyrics file',
-      icon: 'document-text-outline',
-      onPress: () => void attachLyrics(t.id),
+      onPress: () =>
+        showActions({
+          title: 'Lyrics',
+          subtitle: t.title,
+          actions: [
+            { label: 'Edit & sync', icon: 'create-outline', onPress: () => router.push(`/lyrics/${t.id}`) },
+            { label: 'Find or generate', icon: 'mic-outline', onPress: () => void generateLyricsFlow(t) },
+            { label: 'Add .lrc file', icon: 'document-text-outline', onPress: () => void attachLyrics(t.id) },
+          ],
+        }),
     },
   );
   if (ctx.playlistId && ctx.entryId) {
@@ -192,6 +203,7 @@ export function openImportSheet() {
     actions: [
       { label: 'Files', icon: 'document-outline', onPress: () => void pickAudioFiles() },
       { label: 'Folder', icon: 'folder-open-outline', onPress: () => void pickFolder() },
+      { label: 'From a computer (Wi‑Fi)', icon: 'laptop-outline', onPress: () => router.push('/transfer') },
       {
         label: 'Lyrics (.lrc)',
         icon: 'document-text-outline',
@@ -216,6 +228,11 @@ export async function openAlbumActions(album: {
     actions: [
       { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext(tracks) },
       { label: 'Add to queue', icon: 'list', onPress: () => void queueLast(tracks) },
+      {
+        label: 'Album radio',
+        icon: 'radio-outline',
+        onPress: () => void startRadio({ title: album.title, seedTracks: tracks, lead: 1 }),
+      },
       {
         label: 'Add to playlist',
         icon: 'add-circle-outline',
