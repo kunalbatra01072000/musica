@@ -1,5 +1,6 @@
 import AVFoundation
 import ExpoModulesCore
+import UIKit
 import UserNotifications
 
 private func fileURL(_ uriOrPath: String) -> URL {
@@ -20,8 +21,25 @@ public class MusicaStudioModule: Module {
   /// Separation takes minutes; it gets its own queue so loading and mixing aren't held up.
   private let separating = DispatchQueue(label: "musica.studio.separate", qos: .userInitiated)
 
+  private var lifecycleObservers: [NSObjectProtocol] = []
+
   public func definition() -> ModuleDefinition {
     Name("MusicaStudio")
+
+    OnCreate {
+      let center = NotificationCenter.default
+      self.lifecycleObservers = [
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+          Separator.inBackground = true
+        },
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+          Separator.inBackground = false
+        },
+      ]
+      DispatchQueue.main.async {
+        Separator.inBackground = UIApplication.shared.applicationState == .background
+      }
+    }
 
     Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted")
 
@@ -150,6 +168,7 @@ public class MusicaStudioModule: Module {
     }
 
     OnDestroy {
+      self.lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
       self.stopTicker()
       self.engine?.teardown()
       self.engine = nil

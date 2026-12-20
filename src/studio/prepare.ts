@@ -15,7 +15,14 @@ import {
   type StudioAsset,
 } from '../db/repos/studio';
 import { absUri } from '../lib/paths';
-import { autoTranscribing, cancelGeneration, installedModel, transcribeWords } from '../lyrics/generate';
+import {
+  autoTranscribing,
+  cancelGeneration,
+  installedModel,
+  releaseSpeechModel,
+  TranscribeCancelled,
+  transcribeWords,
+} from '../lyrics/generate';
 import { MusicaStudio } from '../native/studio';
 import { bumpLibrary } from '../store/library';
 import { melodyFromPitch } from './melody';
@@ -110,8 +117,9 @@ export async function prepareSong(t: TrackRow): Promise<StudioAsset> {
   const studio = MusicaStudio;
   if (!studio) throw new Error('Install the latest musica build to use Studio');
   if (!studioModelInstalled()) throw new Error('The Studio model isn’t downloaded');
-  // Two big models at once can run the phone out of memory; background lyrics resume afterwards.
-  if (autoTranscribing()) cancelGeneration();
+  // Two big models at once run the phone out of memory: background lyrics and word timing stop
+  // (they resume later), a lyrics job you asked for finishes first, then the speech model is freed.
+  if (autoTranscribing() || usePrepare.getState().timingId !== null) cancelGeneration();
   cancelled = false;
   const set = (stage: PrepareStage, progress: number) =>
     usePrepare.setState({ trackId: t.id, stage, progress });
@@ -122,6 +130,8 @@ export async function prepareSong(t: TrackRow): Promise<StudioAsset> {
   const dir = new Directory(Paths.document, STUDIO_DIR, String(t.id));
   const sub = studio.addListener('onSeparateProgress', (e) => set('separate', e.progress * sepEnd));
   try {
+    await releaseSpeechModel();
+    if (cancelled) throw new Error('Cancelled');
     dir.create({ idempotent: true, intermediates: true });
     await studio.separate(absUri(t.filePath)!, dir.uri, studioModelFile().uri);
     sub.remove();
@@ -173,25 +183,30 @@ export async function prepareSong(t: TrackRow): Promise<StudioAsset> {
  * nothing else heavy is running.
  */
 export async function timeWordsLater(): Promise<void> {
-  const s = usePrepare.getState();
-  if (s.trackId !== null || s.timingId !== null || s.singing || !installedModel() || !canTimeWords()) return;
+  // Not while songs are waiting to be separated: they need the memory.
+  const idle = () => {
+    const st = usePrepare.getState();
+    return st.trackId === null && st.current === null && !st.queue.length && !st.singing && canTimeWords();
+  };
+  if (usePrepare.getState().timingId !== null || !installedModel() || !idle()) return;
   const db = await openDb();
   for (const id of await untimedStudioAssets(db)) {
-    const st = usePrepare.getState();
-    if (st.trackId !== null || st.singing || !canTimeWords()) return;
+    if (!idle()) return;
     const a = await preparedAsset(id);
     if (!a) continue;
     usePrepare.setState({ timingId: id });
     try {
       const words = await transcribeWords(absUri(a.vocalsPath)!);
       await setStudioWords(db, id, words);
-    } catch {
-      if (canTimeWords()) await setStudioWords(db, id, []);
-      else return;
+    } catch (e) {
+      // Stopped for a song being prepared, or musica went to the background: try again later.
+      if (e instanceof TranscribeCancelled || !canTimeWords()) return;
+      await setStudioWords(db, id, []);
     } finally {
       usePrepare.setState({ timingId: null });
     }
   }
+  await releaseSpeechModel();
 }
 
 /** Removes a song's prepared parts (it's prepared again next time you sing it). */

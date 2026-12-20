@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -84,6 +84,18 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
     p.set(reduced ? withTiming(0, { duration: 150 }) : withSpring(0, motion.softSpring));
     setExpanded(false);
   };
+
+  // Any navigation (a menu action, a toast's button, a notification) collapses the full player,
+  // so the new screen isn't hidden behind it.
+  const pathname = usePathname();
+  const [seenPath, setSeenPath] = useState(pathname);
+  if (pathname !== seenPath) {
+    setSeenPath(pathname);
+    if (expanded) setExpanded(false);
+  }
+  useEffect(() => {
+    if (!expanded) p.set(reduced ? withTiming(0, { duration: 150 }) : withSpring(0, motion.softSpring));
+  }, [expanded, p, reduced]);
 
   useEffect(() => {
     if (!expanded) return;

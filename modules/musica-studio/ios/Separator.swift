@@ -11,6 +11,21 @@ final class Separator {
   private let lock = NSLock()
   private var cancelled = false
 
+  /// Set by the module while musica is in the background. iOS kills background apps that use
+  /// more than 80% of one core over a minute (even while playing audio), so separation then
+  /// rests between segments to average about half a core.
+  static var inBackground = false
+  private static let backgroundCpuShare = 0.5
+
+  /// CPU seconds this process has used so far (all threads).
+  private static func cpuTime() -> Double {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    let user = Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1e6
+    let system = Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1e6
+    return user + system
+  }
+
   func cancel() {
     lock.lock()
     cancelled = true
@@ -53,6 +68,15 @@ final class Separator {
 
     for i in 0..<chunks {
       if isCancelled { throw StudioError("Cancelled") }
+      let cpuStart = Self.cpuTime()
+      let wallStart = Date()
+      defer {
+        if Self.inBackground {
+          let cpu = Self.cpuTime() - cpuStart
+          let rest = cpu / Self.backgroundCpuShare - Date().timeIntervalSince(wallStart)
+          if rest > 0 { Thread.sleep(forTimeInterval: min(rest, 60)) }
+        }
+      }
       let start = i * stride
       let end = min(start + seg, total)
       let len = end - start

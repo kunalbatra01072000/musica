@@ -134,6 +134,18 @@ let running: TranscribeOwner | null = null;
 /** True while a background job transcribes. */
 export const autoTranscribing = () => running === 'auto';
 
+/**
+ * Frees the speech model (0.5\u20131 GB) once nothing is transcribing. Studio calls this before
+ * separating a song: both models at once run the phone out of memory.
+ */
+export async function releaseSpeechModel(): Promise<void> {
+  await queue;
+  if (running) return;
+  const old = ctx;
+  ctx = null;
+  await old?.context.release().catch(() => {});
+}
+
 const reason = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error:\s*/, '');
 
 async function step<T>(label: string, run: () => Promise<T>): Promise<T> {
