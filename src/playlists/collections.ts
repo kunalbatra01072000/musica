@@ -1,5 +1,6 @@
 import type { Db } from '../db/types';
 import { countRules, queryRules, type TrackRow } from '../db/repos/library';
+import { type Mood, moodById, MOODS } from '../mood/moods';
 import type { SmartRules } from './rules';
 
 /** Auto-generated "special albums": virtual collections defined as smart rules (no stored rows). */
@@ -109,6 +110,17 @@ export const genreCollection = (name: string): Collection => ({
   daily: true,
 });
 
+/** A mood mix ("Feeling low", "Dance", …): songs that fit the mood, shuffled daily. */
+export const moodCollection = (m: Mood): Collection => ({
+  key: `mood-${m.id}`,
+  title: m.title,
+  subtitle: m.subtitle,
+  icon: m.icon,
+  colors: m.colors,
+  rules: { root: all([{ field: 'mood', op: 'is', value: m.id }]), sort: { field: 'random', dir: 'asc' }, limit: 80 },
+  daily: true,
+});
+
 export const daySeed = (now = Date.now()) => Math.floor(now / 86_400_000);
 
 export function collectionFromKey(key: string): Collection | null {
@@ -118,6 +130,9 @@ export function collectionFromKey(key: string): Collection | null {
   if (d) return decadeCollection(parseInt(d[1]!, 10));
   const g = key.match(/^genre-(.+)$/);
   if (g) return genreCollection(decodeURIComponent(g[1]!));
+  const m = key.match(/^mood-(.+)$/);
+  const mood = m ? moodById(m[1]!) : undefined;
+  if (mood) return moodCollection(mood);
   return null;
 }
 
@@ -142,6 +157,19 @@ export async function listCollections(db: Db, now = Date.now()): Promise<Collect
   ];
   const out: CollectionSummary[] = [];
   for (const c of defs) {
+    const count = await countRules(db, c.rules, now);
+    if (!count) continue;
+    const preview = await collectionTracks(db, { ...c, rules: { ...c.rules, limit: 24 } }, now);
+    out.push({ ...c, count, covers: [...new Set(preview.map((t) => t.artwork).filter((a): a is string => !!a))].slice(0, 4) });
+  }
+  return out;
+}
+
+/** Mood mixes for Home and the car, in MOODS order; moods with no fitting songs are left out. */
+export async function listMoods(db: Db, now = Date.now()): Promise<CollectionSummary[]> {
+  const out: CollectionSummary[] = [];
+  for (const m of MOODS) {
+    const c = moodCollection(m);
     const count = await countRules(db, c.rules, now);
     if (!count) continue;
     const preview = await collectionTracks(db, { ...c, rules: { ...c.rules, limit: 24 } }, now);

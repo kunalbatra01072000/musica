@@ -13,6 +13,7 @@ import {
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 
 import { openDb } from '@/db/client';
+import { MOODS } from '@/mood/moods';
 import { countRules } from '@/db/repos/library';
 import { createPlaylist, getPlaylist, parseRules, updatePlaylist } from '@/db/repos/playlists';
 import {
@@ -53,7 +54,8 @@ const defaultRule = (field: RuleField = 'genre'): Rule => {
   return {
     field,
     op: OPS_BY_KIND[kind][0]!,
-    value: kind === 'date' ? 30 : kind === 'number' ? 0 : kind === 'bool' ? undefined : '',
+    value:
+      kind === 'date' ? 30 : kind === 'number' ? 0 : kind === 'bool' ? undefined : kind === 'mood' ? MOODS[0]!.id : '',
   };
 };
 
@@ -289,7 +291,20 @@ function RuleCard({
         <View style={{ flex: 1 }} />
         {onRemove && <IconButton name="close" size={18} label="Remove rule" onPress={onRemove} />}
       </View>
-      {kind !== 'bool' && rule.op !== 'never' && (
+      {kind === 'mood' && (
+        <View style={styles.moods}>
+          {MOODS.map((m) => (
+            <Chip
+              key={m.id}
+              label={m.title}
+              icon={m.icon}
+              active={rule.value === m.id}
+              onPress={() => onChange({ value: m.id })}
+            />
+          ))}
+        </View>
+      )}
+      {kind !== 'bool' && kind !== 'mood' && rule.op !== 'never' && (
         <View style={styles.cardTop}>
           {input(
             rule.value,
@@ -333,4 +348,5 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   input: { flex: 1, height: 42, borderRadius: radius.md, paddingHorizontal: space.md },
+  moods: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
 });

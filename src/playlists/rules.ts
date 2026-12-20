@@ -1,10 +1,13 @@
 import type { Param } from '../db/types';
+import { moodById, moodCondition } from '../mood/moods';
 
 export type TextField = 'title' | 'artist' | 'album' | 'albumArtist' | 'genre' | 'format' | 'composer';
 export type NumberField = 'year' | 'duration' | 'playCount' | 'rating' | 'trackNo';
 export type DateField = 'addedAt' | 'lastPlayedAt';
 export type BoolField = 'favorite';
-export type RuleField = TextField | NumberField | DateField | BoolField;
+/** Value is a MoodId (src/mood/moods.ts). */
+export type MoodField = 'mood';
+export type RuleField = TextField | NumberField | DateField | BoolField | MoodField;
 
 export type TextOp = 'contains' | 'notContains' | 'is' | 'isNot' | 'startsWith';
 export type NumberOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between';
@@ -33,7 +36,9 @@ export interface SmartRules {
   limit?: number;
 }
 
-export const FIELD_KIND: Record<RuleField, 'text' | 'number' | 'date' | 'bool'> = {
+export type FieldKind = 'text' | 'number' | 'date' | 'bool' | 'mood';
+
+export const FIELD_KIND: Record<RuleField, FieldKind> = {
   title: 'text',
   artist: 'text',
   album: 'text',
@@ -49,16 +54,18 @@ export const FIELD_KIND: Record<RuleField, 'text' | 'number' | 'date' | 'bool'> 
   addedAt: 'date',
   lastPlayedAt: 'date',
   favorite: 'bool',
+  mood: 'mood',
 };
 
-export const OPS_BY_KIND: Record<'text' | 'number' | 'date' | 'bool', RuleOp[]> = {
+export const OPS_BY_KIND: Record<FieldKind, RuleOp[]> = {
   text: ['contains', 'notContains', 'is', 'isNot', 'startsWith'],
   number: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'],
   date: ['inLast', 'notInLast', 'never'],
   bool: ['isTrue', 'isFalse'],
+  mood: ['is', 'isNot'],
 };
 
-const COLUMN: Record<Exclude<RuleField, 'genre'>, string> = {
+const COLUMN: Record<Exclude<RuleField, 'genre' | 'mood'>, string> = {
   title: 't.title',
   artist: 'ar.name',
   album: 'al.title',
@@ -127,6 +134,14 @@ function compileRule(rule: Rule, params: Param[], now: number): string {
         return sub("g.name LIKE ? ESCAPE '\\'");
     }
     throw new Error(`Invalid op ${rule.op} for ${rule.field}`);
+  }
+
+  if (rule.field === 'mood') {
+    const mood = moodById(String(v ?? ''));
+    if (!mood) throw new Error('Pick a mood');
+    if (rule.op === 'is') return moodCondition(mood);
+    if (rule.op === 'isNot') return `NOT ${moodCondition(mood)}`;
+    throw new Error(`Invalid op ${rule.op} for mood`);
   }
 
   const col = COLUMN[rule.field];
@@ -256,4 +271,5 @@ export const FIELD_LABEL: Record<RuleField, string> = {
   addedAt: 'Added',
   lastPlayedAt: 'Last played',
   favorite: 'Favorite',
+  mood: 'Mood',
 };

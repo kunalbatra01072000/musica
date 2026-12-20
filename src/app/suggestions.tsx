@@ -73,7 +73,7 @@ export function AnalysisCard() {
                 ? done
                   ? 'All songs listened to'
                   : 'Couldn’t analyse your music'
-                : 'Detect genres'}
+                : 'Detect genres & moods'}
           </Txt>
           <Txt variant="subhead" tone="secondary" numberOfLines={2}>
             {running && current

@@ -191,6 +191,35 @@ struct SearchMusicaIntent: AppIntent {
   }
 }
 
+/// Raw values match MoodId in src/mood/moods.ts.
+enum MusicaMood: String, AppEnum {
+  case low, chill, happy, dance, energy
+
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Mood"
+  static let caseDisplayRepresentations: [MusicaMood: DisplayRepresentation] = [
+    .low: DisplayRepresentation(title: "sad", synonyms: ["slow", "melancholy", "low"]),
+    .chill: DisplayRepresentation(title: "chill", synonyms: ["calm", "relaxing", "mellow"]),
+    .happy: DisplayRepresentation(title: "happy", synonyms: ["upbeat", "feel good", "cheerful"]),
+    .dance: DisplayRepresentation(title: "dance", synonyms: ["party", "dancing"]),
+    .energy: DisplayRepresentation(title: "energetic", synonyms: ["workout", "gym", "pump up"]),
+  ]
+}
+
+struct PlayMoodIntent: AppIntent {
+  static let title: LocalizedStringResource = "Play a mood"
+  static let description = IntentDescription(
+    "Shuffles songs from your musica library that fit a mood: sad, chill, happy, dance or energetic.")
+  static let openAppWhenRun = true
+
+  @Parameter(title: "Mood")
+  var mood: MusicaMood
+
+  func perform() async throws -> some IntentResult {
+    MusicaSiri.send(["action": "play", "id": "col:mood-\(mood.rawValue)"])
+    return .result()
+  }
+}
+
 // MARK: - Siri phrases
 //
 // iOS caps an app at 1,000 phrases, counting every name a \(\.$item) phrase can take (see
@@ -227,6 +256,15 @@ struct MusicaShortcuts: AppShortcutsProvider {
         "Find a song in \(.applicationName)",
         "Ask \(.applicationName) for a song",
         "\(.applicationName) request",
+      ])
+    AppShortcut(
+      intent: PlayMoodIntent(),
+      phrases: [
+        "Play \(\.$mood) music in \(.applicationName)",
+        "Play \(\.$mood) songs in \(.applicationName)",
+        "Play something \(\.$mood) in \(.applicationName)",
+        "Start a \(\.$mood) mix in \(.applicationName)",
+        "\(.applicationName) I'm feeling \(\.$mood)",
       ])
   }
 }

@@ -230,6 +230,21 @@ export const MIGRATIONS: string[] = [
     result TEXT NOT NULL CHECK (result IN ('found', 'none', 'error'))
   );
   `,
+  // Mood probabilities from the on-device analysis (src/ml/mood.ts); NULLs when the mood model
+  // couldn't run, so the track isn't retried on every pass.
+  `
+  CREATE TABLE track_mood (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    analyzed_at INTEGER NOT NULL,
+    happy REAL,
+    sad REAL,
+    relaxed REAL,
+    aggressive REAL,
+    party REAL,
+    dance REAL,
+    acoustic REAL
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

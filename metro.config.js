@@ -3,7 +3,7 @@ const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
 
-// On-device ML model (src/ml/analyzer.ts).
-config.resolver.assetExts.push('tflite');
+// On-device ML models (src/ml/analyzer.ts, src/ml/mood.ts).
+config.resolver.assetExts.push('tflite', 'bin');
 
 module.exports = config;

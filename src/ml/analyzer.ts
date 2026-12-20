@@ -10,6 +10,7 @@ import { MusicaMedia } from '../native/media';
 import { encode, EMB_IN, project } from './embedding';
 import { type GenreSuggestion, suggestGenres, topStyles } from './genres';
 import { melSpectrogram, N_MELS, PATCH, patches, SR } from './mel';
+import { moodAccumulator, type MoodHeads, type MoodScores, parseMoodHeads } from './mood';
 
 const N_STYLES = 400;
 /** Where in the song to listen (fractions of its length) and for how long. */
@@ -59,6 +60,24 @@ function getModel(): Promise<TfliteModel> {
   return model;
 }
 
+let moodHeads: Promise<MoodHeads | null> | null = null;
+/** The mood classifiers; null (moods are skipped) if they can't be loaded. */
+function getMoodHeads(): Promise<MoodHeads | null> {
+  if (!moodHeads) {
+    moodHeads = (async () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const asset = await Asset.fromModule(require('../../assets/models/mood-heads.bin')).downloadAsync();
+      if (!asset.localUri) throw new Error('mood model asset missing');
+      const bytes = await new File(asset.localUri).bytes();
+      return parseMoodHeads(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+    })().catch((e: unknown) => {
+      console.warn('Mood model unavailable', e);
+      return null;
+    });
+  }
+  return moodHeads;
+}
+
 export const analysisAvailable = () => !!MusicaMedia;
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -86,10 +105,12 @@ async function readFloats(uri: string): Promise<Float32Array> {
  */
 export async function analyzeTrack(
   t: Pick<TrackRow, 'filePath' | 'duration'>,
-): Promise<AnalysisResult & { suggestions: GenreSuggestion[] }> {
+): Promise<AnalysisResult & { suggestions: GenreSuggestion[]; mood: MoodScores | null }> {
   const media = MusicaMedia;
   if (!media) throw new Error('Analysis needs the latest app build');
   const net = await getModel();
+  const heads = await getMoodHeads();
+  const mood = heads ? moodAccumulator(heads) : null;
   const uri = absUri(t.filePath)!;
   const tmp = new File(Paths.cache, 'analysis.f32');
   const acts = new Float64Array(N_STYLES);
@@ -109,6 +130,7 @@ export async function analyzeTrack(
         const out = splitOutputs(await net.run([patch.buffer as ArrayBuffer]));
         for (let i = 0; i < N_STYLES; i++) acts[i] = acts[i]! + out.acts[i]!;
         for (let i = 0; i < EMB_IN; i++) emb[i] = emb[i]! + out.emb[i]!;
+        mood?.add(out.emb);
         count++;
         await tick();
       }
@@ -123,5 +145,6 @@ export async function analyzeTrack(
     embedding: encode(project(meanEmb)),
     styles: topStyles(meanActs, 10),
     suggestions: suggestGenres(meanActs),
+    mood: mood?.result() ?? null,
   };
 }

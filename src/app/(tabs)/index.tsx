@@ -8,12 +8,13 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { listAlbums, type AlbumRow } from '@/db/repos/library';
 import { useQuery } from '@/hooks/useQuery';
 import { useImport } from '@/import/queue';
-import { listCollections } from '@/playlists/collections';
+import { listCollections, listMoods } from '@/playlists/collections';
 import { fmtListening, hasWrapped, overview, periodRange, rangeFor } from '@/stats/stats';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
 import { openImportSheet } from '@/ui/actions';
 import { AlbumTile } from '@/ui/items';
+import { MoodRow } from '@/ui/MoodRow';
 import {
   EmptyState,
   IconButton,
@@ -51,6 +52,7 @@ export default function Home() {
   const pad = useBottomPad();
   const importing = useImport((s) => s.running);
   const { data: collections, loading } = useQuery((db) => listCollections(db));
+  const { data: moods } = useQuery((db) => listMoods(db));
   const { data: recentAlbums } = useQuery((db) =>
     listAlbums(db, 'addedAt').then((a) => a.slice(0, 12)),
   );
@@ -142,6 +144,8 @@ export default function Home() {
           </View>
         </PressableScale>
       )}
+
+      {!!moods?.length && <MoodRow moods={moods} />}
 
       {!!played?.length && (
         <>

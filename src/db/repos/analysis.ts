@@ -1,4 +1,5 @@
 import { decode } from '../../ml/embedding';
+import type { MoodScores } from '../../ml/mood';
 import type { Candidate } from '../../radio/radio';
 import type { Db } from '../types';
 import { mainGenres, meanStyles, suggestFromStyles } from '../../ml/genres';
@@ -12,6 +13,8 @@ export interface AnalysisResult {
   /** [labelIndex, score] for the strongest styles. */
   styles: [number, number][];
   error?: string;
+  /** Mood probabilities; null when the mood model couldn't run. Omitted for failed analyses. */
+  mood?: MoodScores | null;
 }
 
 export async function saveAnalysis(db: Db, trackId: number, r: AnalysisResult, now = Date.now()): Promise<void> {
@@ -21,17 +24,36 @@ export async function saveAnalysis(db: Db, trackId: number, r: AnalysisResult, n
        embedding = excluded.embedding, styles = excluded.styles, error = excluded.error`,
     [trackId, MODEL_ID, now, r.embedding, JSON.stringify(r.styles), r.error ?? null],
   );
+  if (r.mood !== undefined) await saveMood(db, trackId, r.mood, now);
+}
+
+export async function saveMood(db: Db, trackId: number, m: MoodScores | null, now = Date.now()): Promise<void> {
+  await db.run(
+    `INSERT OR REPLACE INTO track_mood (track_id, analyzed_at, happy, sad, relaxed, aggressive, party, dance, acoustic)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [trackId, now, m?.happy ?? null, m?.sad ?? null, m?.relaxed ?? null, m?.aggressive ?? null,
+      m?.party ?? null, m?.dance ?? null, m?.acoustic ?? null],
+  );
+}
+
+/** True when the track was analysed successfully before (only its mood may be missing). */
+export async function wasAnalyzed(db: Db, trackId: number): Promise<boolean> {
+  const row = await db.get<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM track_analysis WHERE track_id = ? AND model = ? AND error IS NULL',
+    [trackId, MODEL_ID],
+  );
+  return !!row?.n;
 }
 
 /**
- * Music tracks not yet analysed with the current model (spoken word is skipped). Tracks that
- * failed before `retryFailedBefore` are included again.
+ * Music tracks not yet analysed with the current model (spoken word is skipped), plus ones
+ * analysed before moods existed. Tracks that failed before `retryFailedBefore` are included again.
  */
 export async function unanalyzedIds(db: Db, limit = 100_000, retryFailedBefore = 0): Promise<number[]> {
   const rows = await db.all<{ id: number }>(
     `SELECT t.id FROM tracks t
      WHERE t.id NOT IN (SELECT track_id FROM track_analysis WHERE model = ?
-         AND (error IS NULL OR analyzed_at >= ?))
+         AND ((error IS NULL AND track_id IN (SELECT track_id FROM track_mood)) OR (error IS NOT NULL AND analyzed_at >= ?)))
        AND COALESCE(t.long_form, CASE WHEN t.duration >= ? THEN 1 ELSE 0 END) = 0
      ORDER BY t.added_at DESC LIMIT ?`,
     [MODEL_ID, retryFailedBefore, LONG_FORM_SECONDS, limit],
@@ -44,6 +66,7 @@ export async function analysisProgress(db: Db): Promise<{ done: number; failed: 
   const row = await db.get<{ done: number; failed: number; total: number }>(
     `SELECT
        (SELECT COUNT(*) FROM track_analysis a JOIN tracks t ON t.id = a.track_id
+         JOIN track_mood m ON m.track_id = a.track_id
          WHERE a.model = ? AND a.error IS NULL) AS done,
        (SELECT COUNT(*) FROM track_analysis a JOIN tracks t ON t.id = a.track_id
          WHERE a.model = ? AND a.error IS NOT NULL) AS failed,

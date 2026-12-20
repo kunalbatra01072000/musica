@@ -2,7 +2,15 @@ import { AppState } from 'react-native';
 import { create } from 'zustand';
 
 import { openDb } from '../db/client';
-import { addSuggestions, analysisProgress, autoApplyGenres, saveAnalysis, unanalyzedIds } from '../db/repos/analysis';
+import {
+  addSuggestions,
+  analysisProgress,
+  autoApplyGenres,
+  saveAnalysis,
+  saveMood,
+  unanalyzedIds,
+  wasAnalyzed,
+} from '../db/repos/analysis';
 import { getTracksByIds } from '../db/repos/library';
 import { getSetting, setSetting } from '../db/repos/settings';
 import { bumpLibrary } from '../store/library';
@@ -63,7 +71,7 @@ export async function setAutoGenres(on: boolean): Promise<void> {
 
 /**
  * Analyses every unanalysed track, one at a time, while the app is in the foreground.
- * etryFailed (a user-initiated start) also retries tracks that failed in earlier runs.
+ * `retryFailed` (a user-initiated start) also retries tracks that failed in earlier runs.
  */
 export function startAnalysis(retryFailed = false): void {
   if (!analysisAvailable() || loop) return;
@@ -90,10 +98,12 @@ export function startAnalysis(retryFailed = false): void {
         const [t] = await getTracksByIds(db, [id]);
         if (!t) break;
         useAnalysis.setState({ current: t.title });
+        // Analysed before moods existed: only the mood is new, genres were handled then.
+        const moodOnly = await wasAnalyzed(db, id);
         try {
           const r = await analyzeTrack(t);
           await saveAnalysis(db, id, r);
-          if (r.suggestions.length) {
+          if (!moodOnly && r.suggestions.length) {
             await addSuggestions(db, id, r.suggestions);
             if (useAnalysis.getState().autoGenres && (await autoApplyGenres(db, [id])))
               useAnalysis.setState((s) => ({ genresAdded: s.genresAdded + 1 }));
@@ -106,8 +116,10 @@ export function startAnalysis(retryFailed = false): void {
             toast(`Genre detection is unavailable: ${e.message}`, 'alert-circle');
             break;
           }
-          // Unreadable file or format: remember it so the queue moves on.
-          await saveAnalysis(db, id, { embedding: null, styles: [], error: String((e as Error)?.message ?? e) });
+          // Unreadable file or format: remember it so the queue moves on (keeping an earlier
+          // successful analysis when only its mood was missing).
+          if (moodOnly) await saveMood(db, id, null);
+          else await saveAnalysis(db, id, { embedding: null, styles: [], error: String((e as Error)?.message ?? e) });
         }
         void refreshAnalysisProgress();
         if (++sinceBump >= 5) {

@@ -10,6 +10,12 @@ differ by at most about 0.014.
   `src/ml/mel.ts`.
 - Outputs: 400 Discogs style activations (`src/ml/labels.ts`) and a 1280-d embedding.
 
+`mood-heads.bin` packs seven of the MTG's classification heads for Discogs-EffNet embeddings (`mood_happy`,
+`mood_sad`, `mood_relaxed`, `mood_aggressive`, `mood_party`, `danceability`, `mood_acoustic`, all `-discogs-effnet-1`).
+Each one is a 1280→100 ReLU layer and a 2-way softmax. The first layer is stored as int8 with one scale per hidden
+unit. On real songs the per-song averages differ from ONNX Runtime by at most 0.0006. `src/ml/mood.ts` runs them in
+JS on each audio patch. Re-create it with `python scripts/pack_mood_heads.py <folder with the downloaded heads>`.
+
 License: the MTG publishes its models under **Creative Commons BY-NC-SA 4.0**. They're for non-commercial use only,
 with attribution. musica is a personal, non-commercial app.
 

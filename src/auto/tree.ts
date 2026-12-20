@@ -12,7 +12,8 @@ import {
 } from '../db/repos/library';
 import { getPlaylist, listPlaylists, playlistTracks } from '../db/repos/playlists';
 import type { Db } from '../db/types';
-import { collectionFromKey, collectionTracks, listCollections } from '../playlists/collections';
+import { moodFromText } from '../mood/moods';
+import { collectionFromKey, collectionTracks, listCollections, listMoods } from '../playlists/collections';
 
 /** Item shape consumed by modules/musica-auto (Items.kt). */
 export interface AutoItem {
@@ -108,6 +109,7 @@ export async function childrenOf(db: Db, parentId: string, now = Date.now()): Pr
       const count = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tracks'))?.n ?? 0;
       if (!count) return [];
       const cols = await listCollections(db, now);
+      const moods = await listMoods(db, now);
       const added = (await listAlbums(db, 'addedAt')).slice(0, 12);
       return [
         {
@@ -118,6 +120,17 @@ export async function childrenOf(db: Db, parentId: string, now = Date.now()): Pr
           playable: true,
           type: 'playlist',
         },
+        ...moods.map<AutoItem>((c) => ({
+          id: `col:${c.key}`,
+          title: c.title,
+          subtitle: `${c.subtitle} · ${c.count}`,
+          artwork: c.covers[0] ?? null,
+          browsable: true,
+          playable: true,
+          type: 'playlist',
+          group: 'Moods',
+          childStyle: 'list',
+        })),
         ...cols.map<AutoItem>((c) => ({
           id: `col:${c.key}`,
           title: c.title,
@@ -275,10 +288,13 @@ export async function resolveSiri(
       ? { tracks: album, index, shuffle: false, context: t.album ?? t.title }
       : { tracks: [t], index: 0, shuffle: false, context: t.title };
   }
-  return resolvePlay(db, id);
+  return resolvePlay(db, id).then((p) => (p && id.startsWith('col:mood-') ? { ...p, shuffle: true } : p));
 }
 
-/** Voice search ("play X"): exact album/artist, else matching songs; empty query → shuffle all. */
+/**
+ * Voice search ("play X"): exact album/artist/song, then a mood ("something happy", "sad songs"),
+ * else matching songs; empty query → shuffle all.
+ */
 export async function resolveVoice(db: Db, query: string): Promise<PlayRequest | null> {
   const q = query.trim();
   if (!q) return resolvePlay(db, 'shuffle');
@@ -286,6 +302,13 @@ export async function resolveVoice(db: Db, query: string): Promise<PlayRequest |
   const same = (s: string) => s.toLowerCase() === q.toLowerCase();
   if (r.albums[0] && same(r.albums[0].title)) return resolvePlay(db, `album:${r.albums[0].id}`);
   if (r.artists[0] && same(r.artists[0].name)) return resolvePlay(db, `artist:${r.artists[0].id}`);
+  const exact = r.tracks.findIndex((t) => same(t.title));
+  if (exact >= 0) return { tracks: r.tracks, index: exact, shuffle: false, context: `“${q}”` };
+  const mood = moodFromText(q, true);
+  if (mood) {
+    const p = await resolvePlay(db, `col:mood-${mood.id}`);
+    if (p) return { ...p, shuffle: true };
+  }
   if (r.tracks.length) return { tracks: r.tracks, index: 0, shuffle: false, context: `“${q}”` };
   if (r.albums[0]) return resolvePlay(db, `album:${r.albums[0].id}`);
   if (r.artists[0]) return resolvePlay(db, `artist:${r.artists[0].id}`);

@@ -9,6 +9,7 @@ import {
   pendingSuggestions,
   redetectGenres,
   saveAnalysis,
+  saveMood,
   unanalyzedIds,
 } from '../db/repos/analysis';
 import { insertTrack, LONG_FORM_SECONDS, setTrackGenres, trackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
@@ -148,6 +149,10 @@ describe('analysis store', () => {
     expect((await unanalyzedIds(db)).sort()).toEqual([a, b]);
 
     await saveAnalysis(db, a, { embedding: encode(normalize(Float32Array.of(1, 0))), styles: [[3, 0.9]] });
+    // Analysed before moods existed: queued again (for its mood only).
+    expect((await unanalyzedIds(db)).sort()).toEqual([a, b]);
+    expect(await analysisProgress(db)).toEqual({ done: 0, failed: 0, total: 2 });
+    await saveMood(db, a, null);
     expect(await unanalyzedIds(db)).toEqual([b]);
     await saveAnalysis(db, b, { embedding: null, styles: [], error: 'unreadable' }, 1000);
     expect(await unanalyzedIds(db)).toEqual([]);

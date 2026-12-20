@@ -29,6 +29,7 @@ export default function Siri() {
     'Shuffle musica',
     `Play ${names?.artist ?? 'Coldplay'} in musica`,
     ...(names?.playlist ? [`Start ${names.playlist} in musica`] : []),
+    'Play something happy in musica',
     'Search musica',
   ];
 

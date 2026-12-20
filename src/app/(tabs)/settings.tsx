@@ -151,7 +151,7 @@ function SmartSection() {
       <Row
         icon="pricetags"
         color="#12A594"
-        title="Detect genres"
+        title="Genres & moods"
         value={analysis}
         onPress={() => router.push('/suggestions')}
       />
@@ -397,7 +397,7 @@ export default function Settings() {
         </Txt>
         <SmartSection />
         <Txt variant="subhead" tone="tertiary" style={styles.note}>
-          Your music is analysed on this phone to suggest genres, power radios and smart shuffle.
+          Your music is analysed on this phone to find genres and moods, and to power radios and smart shuffle.
         </Txt>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>

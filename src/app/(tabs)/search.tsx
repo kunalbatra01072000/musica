@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
@@ -14,13 +15,23 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { listGenres, search, type SearchResults } from '@/db/repos/library';
 import { useQuery } from '@/hooks/useQuery';
+import { type Mood, moodFromText, MOODS } from '@/mood/moods';
+import { playMood } from '@/mood/play';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type as typeScale } from '@/theme/tokens';
 import { openAlbumActions, openTrackActions } from '@/ui/actions';
 import { AlbumTile, GenreTile, ListRow, TrackItem } from '@/ui/items';
-import { Artwork, EmptyState, plural, SectionHeader } from '@/ui/primitives';
+import {
+  Artwork,
+  Chip,
+  EmptyState,
+  plural,
+  PressableScale,
+  SectionHeader,
+  Txt,
+} from '@/ui/primitives';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 
 export default function Search() {
@@ -49,6 +60,7 @@ export default function Search() {
       results.artists.length ||
       results.genres.length);
   const tileW = (width - layout.gutter * 2 - space.md) / 2;
+  const mood = debounced.trim() ? moodFromText(debounced) : null;
 
   return (
     <View style={{ flex: 1 }}>
@@ -80,22 +92,40 @@ export default function Search() {
         contentContainerStyle={{ paddingBottom: pad }}
       >
         {!debounced.trim() ? (
-          genres?.length ? (
-            <>
-              <SectionHeader title="Browse" />
-              <View style={styles.grid}>
-                {genres.map((g) => (
-                  <GenreTile
-                    key={g.id}
-                    name={g.name}
-                    width={tileW}
-                    onPress={() => router.push(`/genre/${g.id}`)}
-                  />
-                ))}
-              </View>
-            </>
-          ) : null
-        ) : !results ? null : !hasResults ? (
+          <>
+            <SectionHeader title="Moods" />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.sm }}
+            >
+              {MOODS.map((m) => (
+                <Chip
+                  key={m.id}
+                  label={m.title}
+                  icon={m.icon}
+                  onPress={() => router.push(`/collection/${encodeURIComponent(`mood-${m.id}`)}`)}
+                />
+              ))}
+            </ScrollView>
+            {genres?.length ? (
+              <>
+                <SectionHeader title="Browse" />
+                <View style={styles.grid}>
+                  {genres.map((g) => (
+                    <GenreTile
+                      key={g.id}
+                      name={g.name}
+                      width={tileW}
+                      onPress={() => router.push(`/genre/${g.id}`)}
+                    />
+                  ))}
+                </View>
+              </>
+            ) : null}
+          </>
+        ) : !results ? null : !hasResults && !mood ? (
           <EmptyState
             icon="search"
             title={`No results for “${debounced.trim()}”`}
@@ -103,6 +133,7 @@ export default function Search() {
           />
         ) : (
           <Animated.View entering={FadeIn.duration(150)}>
+            {mood && <MoodBanner mood={mood} />}
             {results.tracks.length > 0 && (
               <>
                 <SectionHeader title="Songs" />
@@ -181,7 +212,62 @@ export default function Search() {
   );
 }
 
+/** "sad", "workout", "chill"?: a mix of your songs for that mood. */
+function MoodBanner({ mood }: { mood: Mood }) {
+  return (
+    <PressableScale
+      style={styles.mood}
+      onPress={() => router.push(`/collection/${encodeURIComponent(`mood-${mood.id}`)}`)}
+    >
+      <LinearGradient
+        colors={mood.colors}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.moodInner}
+      >
+        <Ionicons name={mood.icon} size={26} color="#fff" />
+        <View style={{ flex: 1 }}>
+          <Txt variant="headline" tone="white">
+            {mood.title}
+          </Txt>
+          <Txt variant="subhead" tone="white" style={{ opacity: 0.85 }}>
+            Songs from your library for this mood
+          </Txt>
+        </View>
+        <Pressable
+          onPress={() => {
+            Keyboard.dismiss();
+            void playMood(mood);
+          }}
+          hitSlop={8}
+          style={styles.moodPlay}
+          accessibilityRole="button"
+          accessibilityLabel={`Play ${mood.title}`}
+        >
+          <Ionicons name="play" size={18} color="#fff" style={{ marginLeft: 2 }} />
+        </Pressable>
+      </LinearGradient>
+    </PressableScale>
+  );
+}
+
 const styles = StyleSheet.create({
+  mood: { marginHorizontal: layout.gutter, marginTop: space.md },
+  moodInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.lg,
+    borderRadius: radius.xl,
+  },
+  moodPlay: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   box: {
     flexDirection: 'row',
     alignItems: 'center',
