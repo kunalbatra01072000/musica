@@ -16,6 +16,7 @@ import { absUri, deleteQuietly, uuid } from '../lib/paths';
 import { MusicaStudio } from '../native/studio';
 import { removeQueuedRecording, replaceQueuedRecording } from '../player/engine';
 import { bumpLibrary } from '../store/library';
+import { measureTakeDelay } from './align';
 import { preparedAsset } from './prepare';
 
 export const RECORDINGS_DIR = 'recordings';
@@ -116,15 +117,21 @@ export async function remixRecording(
   if (r.trackId === null) throw new Error('The song is no longer in your library');
   const asset = await preparedAsset(r.trackId);
   if (!asset) throw new Error('Prepare the song for karaoke again to re-mix');
+  // Speaker takes are lined up with the song the mic picked up (older ones were saved with the
+  // reported delay, which left the music doubled).
+  const measured = r.onSpeaker
+    ? await measureTakeDelay(absUri(r.voicePath)!, absUri(asset.instrumentalPath)!, r.songStart)
+    : null;
+  const latencyMs = measured ?? r.latencyMs;
   const { rel, duration } = await renderMix(
     asset,
     r.voicePath,
     mix,
     r.songStart,
-    r.latencyMs + nudgeMs,
+    latencyMs + nudgeMs,
   );
   const old = r.mixPath;
-  await updateRecording(db, id, { mix, nudgeMs, mixPath: rel, duration });
+  await updateRecording(db, id, { mix, nudgeMs, mixPath: rel, duration, latencyMs });
   const fresh = await getRecording(db, id);
   if (fresh) await replaceQueuedRecording(recordingAsTrack(fresh));
   if (old) deleteQuietly(old);

@@ -105,9 +105,7 @@ export async function deleteStudioAsset(db: Db, trackId: number): Promise<void> 
 }
 
 /** Prepared songs, newest first, with their titles (for Settings → Studio). */
-export async function listStudioAssets(
-  db: Db,
-): Promise<
+export async function listStudioAssets(db: Db): Promise<
   {
     trackId: number;
     title: string;
@@ -131,12 +129,17 @@ export async function listStudioAssets(
 /** Prepared songs whose words haven't been timed yet (prepared in the background or before a speech model). */
 export async function untimedStudioAssets(db: Db): Promise<number[]> {
   return (
-    await db.all<{ id: number }>('SELECT track_id AS id FROM studio_assets WHERE words IS NULL ORDER BY prepared_at')
+    await db.all<{ id: number }>(
+      'SELECT track_id AS id FROM studio_assets WHERE words IS NULL ORDER BY prepared_at',
+    )
   ).map((r) => r.id);
 }
 
 export async function setStudioWords(db: Db, trackId: number, words: TimedWord[]): Promise<void> {
-  await db.run('UPDATE studio_assets SET words = ? WHERE track_id = ?', [JSON.stringify(words), trackId]);
+  await db.run('UPDATE studio_assets SET words = ? WHERE track_id = ?', [
+    JSON.stringify(words),
+    trackId,
+  ]);
 }
 
 export async function preparedTrackIds(db: Db): Promise<Set<number>> {
@@ -243,7 +246,12 @@ export async function addRecording(
 export async function updateRecording(
   db: Db,
   id: number,
-  patch: Partial<Pick<Recording, 'title' | 'mixPath' | 'mix' | 'nudgeMs' | 'duration' | 'ownArtwork'>>,
+  patch: Partial<
+    Pick<
+      Recording,
+      'title' | 'mixPath' | 'mix' | 'nudgeMs' | 'duration' | 'ownArtwork' | 'latencyMs'
+    >
+  >,
 ): Promise<void> {
   const sets: string[] = [];
   const params: (string | number | null)[] = [];
@@ -252,7 +260,9 @@ export async function updateRecording(
   if (patch.mix !== undefined) sets.push('mix = ?') && params.push(JSON.stringify(patch.mix));
   if (patch.nudgeMs !== undefined) sets.push('nudge_ms = ?') && params.push(patch.nudgeMs);
   if (patch.duration !== undefined) sets.push('duration = ?') && params.push(patch.duration);
-  if (patch.ownArtwork !== undefined) sets.push('artwork_path = ?') && params.push(patch.ownArtwork);
+  if (patch.latencyMs !== undefined) sets.push('latency_ms = ?') && params.push(patch.latencyMs);
+  if (patch.ownArtwork !== undefined)
+    sets.push('artwork_path = ?') && params.push(patch.ownArtwork);
   if (!sets.length) return;
   await db.run(`UPDATE recordings SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
 }

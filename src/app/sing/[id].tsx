@@ -41,6 +41,7 @@ import {
   startAtLine,
   wholeSong,
 } from '@/studio/section';
+import { measureTakeDelay } from '@/studio/align';
 import { KaraokeLyrics } from '@/studio/ui/KaraokeLyrics';
 import { LinesSheet } from '@/studio/ui/LinesSheet';
 import { MixSheet } from '@/studio/ui/MixSheet';
@@ -116,12 +117,14 @@ export default function Sing() {
   // Recording over the phone speaker: the mic hears the song, so the guide singer is kept out.
   const speakerTake = useRef(false);
   const mixRef = useRef<StudioMixSettings | null>(null);
+  const instrumentalRef = useRef<string | null>(null);
   const loaded = useRef(false);
   const mounted = useRef(true);
 
   const mix: StudioMixSettings | null = prefs ? { ...prefs, key } : null;
   useEffect(() => {
     mixRef.current = mix;
+    instrumentalRef.current = (asset && absUri(asset.instrumentalPath)) ?? null;
   });
 
   /** What the phone plays: no guide vocal while a take is recorded on the speaker. */
@@ -130,38 +133,48 @@ export default function Sing() {
 
   // ---------- Load / prepare ----------
 
-  const start = useCallback(async (t: TrackRow, a: StudioAsset) => {
-    const studio = MusicaStudio!;
-    await pausePlayer();
-    const perm = await requestRecordingPermissionsAsync().catch(() => null);
-    setMicOk(!!perm?.granted);
-    const p = await loadSingPrefs();
-    const r = await studio.load(absUri(a.instrumentalPath)!, absUri(a.vocalsPath)!);
-    // Closed while loading: the cleanup below ran before there was anything to unload.
-    if (!mounted.current) {
-      studio.unload();
-      return;
-    }
-    loaded.current = true;
-    studio.setMix({ ...p, key: 0 });
-    studio.setMonitor(p.monitor);
-    setPrefs(p);
-    setDuration(r.duration);
-    setRoute(studio.route());
-    const lyr = await getLyrics(await openDb(), t.id);
-    const parsed = lyr ? parseLyrics(lyr.content) : null;
-    const lyricLines = parsed?.synced
-      ? parsed.lines
-      : parsed?.text
-        ? parsed.text.split('\n').map((text) => ({ time: 0, text }))
-        : null;
-    const kl = karaokeLines(lyricLines, a.words, r.duration);
-    setLines(kl);
-    setSection(defaultSection(kl, r.duration));
-    scorer.current = new ScoreKeeper(a.melody, kl);
-    useLive.setState({ position: 0, playing: false, pitch: 0, level: 0, onPitch: null, score: 0 });
-    setPhase('ready');
-  }, [setSection]);
+  const start = useCallback(
+    async (t: TrackRow, a: StudioAsset) => {
+      const studio = MusicaStudio!;
+      await pausePlayer();
+      const perm = await requestRecordingPermissionsAsync().catch(() => null);
+      setMicOk(!!perm?.granted);
+      const p = await loadSingPrefs();
+      const r = await studio.load(absUri(a.instrumentalPath)!, absUri(a.vocalsPath)!);
+      // Closed while loading: the cleanup below ran before there was anything to unload.
+      if (!mounted.current) {
+        studio.unload();
+        return;
+      }
+      loaded.current = true;
+      studio.setMix({ ...p, key: 0 });
+      studio.setMonitor(p.monitor);
+      setPrefs(p);
+      setDuration(r.duration);
+      setRoute(studio.route());
+      const lyr = await getLyrics(await openDb(), t.id);
+      const parsed = lyr ? parseLyrics(lyr.content) : null;
+      const lyricLines = parsed?.synced
+        ? parsed.lines
+        : parsed?.text
+          ? parsed.text.split('\n').map((text) => ({ time: 0, text }))
+          : null;
+      const kl = karaokeLines(lyricLines, a.words, r.duration);
+      setLines(kl);
+      setSection(defaultSection(kl, r.duration));
+      scorer.current = new ScoreKeeper(a.melody, kl);
+      useLive.setState({
+        position: 0,
+        playing: false,
+        pitch: 0,
+        level: 0,
+        onPitch: null,
+        score: 0,
+      });
+      setPhase('ready');
+    },
+    [setSection],
+  );
 
   useEffect(() => {
     let alive = true;
@@ -396,7 +409,13 @@ export default function Sing() {
             ]
           : []),
         ...(lines.length
-          ? [{ label: 'Choose lines…', icon: 'list-outline' as const, onPress: () => setLinesOpen(true) }]
+          ? [
+              {
+                label: 'Choose lines…',
+                icon: 'list-outline' as const,
+                onPress: () => setLinesOpen(true),
+              },
+            ]
           : []),
       ],
     });
@@ -424,10 +443,15 @@ export default function Sing() {
         toast('Too short to keep', 'mic-off');
         return;
       }
+      // On the speaker the mic also caught the song, which shows the take's real delay.
+      const measured =
+        wasOnSpeaker && instrumentalRef.current
+          ? await measureTakeDelay(path, instrumentalRef.current, r.songStart)
+          : null;
       setPending({
         path,
         songStart: r.songStart,
-        latencyMs: r.latencyMs,
+        latencyMs: measured ?? r.latencyMs,
         onSpeaker: wasOnSpeaker,
         score: scorer.current?.score ?? 0,
         lineScores: scorer.current?.lineScores() ?? [],

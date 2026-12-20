@@ -12,6 +12,7 @@ import {
 import type { Db } from '../db/types';
 import { hzToMidi, karaokeLines, lineAt, melodyFromPitch } from '../studio/melody';
 import { noteAt, pitchCredit, pitchDistance, ScoreKeeper, stars } from '../studio/scoring';
+import { bestLag, onsetEnvelope } from '../studio/align';
 import { defaultSection, endAtLine, startAtLine } from '../studio/section';
 import { testDb } from './fixtures/db';
 
@@ -192,6 +193,36 @@ describe('scoring', () => {
     expect(k.add(0.5, midiToHz(62), 0)).toBe(true); // two semitones sharp: partial credit
     expect(k.add(1.2, midiToHz(60), 0)).toBe(true); // still on the previous note, just after it ended
     expect(k.add(1.6, midiToHz(60), 0)).toBe(false); // too late now
+  });
+});
+
+describe('take alignment', () => {
+  // Deterministic noise so the test is stable.
+  let seed = 7;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  /** 20 s at 16 kHz of decaying noise bursts at irregular times (a stand-in for drums). */
+  const song = () => {
+    const x = new Float32Array(16000 * 20);
+    for (let t = 0.1; t < 19.5; t += 0.18 + Math.abs(rand()) * 0.35) {
+      const at = Math.round(t * 16000);
+      for (let i = 0; i < 1600; i++) x[at + i] = x[at + i]! + rand() * Math.exp(-i / 300);
+    }
+    return x;
+  };
+
+  it('finds how late the song the mic picked up is', () => {
+    const ref = song();
+    const delay = Math.round(0.25 * 16000);
+    const voice = new Float32Array(ref.length);
+    for (let i = 0; i < ref.length; i++) voice[i] = 0.3 * (ref[i - delay] ?? 0) + 0.02 * rand();
+    const lag = bestLag(onsetEnvelope(ref), onsetEnvelope(voice))!;
+    expect(Math.abs(lag.ms - 250)).toBeLessThanOrEqual(5);
+    expect(lag.ratio).toBeGreaterThan(1.6);
+  });
+
+  it('has no confident answer when nothing leaked', () => {
+    const lag = bestLag(onsetEnvelope(song()), onsetEnvelope(song()))!;
+    expect(lag.corr < 0.08 || lag.ratio < 1.6).toBe(true);
   });
 });
 

@@ -4,7 +4,7 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Status:** ✅ fixed and checked on a device · 🔧 fixed in code, not yet on the device (waiting for a build) · 🧪 fixed and built, needs a retest on the iPhone · ❌ dropped / won't do · ⏳ open
 
-**Waiting for the next iOS build:** `50c1574` (Here All Night), `b42595e` (key ±12). The GitHub Actions minutes ran out on 2026-12-21; they come back with the next billing month.
+**Waiting for the next iOS build:** `50c1574` (Here All Night), `b42595e` (key ±12), take alignment (R4.4). The GitHub Actions minutes ran out on 2026-12-21; they come back with the next billing month.
 
 ## 2026-12-21 · Round 4 (iPhone build from `295f130`)
 
@@ -12,6 +12,7 @@ Every review shared while testing musica, with what was done about it. Newest fi
 |---|---|---|---|
 | R4.1 | Key can only be lowered/raised by 6 semitones; should be 12 | 🔧 | Range is now −12…+12 on both platforms; iOS's native pitch shifter had its own ±6 cap (`b42595e`). |
 | R4.2 | "Here All Night" shows an error toast on Sing ("The operation couldn't be completed. (Foundation…"); other songs work | 🔧 | The MP3's last frame is cut short (common in downloaded files). iOS's reader fails on that frame without an error, and prep discarded the whole song. Both iOS decoders now treat it as the end of the song once ≥90% is read; a truly broken file says it may be damaged (`50c1574`). |
+| R4.4 | In recordings the music seems to play twice, with a gap between the two | 🔧 | Measured on the latest take ("I Knew You Were Trouble", sung on the speaker): the music the mic picked up arrives 250 ms late, but only the 118 ms that iOS reports was removed, so the mix had the backing track at 0 ms and the leaked copy at ~135 ms (and the voice ~135 ms late too). musica now measures each speaker take's real delay from the leaked music (onset matching on the first 40 s) and lines it up; re-mixing an older speaker take re-measures it. Headphone takes keep the reported delay. |
 | R4.3 | Curious: how long would karaoke prep take on the PC vs the iPhone? | — | Measured: iPhone 13 ~7 min for a 4:13 song (separation ~6¼ min + word timing); this laptop ~2.4 min of separation at full speed (it has the RAM for the faster mode), ~5.4 min with the phone's memory-safe settings. |
 
 ## 2026-12-20 · Round 3 (karaoke sections, remix)
