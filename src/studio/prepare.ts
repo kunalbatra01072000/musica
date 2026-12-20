@@ -12,7 +12,7 @@ import {
   type StudioAsset,
 } from '../db/repos/studio';
 import { absUri } from '../lib/paths';
-import { installedModel, transcribeWords } from '../lyrics/generate';
+import { autoTranscribing, cancelGeneration, installedModel, transcribeWords } from '../lyrics/generate';
 import { MusicaStudio } from '../native/studio';
 import { bumpLibrary } from '../store/library';
 import { melodyFromPitch } from './melody';
@@ -68,6 +68,8 @@ export async function prepareSong(t: TrackRow): Promise<StudioAsset> {
   if (!studio) throw new Error('Install the latest musica build to use Studio');
   if (!studioModelInstalled()) throw new Error('The Studio model isn’t downloaded');
   if (usePrepare.getState().trackId !== null) throw new Error('Another song is being prepared');
+  // Two big models at once can run the phone out of memory; background lyrics resume afterwards.
+  if (autoTranscribing()) cancelGeneration();
   cancelled = false;
   const set = (stage: PrepareStage, progress: number) =>
     usePrepare.setState({ trackId: t.id, stage, progress });
