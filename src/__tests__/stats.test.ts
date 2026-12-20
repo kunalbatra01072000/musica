@@ -205,6 +205,7 @@ describe('listening stats', () => {
 
   it('formats listening time', () => {
     expect(fmtListening(59 * 60)).toBe('59 min');
+    expect(fmtListening(40)).toBe('40 s');
     expect(fmtListening(3 * 3600 + 5 * 60)).toBe('3 h 5 min');
     expect(fmtListening(150 * 3600)).toBe('150 h');
   });

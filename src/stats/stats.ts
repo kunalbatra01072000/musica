@@ -463,8 +463,9 @@ export function persona(hours: number[]): Persona | null {
   return { title: best.title, subtitle: best.subtitle, icon: best.icon };
 }
 
-/** "12 h 5 min", "48 min", "1,204 h". */
+/** "12 h 5 min", "48 min", "1,204 h"; under a minute, "40 s". */
 export function fmtListening(seconds: number): string {
+  if (seconds > 0 && seconds < 60) return `${Math.round(seconds)} s`;
   const mins = Math.round(seconds / 60);
   if (mins < 60) return `${mins} min`;
   const h = Math.floor(mins / 60);
