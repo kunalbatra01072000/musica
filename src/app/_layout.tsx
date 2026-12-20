@@ -90,7 +90,7 @@ function Shell() {
       useImport.subscribe((s, prev) => {
         if (prev.running && !s.running && s.added) {
           void analyzeNewTracks().catch(() => {});
-          void autoLyricsForNewTracks().catch(() => {});
+          void autoLyricsForNewTracks(true).catch(() => {});
         }
       }),
     [],

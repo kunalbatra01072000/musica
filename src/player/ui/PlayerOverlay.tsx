@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
@@ -24,6 +24,7 @@ import { absUri } from '../../lib/paths';
 import { useTheme } from '../../theme/ThemeProvider';
 import { layout, motion, radius, space } from '../../theme/tokens';
 import { goToArtist, openTrackActions, toggleFavorite } from '../../ui/actions';
+import { useAutoLyrics } from '../../lyrics/auto';
 import { Artwork, Glass, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
 import { cycleRepeat, next, previous, togglePlay, toggleShuffle } from '../engine';
 import { LyricsPanel } from './LyricsPanel';
@@ -43,6 +44,8 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   const track = useCurrentTrack();
   const playing = usePlayer((s) => s.playing);
   const context = usePlayer((s) => s.context);
+  // Lyrics for every song is writing this song's lyrics right now.
+  const writingLyrics = useAutoLyrics((s) => s.currentId !== null && s.currentId === track?.id);
   const { height, width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
@@ -349,12 +352,19 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
           <Transport longForm={longForm} />
           <View style={styles.bottomRow}>
             {longForm && <SpeedButton />}
-            <IconButton
-              name={shown === 'lyrics' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
-              label="Lyrics"
-              color="#fff"
-              onPress={() => setPanel(shown === 'lyrics' ? 'art' : 'lyrics')}
-            />
+            <View>
+              <IconButton
+                name={shown === 'lyrics' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
+                label={writingLyrics ? 'Lyrics, being written' : 'Lyrics'}
+                color="#fff"
+                onPress={() => setPanel(shown === 'lyrics' ? 'art' : 'lyrics')}
+              />
+              {writingLyrics && (
+                <View pointerEvents="none" style={styles.lyricsBadge}>
+                  <ActivityIndicator size="small" color="#fff" style={{ transform: [{ scale: 0.6 }] }} />
+                </View>
+              )}
+            </View>
             {longForm && chapter.count > 0 && (
               <IconButton
                 name={shown === 'chapters' ? 'bookmarks' : 'bookmarks-outline'}
@@ -538,6 +548,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   bottomRow: { flexDirection: 'row', justifyContent: 'space-around', marginTop: space.xs },
+  lyricsBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   badge: {
     position: 'absolute',
     right: 6,

@@ -6,8 +6,9 @@ import { getTracksByIds, LONG_FORM_SECONDS } from '../db/repos/library';
 import { lyricsProgress, nextLyricsCandidate, recordLyricsAttempt } from '../db/repos/lyrics';
 import { getSetting, setSetting } from '../db/repos/settings';
 import { useAnalysis } from '../ml/queue';
+import { currentTrack, usePlayer } from '../player/store';
 import { bumpLibrary } from '../store/library';
-import { toast } from '../store/toast';
+import { toast, useToast } from '../store/toast';
 import {
   autoTranscribing,
   cancelGeneration,
@@ -30,6 +31,9 @@ interface AutoLyricsState {
   none: number;
   left: number;
   current: string | null;
+  /** The song being transcribed and how far along it is (0..1), for the lyrics view. */
+  currentId: number | null;
+  progress: number;
 }
 
 export const useAutoLyrics = create<AutoLyricsState>(() => ({
@@ -39,10 +43,14 @@ export const useAutoLyrics = create<AutoLyricsState>(() => ({
   none: 0,
   left: 0,
   current: null,
+  currentId: null,
+  progress: 0,
 }));
 
 let loop: Promise<void> | null = null;
 let stopRequested = false;
+/** Songs given lyrics since new songs were announced; reported when the queue empties. */
+let announced: { added: number } | null = null;
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -84,14 +92,27 @@ export function startAutoLyrics(retryErrors = false): void {
           await wait(3000);
           continue;
         }
-        const id = await nextLyricsCandidate(db, LONG_FORM_SECONDS, retryBefore);
+        const playing = currentTrack(usePlayer.getState())?.id;
+        const id = await nextLyricsCandidate(db, LONG_FORM_SECONDS, retryBefore, playing);
         if (id === null) break;
         const [t] = await getTracksByIds(db, [id]);
         if (!t) break;
-        useAutoLyrics.setState({ current: t.title });
+        useAutoLyrics.setState({ current: t.title, currentId: id, progress: 0 });
         try {
-          const lines = await transcribeTrack(t, undefined, 'auto');
+          let shown = 0;
+          const lines = await transcribeTrack(
+            t,
+            (f) => {
+              // Whisper reports every percent; a few steps are enough for the UI.
+              if (f - shown >= 0.02 || f >= 1) {
+                shown = f;
+                useAutoLyrics.setState({ progress: f });
+              }
+            },
+            'auto',
+          );
           await recordLyricsAttempt(db, id, lines ? 'found' : 'none');
+          if (lines && announced) announced.added++;
         } catch (e) {
           // A song you asked for took over: this one is tried again next.
           if (e instanceof TranscribeCancelled) continue;
@@ -100,20 +121,42 @@ export function startAutoLyrics(retryErrors = false): void {
             break;
           }
           await recordLyricsAttempt(db, id, 'error');
+        } finally {
+          useAutoLyrics.setState({ currentId: null, progress: 0 });
         }
         useAutoLyrics.setState(await lyricsProgress(db, LONG_FORM_SECONDS));
         bumpLibrary();
       }
     } finally {
       loop = null;
-      useAutoLyrics.setState({ running: false, current: null });
+      useAutoLyrics.setState({ running: false, current: null, currentId: null, progress: 0 });
       void refreshAutoLyrics();
+      const done = announced;
+      announced = null;
+      if (done?.added && !stopRequested)
+        toast(`Lyrics added to ${done.added} song${done.added > 1 ? 's' : ''}`, 'musical-notes');
     }
   })();
 }
 
-/** After imports and at launch: keeps going when it's on. */
-export async function autoLyricsForNewTracks(): Promise<void> {
+/**
+ * After imports and at launch: keeps going when it's on. After an import (`announce`), says that
+ * lyrics are being written, and how many were added once the queue is done.
+ */
+export async function autoLyricsForNewTracks(announce = false): Promise<void> {
   await refreshAutoLyrics();
-  if (useAutoLyrics.getState().enabled) startAutoLyrics();
+  const s = useAutoLyrics.getState();
+  if (!s.enabled || !generatorAvailable() || !installedModel()) return;
+  if (announce && s.left) {
+    announced ??= { added: 0 };
+    // After the import's own "Added …" toast.
+    setTimeout(() => {
+      if (useToast.getState().toast) return;
+      toast(
+        `Writing lyrics for ${s.left} song${s.left > 1 ? 's' : ''} in the background`,
+        'sparkles-outline',
+      );
+    }, 3000);
+  }
+  startAutoLyrics();
 }

@@ -1,13 +1,14 @@
 import { type ComponentRef, useEffect, useMemo, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import type { TrackRow } from '../../db/repos/library';
-import { getLyrics } from '../../db/repos/lyrics';
+import { LONG_FORM_SECONDS, type TrackRow } from '../../db/repos/library';
+import { awaitingAutoLyrics, getLyrics } from '../../db/repos/lyrics';
 import { useQuery } from '../../hooks/useQuery';
 import { attachLyrics } from '../../import/sources';
+import { useAutoLyrics } from '../../lyrics/auto';
 import { generateLyricsFlow } from '../../lyrics/generateFlow';
 import { activeLineIndex, type LyricLine, parseLyrics } from '../../lyrics/lrc';
-import { space } from '../../theme/tokens';
+import { radius, space } from '../../theme/tokens';
 import { Button, IconButton, Txt } from '../../ui/primitives';
 import { seek } from '../engine';
 import { usePlayer } from '../store';
@@ -16,15 +17,46 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
   const trackId = track.id;
   const { data, loading } = useQuery((db) => getLyrics(db, trackId), [trackId]);
   const parsed = useMemo(() => (data ? parseLyrics(data.content) : null), [data]);
+  // Lyrics for every song: this song is being written now, or will be soon.
+  const writing = useAutoLyrics((s) => (s.currentId === trackId ? s.progress : null));
+  const autoOn = useAutoLyrics((s) => s.enabled);
+  const { data: waiting } = useQuery(
+    (db) => (autoOn ? awaitingAutoLyrics(db, trackId, LONG_FORM_SECONDS) : Promise.resolve(false)),
+    [trackId, autoOn],
+  );
   if (loading) return <View style={{ flex: 1 }} />;
   if (!parsed || (!parsed.synced && !parsed.text)) {
+    if (writing !== null)
+      return (
+        <View style={styles.empty} accessibilityLiveRegion="polite">
+          <Txt variant="headline" tone="white">
+            Writing lyrics…
+          </Txt>
+          <View style={styles.bar}>
+            <View style={[styles.fill, { width: `${Math.max(4, writing * 100)}%` }]} />
+          </View>
+          <Txt variant="subhead" tone="white" style={styles.note}>
+            musica is listening to this song · {Math.round(writing * 100)}%
+          </Txt>
+        </View>
+      );
     return (
       <View style={styles.empty}>
         <Txt variant="headline" tone="white">
-          No lyrics
+          {waiting ? 'Lyrics on the way' : 'No lyrics'}
         </Txt>
+        {waiting && (
+          <Txt variant="subhead" tone="white" style={styles.note}>
+            Lyrics for every song will write them soon
+          </Txt>
+        )}
         <View style={{ gap: space.sm, alignSelf: 'stretch', paddingHorizontal: space.xxxl }}>
-          <Button title="Generate lyrics" icon="sparkles-outline" kind="secondary" onPress={() => void generateLyricsFlow(track)} />
+          <Button
+            title={waiting ? 'Generate now' : 'Generate lyrics'}
+            icon="sparkles-outline"
+            kind="secondary"
+            onPress={() => void generateLyricsFlow(track)}
+          />
           <Button title="Write & sync" icon="create-outline" kind="secondary" onPress={onEdit} />
           <Button
             title="Add .lrc file"
@@ -111,6 +143,16 @@ function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
 
 const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.lg },
+  note: { opacity: 0.7, textAlign: 'center', paddingHorizontal: space.xxxl },
+  bar: {
+    alignSelf: 'stretch',
+    marginHorizontal: space.xxxl,
+    height: 4,
+    borderRadius: radius.full,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    overflow: 'hidden',
+  },
+  fill: { height: 4, borderRadius: radius.full, backgroundColor: '#fff' },
   line: { paddingVertical: space.sm },
   edit: { position: 'absolute', right: space.lg, top: 0 },
 });

@@ -58,22 +58,33 @@ const AUTO_WHERE = `t.id NOT IN (SELECT DISTINCT track_id FROM lyrics)
 /**
  * The next song the background generator should transcribe: music without lyrics that it hasn't
  * tried yet (failures are retried when `retryErrorsBefore` is later than the failed attempt).
- * Most played and newest first.
+ * `preferId` (the song playing now) goes first; then most played and newest.
  */
 export async function nextLyricsCandidate(
   db: Db,
   longFormSeconds: number,
   retryErrorsBefore = 0,
+  preferId = -1,
 ): Promise<number | null> {
   const row = await db.get<{ id: number }>(
     `SELECT t.id FROM tracks t
      WHERE ${AUTO_WHERE}
        AND NOT EXISTS (SELECT 1 FROM lyrics_attempts la WHERE la.track_id = t.id
          AND (la.result <> 'error' OR la.tried_at >= ?))
-     ORDER BY t.play_count DESC, t.added_at DESC LIMIT 1`,
-    [longFormSeconds, retryErrorsBefore],
+     ORDER BY t.id = ? DESC, t.play_count DESC, t.added_at DESC LIMIT 1`,
+    [longFormSeconds, retryErrorsBefore, preferId],
   );
   return row?.id ?? null;
+}
+
+/** True when the background generator will still try this song (no lyrics, not tried yet). */
+export async function awaitingAutoLyrics(db: Db, trackId: number, longFormSeconds: number): Promise<boolean> {
+  const row = await db.get<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM tracks t WHERE t.id = ? AND ${AUTO_WHERE}
+       AND NOT EXISTS (SELECT 1 FROM lyrics_attempts la WHERE la.track_id = t.id AND la.result <> 'error')`,
+    [trackId, longFormSeconds],
+  );
+  return !!row?.n;
 }
 
 export async function recordLyricsAttempt(

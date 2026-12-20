@@ -13,7 +13,7 @@ import {
   unanalyzedIds,
 } from '../db/repos/analysis';
 import { insertTrack, LONG_FORM_SECONDS, setTrackGenres, trackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
-import { lyricsProgress, nextLyricsCandidate, recordLyricsAttempt, setLyrics } from '../db/repos/lyrics';
+import { awaitingAutoLyrics, lyricsProgress, nextLyricsCandidate, recordLyricsAttempt, setLyrics } from '../db/repos/lyrics';
 import type { Db } from '../db/types';
 import { centroid, decode, encode, normalize, project, similarity } from '../ml/embedding';
 import { mainGenres, splitLabel, suggestGenres, topStyles } from '../ml/genres';
@@ -314,12 +314,19 @@ describe('lyrics for every song', () => {
     await db.run('UPDATE tracks SET play_count = 5 WHERE id = ?', [a]);
     expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS)).toBe(a);
     expect(await lyricsProgress(db, LONG_FORM_SECONDS)).toEqual({ found: 0, none: 0, left: 1 });
+    // The song playing now goes first.
+    const c = await addTrack(db, 'C', 'LP');
+    expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS, 0, c)).toBe(c);
+    expect(await awaitingAutoLyrics(db, c, LONG_FORM_SECONDS)).toBe(true);
+    expect(await awaitingAutoLyrics(db, b, LONG_FORM_SECONDS)).toBe(false);
+    await recordLyricsAttempt(db, c, 'found');
+    expect(await awaitingAutoLyrics(db, c, LONG_FORM_SECONDS)).toBe(false);
 
     await recordLyricsAttempt(db, a, 'error', 1000);
     expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS)).toBeNull();
     expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS, 2000)).toBe(a);
     await recordLyricsAttempt(db, a, 'none', 3000);
     expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS, 4000)).toBeNull();
-    expect(await lyricsProgress(db, LONG_FORM_SECONDS)).toEqual({ found: 0, none: 1, left: 0 });
+    expect(await lyricsProgress(db, LONG_FORM_SECONDS)).toEqual({ found: 1, none: 1, left: 0 });
   });
 });
