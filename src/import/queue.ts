@@ -31,6 +31,13 @@ export const useImport = create<ImportState>(() => initial);
 
 const pending: DeviceImportItem[] = [];
 let toastId: number | null = null;
+const afterRun: (() => void)[] = [];
+
+/** Runs [fn] once everything queued so far is imported (e.g. to match lyrics files to the songs). */
+export function whenImported(fn: () => void): void {
+  if (useImport.getState().running) afterRun.push(fn);
+  else fn();
+}
 
 export function summarize(s: ImportState): string {
   const parts: string[] = [];
@@ -120,5 +127,6 @@ async function run() {
         { message, icon: s.added || into.length ? 'checkmark-circle' : 'information-circle' },
         3200,
       );
+    for (const fn of afterRun.splice(0)) fn();
   }
 }

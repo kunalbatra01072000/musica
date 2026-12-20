@@ -9,7 +9,7 @@ import { toast } from '../store/toast';
 import { EXT_FORMAT, extOf } from '../tags/types';
 import type { DeviceImportItem } from './deviceEnv';
 import type { ImportDestination } from './destination';
-import { enqueueImport } from './queue';
+import { enqueueImport, whenImported } from './queue';
 
 const MIME_EXT: Record<string, string> = {
   'audio/mpeg': 'mp3',
@@ -65,13 +65,19 @@ export async function pickAudioFiles(dest?: ImportDestination): Promise<void> {
   );
 }
 
-function collectAudio(dir: Directory, out: DeviceImportItem[], depth = 0) {
+function collectAudio(
+  dir: Directory,
+  out: DeviceImportItem[],
+  lyrics: { uri: string; name: string }[],
+  depth = 0,
+) {
   if (depth > 8 || out.length > 10_000) return;
   for (const entry of dir.list()) {
-    if (entry instanceof Directory) collectAudio(entry, out, depth + 1);
+    if (entry instanceof Directory) collectAudio(entry, out, lyrics, depth + 1);
     else {
       const name = nameFor(entry.uri, entry.name);
       if (isAudioName(name)) out.push({ uri: entry.uri, name });
+      else if (name.toLowerCase().endsWith('.lrc')) lyrics.push({ uri: entry.uri, name });
     }
   }
 }
@@ -88,8 +94,9 @@ export async function pickFolder(dest?: ImportDestination): Promise<void> {
     return pickAudioFiles(dest);
   }
   const items: DeviceImportItem[] = [];
+  const lyrics: { uri: string; name: string }[] = [];
   try {
-    collectAudio(dir, items);
+    collectAudio(dir, items, lyrics);
   } catch {
     toast("Couldn't read that folder", 'alert-circle');
     return;
@@ -99,6 +106,8 @@ export async function pickFolder(dest?: ImportDestination): Promise<void> {
     return;
   }
   enqueueImport(dest ? items.map((i) => ({ ...i, dest })) : items);
+  // .lrc files beside the songs are matched once the songs are in.
+  if (lyrics.length) whenImported(() => void importLyricsFiles(lyrics));
 }
 
 async function readText(uri: string): Promise<string> {
@@ -153,5 +162,5 @@ export function handleIncomingFiles(entries: { uri: string; name?: string | null
     else if (name.toLowerCase().endsWith('.lrc')) lyrics.push({ uri: e.uri, name });
   }
   if (audio.length) enqueueImport(audio);
-  if (lyrics.length) void importLyricsFiles(lyrics);
+  if (lyrics.length) whenImported(() => void importLyricsFiles(lyrics));
 }
