@@ -43,6 +43,7 @@ function Row({
   icon,
   color,
   title,
+  subtitle,
   value,
   onPress,
   right,
@@ -50,6 +51,8 @@ function Row({
   icon: IconName;
   color: string;
   title: string;
+  /** A line under the title explaining what it does. */
+  subtitle?: string;
   value?: string;
   onPress?: () => void;
   right?: ReactNode;
@@ -65,9 +68,14 @@ function Row({
       <View style={[styles.icon, { backgroundColor: color }]}>
         <Ionicons name={icon} size={16} color="#fff" />
       </View>
-      <Txt variant="body" style={{ flex: 1 }}>
-        {title}
-      </Txt>
+      <View style={{ flex: 1 }}>
+        <Txt variant="body">{title}</Txt>
+        {subtitle && (
+          <Txt variant="caption" tone="secondary" style={{ letterSpacing: 0 }}>
+            {subtitle}
+          </Txt>
+        )}
+      </View>
       {value && (
         <Txt variant="callout" tone="secondary">
           {value}
@@ -173,6 +181,7 @@ function SmartSection() {
         icon="shuffle"
         color="#6B4EFF"
         title="Smart shuffle"
+        subtitle="Shuffle flows between similar-sounding songs and avoids the same artist twice in a row"
         right={
           <Switch
             value={smart}
