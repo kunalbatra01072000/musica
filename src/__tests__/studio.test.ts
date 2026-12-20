@@ -60,6 +60,21 @@ describe('karaoke lyrics', () => {
     expect(defaultSection(lines, 50).end).toBeLessThan(35);
   });
 
+  it('does not stretch the last line (or one before a solo) into the music after it', () => {
+    const lines = karaokeLines(
+      [
+        { time: 30, text: 'I was dancing with the devil' },
+        { time: 90, text: 'Out of control' },
+      ],
+      null,
+      240,
+    );
+    expect(lines[0]!.end).toBeLessThan(40);
+    expect(lines[1]!.end).toBeLessThan(97);
+    expect(defaultSection(lines, 240)).toEqual({ start: 27, end: expect.any(Number) });
+    expect(defaultSection(lines, 240).end).toBeLessThan(100);
+  });
+
   const synced = [
     { time: 10, text: 'Hello darkness my old friend' },
     { time: 15, text: "I've come to talk with you again" },

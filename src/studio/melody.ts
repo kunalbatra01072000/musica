@@ -176,10 +176,12 @@ export function karaokeLines(
     const idx = lyricWords.map((w, k) => (w.line === li ? k : -1)).filter((k) => k >= 0);
     const matched = idx.filter((k) => times[k]);
     const lastEnd = matched.length ? times[matched[matched.length - 1]!]!.end : start;
-    // A line ends with its last heard word, or most of the way to the next line.
+    // A line ends with its last heard word, or most of the way to the next line, but no later
+    // than its words take to sing (the last line, or one before a solo, mustn't run into the music).
+    const singable = Math.max(2, idx.length * 0.7 + 1.5);
     const end = Math.min(
       nextStart,
-      Math.max(lastEnd, start + Math.max(0.5, (nextStart - start) * 0.85)),
+      Math.max(lastEnd, start + Math.max(0.5, Math.min((nextStart - start) * 0.85, singable))),
     );
     const words: KaraokeWord[] = [];
     let k = 0;
