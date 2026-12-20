@@ -37,6 +37,8 @@ type Events = {
   onTick(e: StudioTick): void;
   /** The song reached its end. */
   onEnded(): void;
+  /** An alarm, a call or another app took the audio: playback stopped. */
+  onInterrupted(): void;
 };
 
 declare class MusicaStudioModule extends NativeModule<Events> {
@@ -85,6 +87,11 @@ declare class MusicaStudioModule extends NativeModule<Events> {
     /** Voice shift in ms (positive = earlier) for latency and the user's timing tweak. */
     offsetMs: number;
   }): Promise<{ path: string; duration: number }>;
+
+  /** Asks to show notifications (iOS prompt; Android reports the current permission). */
+  requestNotifications(): Promise<boolean>;
+  /** Shows a local notification now. */
+  notify(title: string, body: string): void;
 }
 
 /** modules/musica-studio. Null in Jest and in builds without it. */

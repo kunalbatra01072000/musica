@@ -11,7 +11,7 @@ import {
 } from '../db/repos/studio';
 import type { Db } from '../db/types';
 import { hzToMidi, karaokeLines, lineAt, melodyFromPitch } from '../studio/melody';
-import { noteAt, pitchDistance, ScoreKeeper, stars } from '../studio/scoring';
+import { noteAt, pitchCredit, pitchDistance, ScoreKeeper, stars } from '../studio/scoring';
 import { testDb } from './fixtures/db';
 
 const midiToHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
@@ -134,9 +134,9 @@ describe('scoring', () => {
 
     const k = new ScoreKeeper(melody, lines);
     for (let t = 0; t < 1; t += 0.05) expect(k.add(t, midiToHz(48), 0)).toBe(true); // an octave lower
-    for (let t = 1; t < 2; t += 0.05) expect(k.add(t, midiToHz(60), 0)).toBe(false); // wrong note
+    for (let t = 1; t < 2; t += 0.05) expect(k.add(t, midiToHz(68), 0)).toBe(false); // far off both notes
     expect(k.add(2.5, 440, 0)).toBeNull();
-    expect(k.score).toBe(63); // half the frames on pitch, 80% counts as full marks
+    expect(k.score).toBe(83); // half the time on pitch; ~60% counts as full marks
     expect(k.lineScores()).toEqual([100, 0]);
 
     const shifted = new ScoreKeeper(melody, lines);
@@ -145,6 +145,18 @@ describe('scoring', () => {
     expect(stars(shifted.score)).toBe(5);
     shifted.reset();
     expect(shifted.score).toBe(0);
+  });
+
+  it('is relaxed: close notes get partial credit and singing a little late still counts', () => {
+    expect(pitchCredit(1)).toBe(1);
+    expect(pitchCredit(-2)).toBe(0.75);
+    expect(pitchCredit(3)).toBe(0.35);
+    expect(pitchCredit(4)).toBe(0);
+
+    const k = new ScoreKeeper(melody, lines);
+    expect(k.add(0.5, midiToHz(62), 0)).toBe(true); // two semitones sharp: partial credit
+    expect(k.add(1.2, midiToHz(60), 0)).toBe(true); // still on the previous note, just after it ended
+    expect(k.add(1.6, midiToHz(60), 0)).toBe(false); // too late now
   });
 });
 

@@ -9,7 +9,8 @@ export async function gcArtwork(db: Db): Promise<number> {
     `SELECT artwork_path AS a, original_meta AS o FROM albums
      UNION ALL SELECT artwork_path AS a, NULL AS o FROM tracks WHERE artwork_path IS NOT NULL
      UNION ALL SELECT artwork_path AS a, NULL AS o FROM artists WHERE artwork_path IS NOT NULL
-     UNION ALL SELECT artwork_path AS a, NULL AS o FROM playlists`,
+     UNION ALL SELECT artwork_path AS a, NULL AS o FROM playlists
+     UNION ALL SELECT artwork_path AS a, NULL AS o FROM recordings WHERE artwork_path IS NOT NULL`,
   );
   const used = new Set<string>();
   for (const r of rows) {

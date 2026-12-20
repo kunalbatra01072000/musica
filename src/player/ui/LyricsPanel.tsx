@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { LONG_FORM_SECONDS, type TrackRow } from '../../db/repos/library';
 import { awaitingAutoLyrics, getLyrics } from '../../db/repos/lyrics';
+import { getRecording } from '../../db/repos/studio';
 import { useQuery } from '../../hooks/useQuery';
 import { attachLyrics } from '../../import/sources';
 import { useAutoLyrics } from '../../lyrics/auto';
@@ -10,13 +11,32 @@ import { generateLyricsFlow } from '../../lyrics/generateFlow';
 import { activeLineIndex, type LyricLine, parseLyrics } from '../../lyrics/lrc';
 import { radius, space } from '../../theme/tokens';
 import { Button, IconButton, Txt } from '../../ui/primitives';
-import { seek } from '../engine';
+import { isRecording, seek } from '../engine';
 import { usePlayer } from '../store';
 
 export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => void }) {
   const trackId = track.id;
-  const { data, loading } = useQuery((db) => getLyrics(db, trackId), [trackId]);
-  const parsed = useMemo(() => (data ? parseLyrics(data.content) : null), [data]);
+  const recording = isRecording(track);
+  // A recording shows its song's lyrics, moved to where the take starts in the song.
+  const { data, loading } = useQuery(
+    async (db) => {
+      if (!recording) return { row: await getLyrics(db, trackId), offset: 0 };
+      const r = await getRecording(db, -trackId);
+      return r?.trackId != null
+        ? { row: await getLyrics(db, r.trackId), offset: r.songStart }
+        : { row: null, offset: 0 };
+    },
+    [trackId, recording],
+  );
+  const parsed = useMemo(() => {
+    const p = data?.row ? parseLyrics(data.row.content) : null;
+    if (!p || !data?.offset || !p.synced) return p;
+    const lines = p.lines
+      .map((l) => ({ ...l, time: l.time - data.offset }))
+      .filter((l, i, all) => l.time >= 0 || (all[i + 1]?.time ?? 1) > 0)
+      .map((l) => ({ ...l, time: Math.max(0, l.time) }));
+    return { ...p, lines };
+  }, [data]);
   // Lyrics for every song: this song is being written now, or will be soon.
   const writing = useAutoLyrics((s) => (s.currentId === trackId ? s.progress : null));
   const autoOn = useAutoLyrics((s) => s.enabled);
@@ -25,6 +45,17 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
     [trackId, autoOn],
   );
   if (loading) return <View style={{ flex: 1 }} />;
+  if (recording && (!parsed || (!parsed.synced && !parsed.text)))
+    return (
+      <View style={styles.empty}>
+        <Txt variant="headline" tone="white">
+          No lyrics
+        </Txt>
+        <Txt variant="subhead" tone="white" style={styles.note}>
+          Add lyrics to the song and they show here too
+        </Txt>
+      </View>
+    );
   if (!parsed || (!parsed.synced && !parsed.text)) {
     if (writing !== null)
       return (
@@ -73,13 +104,16 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
       {parsed.synced ? (
         <SyncedLyrics lines={parsed.lines} />
       ) : (
-        <ScrollView contentContainerStyle={{ padding: space.xl }} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          contentContainerStyle={{ padding: space.xl }}
+          showsVerticalScrollIndicator={false}
+        >
           <Txt variant="title" tone="white" style={{ lineHeight: 34, opacity: 0.92 }}>
             {parsed.text}
           </Txt>
         </ScrollView>
       )}
-      <View style={styles.edit} pointerEvents="box-none">
+      <View style={[styles.edit, recording && { display: 'none' }]} pointerEvents="box-none">
         <IconButton
           name="create-outline"
           label={parsed.synced ? 'Edit lyrics' : 'Sync lyrics'}

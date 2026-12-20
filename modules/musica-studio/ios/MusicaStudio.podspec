@@ -17,7 +17,7 @@ Pod::Spec.new do |s|
   # xcframework from the official NuGet package into vendor/ (see .github/workflows/ios.yml).
   s.vendored_frameworks = 'vendor/onnxruntime.xcframework'
   s.weak_frameworks = 'CoreML'
-  s.frameworks = 'CoreFoundation', 'Foundation', 'Network', 'Security', 'SystemConfiguration', 'UIKit'
+  s.frameworks = 'CoreFoundation', 'Foundation', 'Network', 'Security', 'SystemConfiguration', 'UIKit', 'UserNotifications'
   s.libraries = 'c++'
 
   s.pod_target_xcconfig = {

@@ -130,7 +130,10 @@ export async function remixRecording(
 }
 
 export async function renameRecording(id: number, title: string): Promise<void> {
-  await updateRecording(await openDb(), id, { title: title.trim() || 'Recording' });
+  const db = await openDb();
+  await updateRecording(db, id, { title: title.trim() || 'Recording' });
+  const fresh = await getRecording(db, id);
+  if (fresh) await replaceQueuedRecording(recordingAsTrack(fresh));
   bumpLibrary();
 }
 
@@ -139,16 +142,34 @@ export async function removeRecording(r: Recording): Promise<void> {
   await deleteRecording(await openDb(), r.id);
   deleteQuietly(r.voicePath);
   deleteQuietly(r.mixPath);
+  if (r.ownArtwork) deleteQuietly(r.ownArtwork);
   bumpLibrary();
 }
 
 export async function shareRecording(r: Recording): Promise<void> {
   if (!r.mixPath) throw new Error('Nothing to share yet');
-  await Sharing.shareAsync(absUri(r.mixPath)!, {
-    mimeType: 'audio/mp4',
-    UTI: 'public.mpeg-4-audio',
+  // Shared under its title, as an audio (.m4a) file rather than an anonymous MPEG-4 one that
+  // some apps take for a video.
+  const name = `${r.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Recording'} (musica).m4a`;
+  const dir = new Directory(Paths.cache, 'share');
+  dir.create({ idempotent: true, intermediates: true });
+  const copy = new File(dir, name);
+  if (copy.exists) copy.delete();
+  new File(absUri(r.mixPath)!).copy(copy);
+  await Sharing.shareAsync(copy.uri, {
+    mimeType: 'audio/x-m4a',
+    UTI: 'com.apple.m4a-audio',
     dialogTitle: r.title,
   });
+}
+
+/** Sets the recording's own cover (null: back to the song's). */
+export async function setRecordingCover(r: Recording, path: string | null): Promise<void> {
+  await updateRecording(await openDb(), r.id, { ownArtwork: path });
+  if (r.ownArtwork && r.ownArtwork !== path) deleteQuietly(r.ownArtwork);
+  const fresh = await getRecording(await openDb(), r.id);
+  if (fresh) await replaceQueuedRecording(recordingAsTrack(fresh));
+  bumpLibrary();
 }
 
 /** A recording as a playable row for the regular player (negative id; see isRecording). */

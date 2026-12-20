@@ -41,7 +41,10 @@ export interface Recording {
   lineScores: number[] | null;
   /** From the song, when it's still in the library. */
   artist: string | null;
+  /** Its own cover if set, else the song's. */
   artwork: string | null;
+  /** The cover picked for this recording (null: the song's). */
+  ownArtwork: string | null;
 }
 
 const parse = <T>(s: string | null, fallback: T): T => {
@@ -107,17 +110,31 @@ export async function listStudioAssets(
     trackId: number;
     title: string;
     artist: string | null;
+    artwork: string | null;
     size: number;
     instrumentalPath: string;
     vocalsPath: string;
   }[]
 > {
   return db.all(
-    `SELECT s.track_id AS trackId, t.title, ar.name AS artist, s.size, s.instrumental_path AS instrumentalPath,
-       s.vocals_path AS vocalsPath
-     FROM studio_assets s JOIN tracks t ON t.id = s.track_id LEFT JOIN artists ar ON ar.id = t.artist_id
+    `SELECT s.track_id AS trackId, t.title, ar.name AS artist,
+       COALESCE(t.artwork_path, al.artwork_path) AS artwork, s.size,
+       s.instrumental_path AS instrumentalPath, s.vocals_path AS vocalsPath
+     FROM studio_assets s JOIN tracks t ON t.id = s.track_id
+       LEFT JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id
      ORDER BY s.prepared_at DESC`,
   );
+}
+
+/** Prepared songs whose words haven't been timed yet (prepared in the background or before a speech model). */
+export async function untimedStudioAssets(db: Db): Promise<number[]> {
+  return (
+    await db.all<{ id: number }>('SELECT track_id AS id FROM studio_assets WHERE words IS NULL ORDER BY prepared_at')
+  ).map((r) => r.id);
+}
+
+export async function setStudioWords(db: Db, trackId: number, words: TimedWord[]): Promise<void> {
+  await db.run('UPDATE studio_assets SET words = ? WHERE track_id = ?', [JSON.stringify(words), trackId]);
 }
 
 export async function preparedTrackIds(db: Db): Promise<Set<number>> {
@@ -130,7 +147,7 @@ export async function preparedTrackIds(db: Db): Promise<Set<number>> {
 
 const RECORDING_SELECT = `
   SELECT r.*, ar.name AS artist,
-    COALESCE(t.artwork_path, al.artwork_path) AS artwork
+    COALESCE(r.artwork_path, t.artwork_path, al.artwork_path) AS artwork
   FROM recordings r
   LEFT JOIN tracks t ON t.id = r.track_id
   LEFT JOIN artists ar ON ar.id = t.artist_id
@@ -152,6 +169,7 @@ interface RecordingRow {
   line_scores: string | null;
   artist: string | null;
   artwork: string | null;
+  artwork_path: string | null;
 }
 
 const toRecording = (r: RecordingRow): Recording => ({
@@ -177,6 +195,7 @@ const toRecording = (r: RecordingRow): Recording => ({
   lineScores: parse<number[] | null>(r.line_scores, null),
   artist: r.artist,
   artwork: r.artwork,
+  ownArtwork: r.artwork_path,
 });
 
 export async function listRecordings(db: Db): Promise<Recording[]> {
@@ -192,7 +211,7 @@ export async function getRecording(db: Db, id: number): Promise<Recording | null
 
 export async function addRecording(
   db: Db,
-  r: Omit<Recording, 'id' | 'artist' | 'artwork'>,
+  r: Omit<Recording, 'id' | 'artist' | 'artwork' | 'ownArtwork'>,
 ): Promise<number> {
   const res = await db.run(
     `INSERT INTO recordings (track_id, title, voice_path, mix_path, created_at, duration, song_start, latency_ms,
@@ -219,7 +238,7 @@ export async function addRecording(
 export async function updateRecording(
   db: Db,
   id: number,
-  patch: Partial<Pick<Recording, 'title' | 'mixPath' | 'mix' | 'nudgeMs' | 'duration'>>,
+  patch: Partial<Pick<Recording, 'title' | 'mixPath' | 'mix' | 'nudgeMs' | 'duration' | 'ownArtwork'>>,
 ): Promise<void> {
   const sets: string[] = [];
   const params: (string | number | null)[] = [];
@@ -228,6 +247,7 @@ export async function updateRecording(
   if (patch.mix !== undefined) sets.push('mix = ?') && params.push(JSON.stringify(patch.mix));
   if (patch.nudgeMs !== undefined) sets.push('nudge_ms = ?') && params.push(patch.nudgeMs);
   if (patch.duration !== undefined) sets.push('duration = ?') && params.push(patch.duration);
+  if (patch.ownArtwork !== undefined) sets.push('artwork_path = ?') && params.push(patch.ownArtwork);
   if (!sets.length) return;
   await db.run(`UPDATE recordings SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
 }

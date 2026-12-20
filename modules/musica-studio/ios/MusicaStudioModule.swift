@@ -1,5 +1,6 @@
 import AVFoundation
 import ExpoModulesCore
+import UserNotifications
 
 private func fileURL(_ uriOrPath: String) -> URL {
   if uriOrPath.hasPrefix("file://"), let url = URL(string: uriOrPath) { return url }
@@ -22,7 +23,7 @@ public class MusicaStudioModule: Module {
   public func definition() -> ModuleDefinition {
     Name("MusicaStudio")
 
-    Events("onSeparateProgress", "onTick", "onEnded")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted")
 
     AsyncFunction("separate") { (input: String, outDir: String, modelPath: String, promise: Promise) in
       let sep = Separator()
@@ -66,6 +67,7 @@ public class MusicaStudioModule: Module {
       let e = StudioEngine()
       do {
         let duration = try e.load(instrumental: fileURL(instrumental), vocals: fileURL(vocals))
+        e.onInterrupted = { [weak self] in self?.sendEvent("onInterrupted", [:]) }
         self.engine = e
         self.startTicker()
         return ["duration": duration]
@@ -129,6 +131,22 @@ public class MusicaStudioModule: Module {
           promise.reject(StudioException(StudioError.message(error)))
         }
       }
+    }
+
+    // "Karaoke ready" notifications. Local only: no push entitlement, so free Apple IDs work.
+    AsyncFunction("requestNotifications") { (promise: Promise) in
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+        promise.resolve(granted)
+      }
+    }
+
+    Function("notify") { (title: String, body: String) in
+      let content = UNMutableNotificationContent()
+      content.title = title
+      content.body = body
+      content.sound = .default
+      UNUserNotificationCenter.current().add(
+        UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
     OnDestroy {

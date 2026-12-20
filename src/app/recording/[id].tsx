@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
+import { openDb } from '@/db/client';
+import { getTrack } from '@/db/repos/library';
 import { getRecording, type StudioMixSettings } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
 import { playTracks } from '@/player/engine';
@@ -13,16 +15,28 @@ import {
   remixRecording,
   removeRecording,
   renameRecording,
+  setRecordingCover,
   shareRecording,
 } from '@/studio/recordings';
+import { sing } from '@/studio/sing';
 import { stars } from '@/studio/scoring';
 import { MixSheet } from '@/studio/ui/MixSheet';
 import { toast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type as typeScale } from '@/theme/tokens';
-import { Artwork, Button, Card, EmptyState, fmtTime, Txt } from '@/ui/primitives';
+import { pickArtworkImage } from '@/ui/artworkPicker';
+import {
+  Artwork,
+  Button,
+  Card,
+  EmptyState,
+  fmtTime,
+  IconButton,
+  PressableScale,
+  Txt,
+} from '@/ui/primitives';
 import { PageHeader, useBottomPad } from '@/ui/Screen';
-import { confirm } from '@/ui/sheets';
+import { confirm, showActions } from '@/ui/sheets';
 import { Slider } from '@/ui/Slider';
 
 /** Timing tweak range, ms either way. */
@@ -41,6 +55,7 @@ export default function RecordingScreen() {
   const [nudge, setNudge] = useState(0);
   const [mixOpen, setMixOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const titleRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   // Start editing from the saved values (again whenever they change, e.g. after Apply).
   const savedKey = r ? `${r.id}|${r.title}|${JSON.stringify(r.mix)}|${r.nudgeMs}` : '';
@@ -71,22 +86,56 @@ export default function RecordingScreen() {
     }
   };
 
+  const changeCover = () =>
+    showActions({
+      title: 'Cover',
+      actions: [
+        {
+          label: 'Choose a photo',
+          icon: 'image-outline',
+          onPress: async () => {
+            const picked = await pickArtworkImage();
+            if (picked) await setRecordingCover(r, picked.path);
+          },
+        },
+        ...(r.ownArtwork
+          ? [
+              {
+                label: 'Use the song’s cover',
+                icon: 'refresh' as const,
+                onPress: () => void setRecordingCover(r, null),
+              },
+            ]
+          : []),
+      ],
+    });
+
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: pad }} keyboardShouldPersistTaps="handled">
       <PageHeader title="Recording" />
       <View style={styles.body}>
         <View style={styles.hero}>
-          <Artwork uri={r.artwork} size={180} seed={r.title} icon="mic" rounded={radius.xl} />
-          <TextInput
-            value={title}
-            onChangeText={setTitle}
-            onEndEditing={() => {
-              if (title.trim() && title !== r.title) void renameRecording(r.id, title);
-            }}
-            style={[typeScale.title, styles.title, { color: colors.text }]}
-            accessibilityLabel="Recording name"
-            returnKeyType="done"
-          />
+          <PressableScale onPress={changeCover} accessibilityLabel="Change cover">
+            <Artwork uri={r.artwork} size={180} seed={r.title} icon="mic" rounded={radius.xl} />
+            <View style={[styles.coverBadge, { backgroundColor: colors.accent }]}>
+              <Ionicons name="camera" size={16} color="#fff" />
+            </View>
+          </PressableScale>
+          <View style={styles.titleRow}>
+            <TextInput
+              ref={titleRef}
+              value={title}
+              onChangeText={setTitle}
+              onEndEditing={() => {
+                if (title.trim() && title !== r.title) void renameRecording(r.id, title);
+              }}
+              style={[typeScale.title, styles.title, { color: colors.text }]}
+              accessibilityLabel="Recording name"
+              returnKeyType="done"
+              selectTextOnFocus
+            />
+            <IconButton name="pencil" label="Rename" onPress={() => titleRef.current?.focus()} />
+          </View>
           <Txt variant="subhead" tone="secondary">
             {[r.artist, fmtDate(r.createdAt), fmtTime(r.duration)].filter(Boolean).join(' · ')}
           </Txt>
@@ -175,7 +224,10 @@ export default function RecordingScreen() {
               title="Sing again"
               icon="mic"
               kind="secondary"
-              onPress={() => router.push(`/sing/${r.trackId}`)}
+              onPress={async () => {
+                const t = await getTrack(await openDb(), r.trackId!);
+                if (t) await sing(t);
+              }}
               style={{ flex: 1 }}
             />
           )}
@@ -213,7 +265,18 @@ export default function RecordingScreen() {
 const styles = StyleSheet.create({
   body: { paddingHorizontal: layout.gutter },
   hero: { alignItems: 'center', gap: space.sm, marginBottom: space.xl },
-  title: { textAlign: 'center', alignSelf: 'stretch', paddingVertical: 4 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', paddingLeft: 40 },
+  title: { flex: 1, textAlign: 'center', paddingVertical: 4 },
+  coverBadge: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   row: { flexDirection: 'row', gap: space.md },
   label: { marginTop: space.xl, marginBottom: space.sm, marginLeft: space.xs },
   card: { padding: space.lg, gap: space.lg },

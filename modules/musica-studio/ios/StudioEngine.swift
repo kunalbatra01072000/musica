@@ -72,6 +72,12 @@ final class StudioEngine {
   private(set) var lastPitch: Float = 0
   private(set) var lastLevel: Float = 0
   private var routeObserver: NSObjectProtocol?
+  private var interruptObserver: NSObjectProtocol?
+  private var configObserver: NSObjectProtocol?
+  /// Last position the engine rendered (the render clock is gone once the engine stops).
+  private var lastRendered: Double = 0
+  /// An alarm, a call or Siri took the audio while playing or recording.
+  var onInterrupted: (() -> Void)?
 
   deinit { teardown() }
 
@@ -124,12 +130,44 @@ final class StudioEngine {
       // Unplugging headphones mustn't send the mic to the speaker (feedback).
       self?.applyMix()
     }
+    interruptObserver = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let self, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+            let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+      if type == .began {
+        self.interrupted()
+      } else {
+        // The engine restarts on the next play().
+        try? AVAudioSession.sharedInstance().setActive(true)
+      }
+    }
+    configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      guard let self, !self.engine.isRunning else { return }
+      self.interrupted()
+    }
     return duration
   }
 
+  /// The system stopped the engine: keep the place, stop "playing", and tell JS (it ends a take).
+  private func interrupted() {
+    let wasActive = playing || recorder != nil
+    let pos = playing ? lastRendered : Double(startFrame) / rate
+    playing = false
+    schedule(from: AVAudioFramePosition(pos * rate))
+    if wasActive { onInterrupted?() }
+  }
+
   func teardown() {
-    if let o = routeObserver { NotificationCenter.default.removeObserver(o) }
+    for o in [routeObserver, interruptObserver, configObserver].compactMap({ $0 }) {
+      NotificationCenter.default.removeObserver(o)
+    }
     routeObserver = nil
+    interruptObserver = nil
+    configObserver = nil
+    onInterrupted = nil
     lock.lock()
     recorder = nil
     lock.unlock()
@@ -162,7 +200,11 @@ final class StudioEngine {
 
   func play() {
     if playing { return }
-    if !engine.isRunning { try? engine.start() }
+    if !engine.isRunning {
+      // After an interruption (an alarm, a call) the session may not have been reactivated.
+      try? AVAudioSession.sharedInstance().setActive(true)
+      try? engine.start()
+    }
     // Both players start at the same host time, so they stay in sync.
     let when = AVAudioTime(hostTime: mach_absolute_time() + AVAudioTime.hostTime(forSeconds: 0.06))
     music.play(at: when)
@@ -189,7 +231,9 @@ final class StudioEngine {
     guard playing, let nodeTime = music.lastRenderTime, let t = music.playerTime(forNodeTime: nodeTime) else {
       return Double(startFrame) / rate
     }
-    return min(duration, Double(startFrame + max(0, t.sampleTime)) / rate)
+    let p = min(duration, Double(startFrame + max(0, t.sampleTime)) / rate)
+    lastRendered = p
+    return p
   }
 
   /// Position you're hearing (after output and key-shift latency), for lyrics and notes.

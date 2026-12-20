@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { View } from 'react-native';
 
 import { listPlaylists, type PlaylistSummary } from '@/db/repos/playlists';
-import { listRecordings } from '@/db/repos/studio';
+import { listRecordings, listStudioAssets } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
 import { useStudio } from '@/studio/model';
 import { space } from '@/theme/tokens';
@@ -39,25 +39,47 @@ function playlistActions(p: PlaylistSummary) {
   });
 }
 
-/** Studio mode: your karaoke takes, listed first like a playlist. */
+/** Studio mode: karaoke (songs ready to sing, getting ready) and your takes, listed first. */
 function RecordingsRow() {
   const { data: recs } = useQuery((db) => listRecordings(db));
+  const { data: ready } = useQuery((db) => listStudioAssets(db));
   return (
-    <ListRow
-      title="My recordings"
-      subtitle={`Studio ? ${plural(recs?.length ?? 0, 'recording')}`}
-      left={
-        <Mosaic
-          covers={[...new Set((recs ?? []).map((r) => r.artwork).filter((a): a is string => !!a))].slice(0, 4)}
-          size={52}
-          seed="My recordings"
-          icon="mic"
-          colors={['#FF416C', '#8E2DE2']}
-          rounded={10}
-        />
-      }
-      onPress={() => router.push('/recordings')}
-    />
+    <>
+      <ListRow
+        title="Karaoke"
+        subtitle={`Studio \u00b7 ${plural(ready?.length ?? 0, 'song')} ready to sing`}
+        left={
+          <Mosaic
+            covers={[
+              ...new Set((ready ?? []).map((r) => r.artwork).filter((a): a is string => !!a)),
+            ].slice(0, 4)}
+            size={52}
+            seed="Karaoke"
+            icon="mic"
+            colors={['#FFB800', '#FF3B30']}
+            rounded={10}
+          />
+        }
+        onPress={() => router.push('/karaoke')}
+      />
+      <ListRow
+        title="My recordings"
+        subtitle={`Studio · ${plural(recs?.length ?? 0, 'recording')}`}
+        left={
+          <Mosaic
+            covers={[
+              ...new Set((recs ?? []).map((r) => r.artwork).filter((a): a is string => !!a)),
+            ].slice(0, 4)}
+            size={52}
+            seed="My recordings"
+            icon="mic"
+            colors={['#FF416C', '#8E2DE2']}
+            rounded={10}
+          />
+        }
+        onPress={() => router.push('/recordings')}
+      />
+    </>
   );
 }
 

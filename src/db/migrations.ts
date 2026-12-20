@@ -281,6 +281,8 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX recordings_created ON recordings(created_at);
   `,
+  // 10: recordings can have their own cover.
+  `ALTER TABLE recordings ADD COLUMN artwork_path TEXT;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

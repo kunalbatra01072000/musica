@@ -33,6 +33,8 @@ import { layout, motion, radius, space } from '../../theme/tokens';
 import { goToArtist, openTrackActions, toggleFavorite } from '../../ui/actions';
 import { useAutoLyrics } from '../../lyrics/auto';
 import { useStudio } from '../../studio/model';
+import { sing } from '../../studio/sing';
+import { PrepRing } from '../../studio/ui/PrepRing';
 import { Artwork, Glass, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
 import { cycleRepeat, isRecording, next, previous, togglePlay, toggleShuffle } from '../engine';
 import { LyricsPanel } from './LyricsPanel';
@@ -282,7 +284,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                 name="ellipsis-horizontal"
                 label="More"
                 color="#fff"
-                onPress={() => openTrackActions(track)}
+                onPress={() => openTrackActions(track, { beforeNavigate: close })}
               />
             </View>
           </View>
@@ -366,35 +368,33 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
           <View style={styles.bottomRow}>
             {longForm && <SpeedButton />}
             {studio && !recording && !longForm && (
-              <IconButton
-                name="mic-outline"
-                label="Sing"
-                color="#fff"
-                onPress={() => {
-                  close();
-                  router.push(`/sing/${track.id}`);
-                }}
-              />
-            )}
-            {!recording && (
               <View>
                 <IconButton
-                  name={shown === 'lyrics' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
-                  label={writingLyrics ? 'Lyrics, being written' : 'Lyrics'}
+                  name="mic-outline"
+                  label="Sing"
                   color="#fff"
-                  onPress={() => setPanel(shown === 'lyrics' ? 'art' : 'lyrics')}
+                  onPress={() => void sing(track, close)}
                 />
-                {writingLyrics && (
-                  <View pointerEvents="none" style={styles.lyricsBadge}>
-                    <ActivityIndicator
-                      size="small"
-                      color="#fff"
-                      style={{ transform: [{ scale: 0.6 }] }}
-                    />
-                  </View>
-                )}
+                <PrepRing trackId={track.id} />
               </View>
             )}
+            <View>
+              <IconButton
+                name={shown === 'lyrics' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
+                label={writingLyrics ? 'Lyrics, being written' : 'Lyrics'}
+                color="#fff"
+                onPress={() => setPanel(shown === 'lyrics' ? 'art' : 'lyrics')}
+              />
+              {writingLyrics && (
+                <View pointerEvents="none" style={styles.lyricsBadge}>
+                  <ActivityIndicator
+                    size="small"
+                    color="#fff"
+                    style={{ transform: [{ scale: 0.6 }] }}
+                  />
+                </View>
+              )}
+            </View>
             {longForm && chapter.count > 0 && (
               <IconButton
                 name={shown === 'chapters' ? 'bookmarks' : 'bookmarks-outline'}

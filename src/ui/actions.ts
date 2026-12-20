@@ -21,6 +21,7 @@ import { generateLyricsFlow } from '../lyrics/generateFlow';
 import { addToQueue, isRecording, playNext, refreshQueue } from '../player/engine';
 import { startRadio } from '../radio/start';
 import { useStudio } from '../studio/model';
+import { sing } from '../studio/sing';
 import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
 import { plural } from './primitives';
@@ -124,19 +125,39 @@ export async function goToArtist(t: Pick<TrackRow, 'id' | 'artistId'>, before?: 
   else if (t.artistId) open(t.artistId);
 }
 
-export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryId?: number } = {}) {
+export function openTrackActions(
+  t: TrackRow,
+  ctx: {
+    playlistId?: number;
+    entryId?: number;
+    /** Runs before an action opens another screen (the full player collapses, so you see it). */
+    beforeNavigate?: () => void;
+  } = {},
+) {
+  const go = (to: Parameters<typeof router.push>[0]) => {
+    ctx.beforeNavigate?.();
+    router.push(to);
+  };
   // A studio recording playing in the player: its own actions.
   if (isRecording(t)) {
     showActions({
       title: t.title,
       subtitle: t.artist ?? undefined,
-      actions: [{ label: 'Open recording', icon: 'mic-outline', onPress: () => router.push(`/recording/${-t.id}`) }],
+      actions: [
+        { label: 'Open recording', icon: 'mic-outline', onPress: () => go(`/recording/${-t.id}`) },
+      ],
     });
     return;
   }
   const actions: SheetAction[] = [
     ...(useStudio.getState().enabled
-      ? [{ label: 'Sing', icon: 'mic-outline' as const, onPress: () => router.push(`/sing/${t.id}`) }]
+      ? [
+          {
+            label: 'Sing',
+            icon: 'mic-outline' as const,
+            onPress: () => void sing(t, ctx.beforeNavigate),
+          },
+        ]
       : []),
     { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext([t]) },
     { label: 'Add to queue', icon: 'list', onPress: () => void queueLast([t]) },
@@ -160,13 +181,13 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
     actions.push({
       label: 'Go to album',
       icon: 'disc-outline',
-      onPress: () => router.push(`/album/${t.albumId}`),
+      onPress: () => go(`/album/${t.albumId}`),
     });
   if (t.artistId)
     actions.push({
       label: 'Go to artist',
       icon: 'person-outline',
-      onPress: () => void goToArtist(t),
+      onPress: () => void goToArtist(t, ctx.beforeNavigate),
     });
   actions.push(
     {
@@ -177,7 +198,7 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
     {
       label: 'Edit info',
       icon: 'create-outline',
-      onPress: () => router.push({ pathname: '/edit/track', params: { ids: String(t.id) } }),
+      onPress: () => go({ pathname: '/edit/track', params: { ids: String(t.id) } }),
     },
     {
       label: t.longForm ? 'Play as music' : 'Play as audiobook',
@@ -200,9 +221,17 @@ export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryI
           title: 'Lyrics',
           subtitle: t.title,
           actions: [
-            { label: 'Edit & sync', icon: 'create-outline', onPress: () => router.push(`/lyrics/${t.id}`) },
-            { label: 'Generate lyrics', icon: 'sparkles-outline', onPress: () => void generateLyricsFlow(t) },
-            { label: 'Add .lrc file', icon: 'document-text-outline', onPress: () => void attachLyrics(t.id) },
+            { label: 'Edit & sync', icon: 'create-outline', onPress: () => go(`/lyrics/${t.id}`) },
+            {
+              label: 'Generate lyrics',
+              icon: 'sparkles-outline',
+              onPress: () => void generateLyricsFlow(t),
+            },
+            {
+              label: 'Add .lrc file',
+              icon: 'document-text-outline',
+              onPress: () => void attachLyrics(t.id),
+            },
           ],
         }),
     },
@@ -244,8 +273,16 @@ export function openImportSheet(dest?: ImportDestination, extra: SheetAction[] =
       title: `Add to ${dest.name}`,
       actions: [
         ...extra,
-        { label: 'Import files', icon: 'document-outline', onPress: () => void pickAudioFiles(dest) },
-        { label: 'Import folder', icon: 'folder-open-outline', onPress: () => void pickFolder(dest) },
+        {
+          label: 'Import files',
+          icon: 'document-outline',
+          onPress: () => void pickAudioFiles(dest),
+        },
+        {
+          label: 'Import folder',
+          icon: 'folder-open-outline',
+          onPress: () => void pickFolder(dest),
+        },
       ],
     });
     return;
@@ -255,7 +292,11 @@ export function openImportSheet(dest?: ImportDestination, extra: SheetAction[] =
     actions: [
       { label: 'Files', icon: 'document-outline', onPress: () => void pickAudioFiles() },
       { label: 'Folder', icon: 'folder-open-outline', onPress: () => void pickFolder() },
-      { label: 'From a computer (Wi‑Fi)', icon: 'laptop-outline', onPress: () => router.push('/transfer') },
+      {
+        label: 'From a computer (Wi‑Fi)',
+        icon: 'laptop-outline',
+        onPress: () => router.push('/transfer'),
+      },
       { label: 'Into a new album…', icon: 'disc-outline', onPress: newAlbumFlow },
       { label: 'Into a new artist…', icon: 'person-add-outline', onPress: newArtistFlow },
       {

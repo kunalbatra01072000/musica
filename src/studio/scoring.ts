@@ -23,9 +23,19 @@ export function noteAt(melody: MelodyNote[], t: number): MelodyNote | null {
   return null;
 }
 
+/** Credit for singing `semitones` off the note (octaves ignored): full within one, some up to three. */
+export function pitchCredit(semitones: number): number {
+  const d = Math.abs(semitones);
+  return d <= 1 ? 1 : d <= 2 ? 0.75 : d <= 3 ? 0.35 : 0;
+}
+
+/** How far back (s) a sung pitch may match a note: mic latency and singing a touch late. */
+const LOOK_BACK = [0, 0.1, 0.2, 0.3];
+
 /**
  * Notes checker: fed with the live pitch ~30 times a second, it counts how much of the melody
- * you sang on pitch. Scores are lenient: breaths and consonants mean 100% coverage isn't expected.
+ * you sang near the right note. Relaxed on purpose: close notes get partial credit, a little
+ * lateness is fine, and breaths and consonants mean full coverage isn't expected.
  */
 export class ScoreKeeper {
   private hit = 0;
@@ -35,30 +45,36 @@ export class ScoreKeeper {
   constructor(
     private readonly melody: MelodyNote[],
     private readonly lines: KaraokeLine[],
-    /** Semitones either side counted as on pitch. */
-    private readonly tolerance = 1,
   ) {
     this.perLine = lines.map(() => ({ hit: 0, total: 0 }));
   }
 
   /** Returns true/false for on/off pitch, or null when there's no note to sing at `t`. */
   add(t: number, hz: number, key: number): boolean | null {
-    const note = noteAt(this.melody, t);
-    if (!note) return null;
-    const on = hz > 0 && Math.abs(pitchDistance(hzToMidi(hz), note[2] + key)) <= this.tolerance;
+    if (!noteAt(this.melody, t)) return null;
+    let credit = 0;
+    if (hz > 0) {
+      const midi = hzToMidi(hz);
+      for (const back of LOOK_BACK) {
+        const n = noteAt(this.melody, t - back);
+        if (n) credit = Math.max(credit, pitchCredit(pitchDistance(midi, n[2] + key)));
+        if (credit === 1) break;
+      }
+    }
     this.total++;
-    if (on) this.hit++;
+    this.hit += credit;
     const li = lineAt(this.lines, t);
     const line = li >= 0 ? this.perLine[li] : undefined;
     if (line && t <= this.lines[li]!.end + 0.5) {
       line.total++;
-      if (on) line.hit++;
+      line.hit += credit;
     }
-    return on;
+    return credit >= 0.75;
   }
 
+  /** Singing ~60% of the notes near pitch counts as a perfect score. */
   private static grade(hit: number, total: number): number {
-    return total ? Math.round(100 * Math.min(1, hit / (total * 0.8))) : 0;
+    return total ? Math.round(100 * Math.min(1, hit / (total * 0.6))) : 0;
   }
 
   get score(): number {
@@ -79,4 +95,4 @@ export class ScoreKeeper {
 
 /** Stars (0..5) for a score. */
 export const stars = (score: number) =>
-  score >= 90 ? 5 : score >= 75 ? 4 : score >= 55 ? 3 : score >= 35 ? 2 : score > 0 ? 1 : 0;
+  score >= 85 ? 5 : score >= 65 ? 4 : score >= 45 ? 3 : score >= 25 ? 2 : score > 0 ? 1 : 0;

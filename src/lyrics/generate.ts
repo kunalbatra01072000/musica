@@ -105,8 +105,10 @@ interface WhisperContext {
 }
 interface WhisperModule {
   initWhisper(options: { filePath: string }): Promise<WhisperContext>;
+  toggleNativeLog(enabled: boolean): Promise<void>;
 }
 let ctx: { kind: ModelKind; context: WhisperContext } | null = null;
+let nativeLogRouted = false;
 let current: { stop: () => Promise<void> } | null = null;
 /** Jobs numbered up to here were stopped; checked between steps, as Whisper may not have started. */
 let jobSeq = 0;
@@ -282,7 +284,14 @@ async function whisperRun(
     const context = await step("Couldn't load the speech model", async () => {
       // Required lazily: the native module loads on import.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { initWhisper } = require('whisper.rn/index') as WhisperModule;
+      const { initWhisper, toggleNativeLog } = require('whisper.rn/index') as WhisperModule;
+      // whisper.cpp logs to stderr by default, and a blocked stderr write holds the stdio lock
+      // that React Native's own logging (e.g. on a memory warning) then waits for on the main
+      // thread, which gets the app killed. Routed to JS instead, where nothing listens.
+      if (!nativeLogRouted) {
+        nativeLogRouted = true;
+        await toggleNativeLog(true).catch(() => {});
+      }
       if (!ctx || ctx.kind !== kind) {
         const old = ctx;
         ctx = null;

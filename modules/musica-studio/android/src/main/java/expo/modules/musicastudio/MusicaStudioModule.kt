@@ -1,6 +1,12 @@
 package expo.modules.musicastudio
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import android.os.Handler
 import android.os.Looper
 import android.content.pm.PackageManager
@@ -44,7 +50,7 @@ class MusicaStudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MusicaStudio")
 
-    Events("onSeparateProgress", "onTick", "onEnded")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted")
 
     AsyncFunction("separate") { input: String, outDir: String, modelPath: String, promise: Promise ->
       val ctx = context
@@ -113,6 +119,7 @@ class MusicaStudioModule : Module() {
             throw CodedException("Unloaded")
           }
           e.onEnded = { main.post { sendEvent("onEnded", mapOf<String, Any>()) } }
+          e.onInterrupted = { main.post { sendEvent("onInterrupted", mapOf<String, Any>()) } }
           engine?.release()
           engine = e
           main.post { startTicking() }
@@ -175,6 +182,37 @@ class MusicaStudioModule : Module() {
         } catch (e: Throwable) {
           promise.reject(CodedException(e.message ?: e.toString(), e))
         }
+      }
+    }
+
+    // "Karaoke ready" notifications (the POST_NOTIFICATIONS prompt is shown from JS).
+    AsyncFunction("requestNotifications") {
+      Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+    }
+
+    Function("notify") { title: String, body: String ->
+      val ctx = context
+      val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        nm.createNotificationChannel(NotificationChannel("karaoke", "Karaoke", NotificationManager.IMPORTANCE_DEFAULT))
+      }
+      val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+      val tap = launch?.let {
+        PendingIntent.getActivity(ctx, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+      }
+      val n = NotificationCompat.Builder(ctx, "karaoke")
+        .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setAutoCancel(true)
+        .apply { if (tap != null) setContentIntent(tap) }
+        .build()
+      try {
+        nm.notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), n)
+      } catch (_: SecurityException) {
+        // Notifications not allowed.
       }
     }
 

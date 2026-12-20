@@ -26,7 +26,8 @@ import { pause as pausePlayer, restoreAudioMode } from '@/player/engine';
 import { useLive } from '@/studio/live';
 import { karaokeLines, type KaraokeLine } from '@/studio/melody';
 import { loadSingPrefs, saveSingPrefs, type SingPrefs, studioModelInstalled } from '@/studio/model';
-import { cancelPrepare, prepareSong, preparedAsset, setSinging, usePrepare } from '@/studio/prepare';
+import { preparedAsset, setSinging, usePrepare } from '@/studio/prepare';
+import { cancelQueued, queuePrepare } from '@/studio/queue';
 import { newTakePath, saveTake } from '@/studio/recordings';
 import { ScoreKeeper, stars } from '@/studio/scoring';
 import { KaraokeLyrics } from '@/studio/ui/KaraokeLyrics';
@@ -64,7 +65,15 @@ export default function Sing() {
   const [asset, setAsset] = useState<StudioAsset | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
-  const prep = usePrepare();
+  // This song's place in the karaoke queue (prepared in the background; you can leave).
+  const mine = usePrepare((st) => st.current?.trackId === trackId);
+  const stage = usePrepare((st) => (st.current?.trackId === trackId ? st.stage : null));
+  const progress = usePrepare((st) => (st.current?.trackId === trackId ? st.progress : 0));
+  const ahead = usePrepare((st) => {
+    const i = st.queue.findIndex((q) => q.trackId === trackId);
+    return i < 0 ? -1 : i + (st.current ? 1 : 0);
+  });
+  const waiting = mine || ahead >= 0;
   const [lines, setLines] = useState<KaraokeLine[]>([]);
   const [duration, setDuration] = useState(0);
   const [prefs, setPrefs] = useState<SingPrefs | null>(null);
@@ -130,12 +139,13 @@ export default function Sing() {
         if (!t) throw new Error('Song not found');
         if (!alive) return;
         setTrack(t);
-        let a = await preparedAsset(t.id);
+        const a = await preparedAsset(t.id);
         if (!a) {
           if (!studioModelInstalled())
             throw new Error('Download the Studio model in Settings → Studio first');
-          setPhase('preparing');
-          a = await prepareSong(t);
+          await queuePrepare(t);
+          if (alive) setPhase('preparing');
+          return;
         }
         if (!alive) return;
         setAsset(a);
@@ -150,6 +160,30 @@ export default function Sing() {
       alive = false;
     };
   }, [trackId, start]);
+
+  // Prepared in the background: start when it's ready (or say it didn't work out).
+  useEffect(() => {
+    if (phase !== 'preparing' || waiting || !track) return;
+    let alive = true;
+    void (async () => {
+      const a = await preparedAsset(track.id);
+      if (!alive) return;
+      if (!a) {
+        setError("Couldn't get this song ready");
+        setPhase('error');
+        return;
+      }
+      setAsset(a);
+      setPhase('loading');
+      await start(track, a).catch((e) => {
+        setError(String((e as Error)?.message ?? e));
+        setPhase('error');
+      });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [phase, waiting, track, start]);
 
   // Engine events.
   useEffect(() => {
@@ -172,9 +206,17 @@ export default function Sing() {
     const ended = studio.addListener('onEnded', () => {
       if (recordingRef.current) void finishTake();
     });
+    // An alarm, a call or another app took the audio: keep what was sung so far.
+    const interrupted = studio.addListener('onInterrupted', () => {
+      if (recordingRef.current) {
+        toast('Recording stopped: another app took the audio', 'alert-circle');
+        void finishTake();
+      } else toast('Paused: another app took the audio', 'pause');
+    });
     return () => {
       tick.remove();
       ended.remove();
+      interrupted.remove();
     };
   }, [phase]);
 
@@ -275,6 +317,7 @@ export default function Sing() {
     }
   }
 
+  /** Record always takes the song from the top, after a 3-2-1 count-in. */
   const record = async () => {
     const studio = MusicaStudio;
     if (!studio || countIn) return;
@@ -285,27 +328,25 @@ export default function Sing() {
     }
     if (!route?.headphones) toast('Tip: with headphones only your voice is recorded', 'headset');
     haptic.impact();
-    const begin = async () => {
-      const path = newTakePath();
-      try {
-        await studio.startRecording(path);
-      } catch (e) {
-        toast(`Can't record: ${String((e as Error)?.message ?? e)}`, 'alert-circle');
-        return;
-      }
-      recordingRef.current = path;
-      setRecording(path);
-      scorer.current?.reset();
-      if (!useLive.getState().playing) studio.play();
-    };
-    if (useLive.getState().playing) return begin();
-    // 3-2-1 count-in when starting from a stop.
+    studio.pause();
+    studio.seek(0);
+    scorer.current?.reset();
+    useLive.setState({ position: 0, score: 0 });
     for (const n of [3, 2, 1]) {
       setCountIn(n);
       await new Promise((r) => setTimeout(r, 700));
     }
     setCountIn(0);
-    await begin();
+    const path = newTakePath();
+    try {
+      await studio.startRecording(path);
+    } catch (e) {
+      toast(`Can't record: ${String((e as Error)?.message ?? e)}`, 'alert-circle');
+      return;
+    }
+    recordingRef.current = path;
+    setRecording(path);
+    studio.play();
   };
 
   const close = () => {
@@ -407,20 +448,29 @@ export default function Sing() {
             Getting this song ready
           </Txt>
           <Txt variant="subhead" tone="white" style={{ opacity: 0.75, textAlign: 'center' }}>
-            {prep.stage ? STAGE_LABEL[prep.stage] : 'Starting…'} This happens once per song and
-            takes a few minutes. Keep musica open.
+            {mine
+              ? `${stage ? STAGE_LABEL[stage] : 'Starting…'} `
+              : ahead > 0
+                ? `Waiting for ${ahead} song${ahead > 1 ? 's' : ''} ahead. `
+                : ''}
+            You don’t need to wait here: keep listening, and musica lets you know when it’s ready.
           </Txt>
-          <View style={styles.bar}>
-            <View style={[styles.barFill, { width: `${Math.max(3, prep.progress * 100)}%` }]} />
-          </View>
-          <Txt variant="caption" tone="white" style={{ opacity: 0.7 }}>
-            {Math.round(prep.progress * 100)}%
-          </Txt>
+          {mine && (
+            <>
+              <View style={styles.bar}>
+                <View style={[styles.barFill, { width: `${Math.max(3, progress * 100)}%` }]} />
+              </View>
+              <Txt variant="caption" tone="white" style={{ opacity: 0.7 }}>
+                {Math.round(progress * 100)}%
+              </Txt>
+            </>
+          )}
+          <Button title="Keep listening" icon="musical-notes" onPress={() => router.back()} />
           <Button
             title="Cancel"
-            kind="secondary"
+            kind="ghost"
             onPress={() => {
-              cancelPrepare();
+              void cancelQueued(trackId);
               router.back();
             }}
           />
@@ -475,26 +525,34 @@ export default function Sing() {
               </Txt>
             </View>
             <View style={styles.transport}>
-              <IconButton name="play-skip-back" label="Start over" color="#fff" onPress={restart} />
-              <PressableScale
-                style={styles.play}
+              <TransportButton
+                icon="refresh"
+                label="Start over"
+                onPress={restart}
+                disabled={!!recording}
+              />
+              <View style={{ alignItems: 'center', gap: 6 }}>
+                <PressableScale
+                  style={[styles.rec, recording ? styles.recOn : null]}
+                  onPress={() => void record()}
+                  accessibilityLabel={recording ? 'Stop recording' : 'Record from the start'}
+                >
+                  {recording ? (
+                    <View style={styles.recStop} />
+                  ) : (
+                    <Ionicons name="mic" size={30} color="#fff" />
+                  )}
+                </PressableScale>
+                <Txt variant="caption" tone="white" style={styles.btnLabel}>
+                  {recording ? 'Stop' : 'Record'}
+                </Txt>
+              </View>
+              <TransportButton
+                icon={playing ? 'pause' : 'play'}
+                label={playing ? 'Pause' : 'Practice'}
                 onPress={togglePlay}
-                accessibilityLabel={playing ? 'Pause' : 'Play'}
-              >
-                <Ionicons
-                  name={playing ? 'pause' : 'play'}
-                  size={30}
-                  color="#111"
-                  style={{ marginLeft: playing ? 0 : 3 }}
-                />
-              </PressableScale>
-              <PressableScale
-                style={[styles.rec, recording ? styles.recOn : null]}
-                onPress={() => void record()}
-                accessibilityLabel={recording ? 'Stop recording' : 'Record'}
-              >
-                <View style={recording ? styles.recStop : styles.recDot} />
-              </PressableScale>
+                disabled={!!recording}
+              />
             </View>
             <View style={styles.tools}>
               <View style={styles.keyBox}>
@@ -551,6 +609,15 @@ export default function Sing() {
             headphones={!!route?.headphones}
           />
         </>
+      )}
+
+      {recording && (
+        <View style={[styles.recPill, { top: insets.top + 64 }]} pointerEvents="none">
+          <View style={styles.recPillDot} />
+          <Txt variant="caption" tone="white" style={{ letterSpacing: 0.5 }}>
+            REC {fmtTime(position)}
+          </Txt>
+        </View>
       )}
 
       {countIn > 0 && (
@@ -659,27 +726,39 @@ const styles = StyleSheet.create({
   progressFill: { height: 4, backgroundColor: '#fff' },
   times: { flexDirection: 'row', justifyContent: 'space-between', marginTop: -6 },
   time: { opacity: 0.7, letterSpacing: 0 },
-  transport: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly' },
-  play: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: '#fff',
+  transport: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-evenly' },
+  side: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  sideWrap: { alignItems: 'center', gap: 6, paddingTop: 12, width: 84 },
+  btnLabel: { opacity: 0.8, letterSpacing: 0 },
   rec: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 3,
-    borderColor: '#fff',
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: '#FF3B30',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  recOn: { borderColor: '#FF3B30' },
-  recDot: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#FF3B30' },
-  recStop: { width: 20, height: 20, borderRadius: 4, backgroundColor: '#FF3B30' },
+  recOn: { backgroundColor: '#fff' },
+  recStop: { width: 26, height: 26, borderRadius: 6, backgroundColor: '#FF3B30' },
+  recPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: radius.full,
+    backgroundColor: 'rgba(255,59,48,0.9)',
+  },
+  recPillDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#fff' },
   tools: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -719,3 +798,37 @@ const styles = StyleSheet.create({
   },
   summary: { borderRadius: radius.xl, padding: space.xl, gap: space.md, alignItems: 'center' },
 });
+
+/** A labelled round button beside Record (Start over, Practice). */
+function TransportButton({
+  icon,
+  label,
+  onPress,
+  disabled,
+}: {
+  icon: 'refresh' | 'play' | 'pause';
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <View style={[styles.sideWrap, disabled && { opacity: 0.35 }]}>
+      <PressableScale
+        style={styles.side}
+        onPress={onPress}
+        disabled={disabled}
+        accessibilityLabel={label}
+      >
+        <Ionicons
+          name={icon}
+          size={24}
+          color="#fff"
+          style={icon === 'play' ? { marginLeft: 3 } : null}
+        />
+      </PressableScale>
+      <Txt variant="caption" tone="white" style={styles.btnLabel}>
+        {label}
+      </Txt>
+    </View>
+  );
+}

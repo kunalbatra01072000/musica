@@ -10,6 +10,7 @@ import { useQuery } from '@/hooks/useQuery';
 import { useImport } from '@/import/queue';
 import { listCollections, listMoods } from '@/playlists/collections';
 import { fmtListening, hasWrapped, overview, periodRange, rangeFor } from '@/stats/stats';
+import { KaraokeShelf } from '@/studio/ui/KaraokeShelf';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
 import { openImportSheet } from '@/ui/actions';
@@ -146,6 +147,8 @@ export default function Home() {
       )}
 
       {!!moods?.length && <MoodRow moods={moods} />}
+
+      <KaraokeShelf tile={tileW} />
 
       {!!played?.length && (
         <>

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -127,6 +128,44 @@ class StudioEngine(private val context: Context) {
   @Volatile var lastLevel = 0f
     private set
   var onEnded: (() -> Unit)? = null
+  /** Another app (an alarm, a call) took the audio while playing: playback has paused. */
+  var onInterrupted: (() -> Unit)? = null
+
+  private var focusRequest: AudioFocusRequest? = null
+  private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+    if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+      if (playing) {
+        pause()
+        onInterrupted?.invoke()
+      }
+    }
+  }
+
+  private fun requestFocus() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(
+          AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+        )
+        .setOnAudioFocusChangeListener(focusListener)
+        .build()
+        .also { focusRequest = it }
+      audio.requestAudioFocus(req)
+    } else {
+      @Suppress("DEPRECATION")
+      audio.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+    }
+  }
+
+  private fun abandonFocus() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      focusRequest?.let { audio.abandonAudioFocusRequest(it) }
+    } else {
+      @Suppress("DEPRECATION")
+      audio.abandonAudioFocus(focusListener)
+    }
+  }
 
   val frames: Int get() = music?.frames ?: 0
   val duration: Double get() = frames.toDouble() / rate
@@ -209,10 +248,11 @@ class StudioEngine(private val context: Context) {
       it.release()
     }
     record = null
+    abandonFocus()
+    onInterrupted = null
+    // The decoded stems stay in the cache for the next session and for mixing (see cachedPcm).
     music?.close()
     guide?.close()
-    music?.file?.delete()
-    guide?.file?.delete()
     music = null
     guide = null
   }
@@ -221,6 +261,7 @@ class StudioEngine(private val context: Context) {
 
   fun play() {
     if (playing || frames == 0) return
+    requestFocus()
     key.reset()
     track?.play()
     playing = true

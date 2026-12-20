@@ -19,6 +19,7 @@ import { restoreQueue } from '@/player/engine';
 import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
 import { loadStudioSettings } from '@/studio/model';
 import { cleanupStudioFiles } from '@/studio/prepare';
+import { resumePrepareQueue } from '@/studio/queue';
 import { AppThemeProvider, useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
 import { AlbumDropLayer } from '@/ui/albumDrag';
@@ -46,7 +47,11 @@ export default function RootLayout() {
         void autoLyricsForNewTracks().catch(() => {});
         startSiri();
         void loadStudioSettings().catch(() => {});
-        void cleanupStudioFiles().catch(() => {});
+        // Clean up first: it removes folders of songs that aren't prepared (yet).
+        void cleanupStudioFiles()
+          .catch(() => {})
+          .then(() => resumePrepareQueue())
+          .catch(() => {});
       } finally {
         setReady(true);
         void SplashScreen.hideAsync();
@@ -143,6 +148,7 @@ function Shell() {
             options={{ presentation: 'fullScreenModal', animation: 'fade', gestureEnabled: false }}
           />
           <Stack.Screen name="recordings" />
+          <Stack.Screen name="karaoke" />
           <Stack.Screen name="recording/[id]" />
           <Stack.Screen name="studio" />
           <Stack.Screen name="edit/track" options={{ ...modal, title: 'Edit info' }} />

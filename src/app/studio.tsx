@@ -26,7 +26,7 @@ const fmtMb = (b: number) =>
 const TIPS: { icon: IconName; text: string }[] = [
   {
     icon: 'mic',
-    text: 'Tap Sing on any song (in the player or its ⋯ menu). The first time, musica takes a few minutes to separate the singer from the music.',
+    text: 'Tap the mic on any song (in the player or its ⋯ menu). The first time, musica gets it ready in the background (a few minutes) and lets you know; keep listening meanwhile.',
   },
   {
     icon: 'headset',
@@ -34,7 +34,7 @@ const TIPS: { icon: IconName; text: string }[] = [
   },
   {
     icon: 'pulse',
-    text: 'Follow the notes: your voice shows as dots, green when you’re on pitch. Singing an octave lower counts too.',
+    text: 'Follow the notes: your voice shows as dots, green when you’re close to the note. Singing an octave lower counts too.',
   },
   {
     icon: 'swap-vertical',
@@ -42,7 +42,7 @@ const TIPS: { icon: IconName; text: string }[] = [
   },
   {
     icon: 'radio-button-on',
-    text: 'Tap record for a 3-2-1 count-in. Saved takes are in My recordings, ready to re-mix or share.',
+    text: 'Practice plays along without recording. Record starts from the top after a 3-2-1; saved takes are in My recordings, ready to re-mix or share.',
   },
 ];
 
@@ -83,6 +83,22 @@ export default function StudioSettings() {
               accessibilityLabel="Studio mode"
             />
           </View>
+          <Divider inset={56} />
+          <Pressable
+            style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.fill }]}
+            onPress={() => router.push('/karaoke')}
+          >
+            <View style={[styles.icon, { backgroundColor: '#FFB800' }]}>
+              <Ionicons name="musical-notes" size={16} color="#fff" />
+            </View>
+            <Txt variant="body" style={{ flex: 1 }}>
+              Karaoke
+            </Txt>
+            <Txt variant="callout" tone="secondary">
+              {data ? `${data.prepared.length} ready` : ''}
+            </Txt>
+            <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+          </Pressable>
           <Divider inset={56} />
           <Pressable
             style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.fill }]}
