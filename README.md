@@ -22,13 +22,14 @@ An offline music player for iOS and Android. Import your own files, organize and
 - **Lyrics:** embedded and imported `.lrc` (auto-matched by file name or "Artist - Title"), with synced highlighting and tap-to-seek. A **sync editor** stamps plain lyrics line by line while the song plays. **Generate lyrics** transcribes the song on the device with Whisper (one-time model download of 142 or 466 MB), and **Lyrics for every song** (Settings) does it in the background for songs without lyrics.
 - **Genre detection (v2):** an on-device model (Discogs-EffNet, TFLite) listens to a few seconds of each track. Songs without a genre get the detected main genre automatically (switchable), judged together with the rest of their album for consistency. Finer styles, and genres for songs you've already tagged, are offered as suggestions to accept or dismiss.
 - **Radio & smart shuffle (v2):** "Start radio" from any song or album plays similar-sounding tracks from your library (using the same on-device audio embeddings); an artist's radio plays only that artist. Smart shuffle avoids back-to-back repeats of an artist and keeps the mood flowing.
+- **Studio: karaoke (v3, opt-in):** turn on **Settings → Studio mode** and tap **Sing** on a song. musica removes the singer on the device (HT-Demucs, one-time 166 MB download), then plays the backing track with the lyrics wiping word by word, a notes lane that scores your pitch, key change, a guide-vocal level, and echo/reverb when monitoring through wired headphones. Takes are saved to **My recordings**, where you can re-mix the voice and music levels, play them in the player, or share them.
 - **Wi‑Fi transfer (v2):** open the page shown on your phone in a PC browser on the same network, then drag in songs and `.lrc` files.
 - **Home-screen widget (v2):** Now Playing with artwork and play/pause/skip (Android; iOS is experimental, see [docs/INSTALL.md](docs/INSTALL.md#home-screen-widget)).
 - **Audiobooks & long tracks (v2):** chapters (ID3 CHAP, MP4 and Nero chapter lists), resume where you left off, ±15/30 s skips, and playback speed. Long files are detected automatically, or you can mark them yourself.
 - **Crossfade (v2):** optional, 2–12 s.
 - **Stats & Wrapped (v2):** listening time, top songs, artists and genres per week, month and year, plus an animated Wrapped story.
 - **Library health (v2):** missing artwork, lyrics and genres; untitled or unknown-artist tracks; and duplicates (merge keeps plays and loves).
-- **Online lookups (v2, opt-in):** off by default. When on, the app requests only album artwork (iTunes, then Cover Art Archive). Apart from that, the only download is a Whisper model, and only when you ask for one.
+- **Online lookups (v2, opt-in):** off by default. When on, the app requests only album artwork (iTunes, then Cover Art Archive). Apart from that, the only downloads are a Whisper model and the Studio singing model, and only when you ask for them.
 - **Backup:** export a zip (library only, or library plus music) and restore it.
 - **Design:** light, dark, or system theme; artwork-tinted player; spring animations; haptics; swipe actions (left: play next, right: love); respects Reduce Motion.
 
@@ -86,4 +87,4 @@ Builds run on GitHub Actions. You sideload the iPhone build with a free Apple ID
 
 ## Credits
 
-The genre and mood models are [Discogs-EffNet](https://essentia.upf.edu/models.html) and its mood classification heads by the Music Technology Group (Universitat Pompeu Fabra), licensed CC BY-NC-SA 4.0. That's fine for personal use, but not for a commercial release. Transcription uses [whisper.cpp](https://github.com/ggerganov/whisper.cpp) through whisper.rn.
+The genre and mood models are [Discogs-EffNet](https://essentia.upf.edu/models.html) and its mood classification heads by the Music Technology Group (Universitat Pompeu Fabra), licensed CC BY-NC-SA 4.0. That's fine for personal use, but not for a commercial release. Transcription uses [whisper.cpp](https://github.com/ggerganov/whisper.cpp) through whisper.rn. Studio's vocal separation is [HT-Demucs](https://github.com/facebookresearch/demucs) (MIT), run with ONNX Runtime.

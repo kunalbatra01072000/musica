@@ -8,6 +8,30 @@ import {
   toLrc,
 } from '../lyrics/editor';
 import { activeLineIndex, parseLyrics } from '../lyrics/lrc';
+import { romanizeHindi } from '../lyrics/hindi';
+
+describe('romanizeHindi', () => {
+  it('writes Hindi lyrics the usual Hinglish way', () => {
+    expect(romanizeHindi('बेख़याली में भी तेरा ही ख़याल आए')).toBe(
+      'Bekhyali mein bhi tera hi khayal aaye',
+    );
+    expect(romanizeHindi('तुम ही हो, अब तुम ही हो')).toBe('Tum hi ho, ab tum hi ho');
+  });
+
+  it('drops the silent inherent a at word ends and between syllables', () => {
+    const words = 'समझना धड़कन कमरा दर्द मित्र ज़िंदगी हँसना सनम आदमी';
+    expect(romanizeHindi(words)).toBe('Samajhna dhadkan kamra dard mitra zindagi hansna sanam aadmi');
+  });
+
+  it('handles nasals, conjuncts and vowel glides', () => {
+    expect(romanizeHindi('मैं हैं नहीं आँखें अंबर ज्ञान गई')).toBe('Main hain nahin aankhein ambar gyan gayi');
+  });
+
+  it('leaves English (and Hinglish) words alone', () => {
+    expect(romanizeHindi('Baby तुम')).toBe('Baby tum');
+    expect(romanizeHindi('Hello')).toBe('Hello');
+  });
+});
 
 describe('parseLyrics', () => {
   it('parses synced LRC with metadata, offsets, multi-tags and word timings', () => {

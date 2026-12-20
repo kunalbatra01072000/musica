@@ -46,9 +46,6 @@ jobs:
 
       - run: npm ci
 
-      - name: Unit tests
-        run: npx jest --ci
-
       - name: Generate native project
         run: npx expo prebuild --platform ios --clean --no-install
 

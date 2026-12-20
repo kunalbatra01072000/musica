@@ -9,7 +9,7 @@ import { useAnalysis } from '../ml/queue';
 import { currentTrack, usePlayer } from '../player/store';
 import { bumpLibrary } from '../store/library';
 import { toast, useToast } from '../store/toast';
-import { usePrepare } from '../studio/prepare';
+import { studioBusy } from '../studio/prepare';
 import {
   autoTranscribing,
   cancelGeneration,
@@ -88,13 +88,9 @@ export function startAutoLyrics(retryErrors = false): void {
           toast('Lyrics for every song is off: the speech model was removed', 'information-circle');
           break;
         }
-        // Foreground only (iOS has no GPU in the background), and after genre detection and
-        // Studio preparing a song (each loads a big model).
-        if (
-          AppState.currentState !== 'active' ||
-          useAnalysis.getState().running ||
-          usePrepare.getState().trackId !== null
-        ) {
+        // Foreground only (iOS has no GPU in the background), and not during genre detection or
+        // Studio (preparing a song loads a big model; singing needs the CPU for glitch-free audio).
+        if (AppState.currentState !== 'active' || useAnalysis.getState().running || studioBusy()) {
           await wait(3000);
           continue;
         }

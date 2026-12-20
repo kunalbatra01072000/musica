@@ -126,9 +126,22 @@ class StudioEngine(private val context: Context) {
   val frames: Int get() = music?.frames ?: 0
   val duration: Double get() = frames.toDouble() / rate
 
+  /** Decoded stems are kept in the cache, so singing the same song again starts straight away. */
+  private fun cachedPcm(uri: Uri, name: String): PcmFile {
+    val out = File(context.cacheDir, "$name.pcm")
+    val stamp = File(context.cacheDir, "$name.key")
+    val src = uri.path?.let { File(it) }
+    val key = "$uri|${src?.length()}|${src?.lastModified()}|$rate"
+    if (uri.scheme == "file" && out.exists() && stamp.exists() && stamp.readText() == key) return PcmFile(out, rate, 2)
+    stamp.delete()
+    val pcm = AudioIO.decodeToPcm(context, uri, out, rate, 2)
+    if (uri.scheme == "file") stamp.writeText(key)
+    return pcm
+  }
+
   fun load(instrumental: Uri, vocals: Uri, hasMic: Boolean): Double {
-    val m = AudioIO.decodeToPcm(context, instrumental, File(context.cacheDir, "studio-music.pcm"), rate, 2)
-    val g = AudioIO.decodeToPcm(context, vocals, File(context.cacheDir, "studio-guide.pcm"), rate, 2)
+    val m = cachedPcm(instrumental, "studio-music")
+    val g = cachedPcm(vocals, "studio-guide")
     music = m
     guide = g
     val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)

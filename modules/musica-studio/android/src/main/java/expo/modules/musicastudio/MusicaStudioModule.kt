@@ -23,7 +23,9 @@ class MusicaStudioModule : Module() {
   private val separating = Executors.newSingleThreadExecutor()
   private val main = Handler(Looper.getMainLooper())
   private var separator: Separator? = null
-  private var engine: StudioEngine? = null
+  @Volatile private var engine: StudioEngine? = null
+  /** Bumped by load/unload, so a load that finishes after the screen closed (or a newer load) is dropped. */
+  @Volatile private var generation = 0
   private var ticking = false
 
   private val context get() = appContext.reactContext ?: throw CodedException("No context")
@@ -93,13 +95,25 @@ class MusicaStudioModule : Module() {
       stopTicking()
       engine?.release()
       engine = null
+      val gen = ++generation
       work.execute {
         try {
+          if (gen != generation) throw CodedException("Unloaded")
           val e = StudioEngine(ctx)
           val hasMic = ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-          val duration = e.load(uriOf(instrumental), uriOf(vocals), hasMic)
+          val duration = try {
+            e.load(uriOf(instrumental), uriOf(vocals), hasMic)
+          } catch (t: Throwable) {
+            e.release()
+            throw t
+          }
+          if (gen != generation) {
+            e.release()
+            throw CodedException("Unloaded")
+          }
           e.onEnded = { main.post { sendEvent("onEnded", mapOf<String, Any>()) } }
+          engine?.release()
           engine = e
           main.post { startTicking() }
           promise.resolve(mapOf("duration" to duration))
@@ -139,6 +153,7 @@ class MusicaStudioModule : Module() {
     }
 
     Function("unload") {
+      generation++
       stopTicking()
       engine?.release()
       engine = null

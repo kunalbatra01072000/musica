@@ -1,7 +1,8 @@
 name: Android (APK)
 
 # Builds an installable APK on GitHub's free Linux runners.
-# Runs on demand and on pushes to main (Linux minutes are cheap).
+# Runs on demand only: APKs are normally built locally (scripts/android-local.ps1), and the
+# private repo's free Actions minutes are better spent on iOS builds.
 on:
   workflow_dispatch:
     inputs:
@@ -10,9 +11,6 @@ on:
         type: choice
         options: [development, release]
         default: release
-  push:
-    branches: [main, master]
-    paths-ignore: ['**.md', 'docs/**']
 
 concurrency:
   group: android-${{ github.ref }}-${{ inputs.variant || 'release' }}

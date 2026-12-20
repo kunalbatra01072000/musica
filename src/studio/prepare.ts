@@ -27,9 +27,23 @@ interface PrepareState {
   trackId: number | null;
   stage: PrepareStage | null;
   progress: number;
+  /** The karaoke screen is open. */
+  singing: boolean;
 }
 
-export const usePrepare = create<PrepareState>(() => ({ trackId: null, stage: null, progress: 0 }));
+export const usePrepare = create<PrepareState>(() => ({ trackId: null, stage: null, progress: 0, singing: false }));
+
+/** Background lyrics wait while Studio is preparing a song or you're singing (CPU and memory). */
+export const studioBusy = () => {
+  const s = usePrepare.getState();
+  return s.trackId !== null || s.singing;
+};
+
+/** Called by the karaoke screen when it opens and closes. */
+export function setSinging(on: boolean): void {
+  usePrepare.setState({ singing: on });
+  if (on && autoTranscribing()) cancelGeneration();
+}
 
 /** Prepared parts of a song, if their files are still there. */
 export async function preparedAsset(trackId: number): Promise<StudioAsset | null> {

@@ -11,7 +11,14 @@ import { pickAudioFiles, pickFolder, pickLyricsFiles } from '@/import/sources';
 import { refreshAutoLyrics, setAutoLyrics, useAutoLyrics } from '@/lyrics/auto';
 import { enableStudio } from '@/studio/enable';
 import { setStudioMode, useStudio } from '@/studio/model';
-import { deleteModels, installedModel, WHISPER_MODELS } from '@/lyrics/generate';
+import {
+  deleteModels,
+  type HindiScript,
+  hindiScript,
+  installedModel,
+  setHindiScript,
+  WHISPER_MODELS,
+} from '@/lyrics/generate';
 import { withSpeechModel } from '@/lyrics/generateFlow';
 import { refreshAnalysisProgress, useAnalysis } from '@/ml/queue';
 import { setOnline, useOnline } from '@/online/settings';
@@ -127,6 +134,10 @@ function SmartSection() {
   const { running, done, failed, total, auto } = useAnalysis();
   const { data: pending } = useQuery((db) => countPendingSuggestions(db));
   const [model, setModel] = useState(installedModel);
+  const [script, setScript] = useState<HindiScript>('roman');
+  useEffect(() => {
+    void hindiScript().then(setScript);
+  }, []);
   const autoLyrics = useAutoLyrics();
   useEffect(() => {
     void refreshAnalysisProgress();
@@ -219,6 +230,28 @@ function SmartSection() {
                   },
                 })
             : undefined
+        }
+      />
+      <Divider inset={56} />
+      <Row
+        icon="language"
+        color="#D6409F"
+        title="Hindi lyrics"
+        value={script === 'roman' ? 'Roman' : 'Devanagari'}
+        onPress={() =>
+          showActions({
+            title: 'Hindi lyrics',
+            subtitle: 'How lyrics written for Hindi and Hinglish songs are spelled. Applies to new lyrics.',
+            actions: (['roman', 'devanagari'] as const).map((s) => ({
+              label: s === 'roman' ? 'Roman (Tum hi ho)' : 'Devanagari (\u0924\u0941\u092e \u0939\u0940 \u0939\u094b)',
+              icon: 'text-outline' as const,
+              selected: s === script,
+              onPress: () => {
+                setScript(s);
+                void setHindiScript(s);
+              },
+            })),
+          })
         }
       />
     </Card>

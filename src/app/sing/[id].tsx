@@ -26,7 +26,7 @@ import { pause as pausePlayer, restoreAudioMode } from '@/player/engine';
 import { useLive } from '@/studio/live';
 import { karaokeLines, type KaraokeLine } from '@/studio/melody';
 import { loadSingPrefs, saveSingPrefs, type SingPrefs, studioModelInstalled } from '@/studio/model';
-import { cancelPrepare, prepareSong, preparedAsset, usePrepare } from '@/studio/prepare';
+import { cancelPrepare, prepareSong, preparedAsset, setSinging, usePrepare } from '@/studio/prepare';
 import { newTakePath, saveTake } from '@/studio/recordings';
 import { ScoreKeeper, stars } from '@/studio/scoring';
 import { KaraokeLyrics } from '@/studio/ui/KaraokeLyrics';
@@ -83,6 +83,7 @@ export default function Sing() {
   const keyRef = useRef(0);
   const recordingRef = useRef<string | null>(null);
   const loaded = useRef(false);
+  const mounted = useRef(true);
 
   const mix: StudioMixSettings | null = prefs ? { ...prefs, key } : null;
 
@@ -95,6 +96,11 @@ export default function Sing() {
     setMicOk(!!perm?.granted);
     const p = await loadSingPrefs();
     const r = await studio.load(absUri(a.instrumentalPath)!, absUri(a.vocalsPath)!);
+    // Closed while loading: the cleanup below ran before there was anything to unload.
+    if (!mounted.current) {
+      studio.unload();
+      return;
+    }
     loaded.current = true;
     studio.setMix({ ...p, key: 0 });
     studio.setMonitor(p.monitor);
@@ -180,8 +186,12 @@ export default function Sing() {
   }, [phase]);
 
   // Leaving: stop everything and hand the audio back to the player.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    setSinging(true);
+    return () => {
+      mounted.current = false;
+      setSinging(false);
       const studio = MusicaStudio;
       if (recordingRef.current) {
         const path = recordingRef.current;
@@ -192,9 +202,8 @@ export default function Sing() {
       }
       if (loaded.current) studio?.unload();
       void restoreAudioMode();
-    },
-    [],
-  );
+    };
+  }, []);
 
   // ---------- Controls ----------
 

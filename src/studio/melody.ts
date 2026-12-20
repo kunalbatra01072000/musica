@@ -1,4 +1,5 @@
 import type { MelodyNote, TimedWord } from '../db/repos/studio';
+import { romanizeHindi } from '../lyrics/hindi';
 import type { LyricLine } from '../lyrics/lrc';
 
 export const hzToMidi = (hz: number) => 69 + 12 * Math.log2(hz / 440);
@@ -72,8 +73,9 @@ export interface KaraokeLine {
   words: KaraokeWord[];
 }
 
+// Hindi in either script matches (the lyrics may be Devanagari and the heard words Roman).
 const norm = (w: string) =>
-  w
+  romanizeHindi(w, false)
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')

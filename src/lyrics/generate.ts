@@ -3,10 +3,12 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { openDb } from '../db/client';
 import type { TrackRow } from '../db/repos/library';
 import { setLyrics } from '../db/repos/lyrics';
+import { getSetting, setSetting } from '../db/repos/settings';
 import { absUri } from '../lib/paths';
 import { MusicaMedia } from '../native/media';
 import { bumpLibrary } from '../store/library';
 import { type EditLine, toLrc } from './editor';
+import { romanizeHindi } from './hindi';
 
 export type ModelKind = 'base' | 'small';
 
@@ -94,7 +96,7 @@ interface WhisperContext {
     },
   ): {
     stop: () => Promise<void>;
-    promise: Promise<{ segments: { text: string; t0: number; t1: number }[]; isAborted?: boolean }>;
+    promise: Promise<{ segments: { text: string; t0: number; t1: number }[]; language?: string; isAborted?: boolean }>;
   };
   release(): Promise<void>;
 }
@@ -103,8 +105,14 @@ interface WhisperModule {
 }
 let ctx: { kind: ModelKind; context: WhisperContext } | null = null;
 let current: { stop: () => Promise<void> } | null = null;
+/** Jobs numbered up to here were stopped; checked between steps, as Whisper may not have started. */
+let jobSeq = 0;
+let stoppedUpTo = 0;
 
-export const cancelGeneration = () => void current?.stop();
+export const cancelGeneration = () => {
+  stoppedUpTo = jobSeq;
+  void current?.stop();
+};
 
 /** Thrown by transcribeTrack; the message says which step failed. */
 export class TranscribeError extends Error {}
@@ -157,22 +165,117 @@ export function transcribeTrack(
 
 type Segment = { text: string; t0: number; t1: number };
 
-/** Decodes `audioUri` and runs Whisper on it; segment times are in 10 ms units. */
+/** Where (as a fraction of the song) the language is listened for: intros are often instrumental. */
+const DETECT_AT = [0.35, 0.6];
+const DETECT_SECONDS = 30;
+
+/**
+ * The song's language from what Whisper heard at a few places. Urdu is the same spoken language
+ * as Hindi (Whisper often says "ur" for Bollywood songs), and Hinglish songs switch back and forth,
+ * so any Hindi makes it a Hindi song.
+ */
+export function pickLanguage(heard: string[]): string {
+  const langs = heard.filter(Boolean).map((l) => (l === 'ur' ? 'hi' : l));
+  if (!langs.length) return 'auto';
+  if (langs.includes('hi')) return 'hi';
+  if (langs.every((l) => l === langs[0])) return langs[0]!;
+  return langs.includes('en') ? 'en' : langs[0]!;
+}
+
+/**
+ * Without a hint Whisper often hears a whole song as "[MUSIC PLAYING]"; music notes make it write
+ * the singing down. For Hindi the notes make the Accurate model skip verses, while a line of
+ * Hinglish makes it write the song in Roman script (the usual way). A Devanagari hint makes it
+ * loop, and the Standard model just repeats any hint, so those keep the notes.
+ */
+export const HINGLISH_PROMPT = '♪ Dil ki baatein, pyaar ke geet, yeh zindagi ke rang ♪';
+const promptFor = (language: string, kind: ModelKind, script: HindiScript) =>
+  language === 'hi' && kind === 'small' && script === 'roman' ? HINGLISH_PROMPT : '♪ ♪ ♪';
+
+const wordsOf = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+
+/** True if `a` appears word for word somewhere in `b`. */
+function isStretchOf(a: string[], b: string[]): boolean {
+  for (let s = 0; s + a.length <= b.length; s++) if (a.every((w, k) => w === b[s + k])) return true;
+  return false;
+}
+
+/**
+ * Drops runs of segments (whole lines, or single words when timing words) that only repeat the
+ * hint: 4+ words in a row taken straight from it.
+ */
+export function dropPromptEcho<T extends { text: string }>(segments: T[], prompt: string): T[] {
+  const hint = wordsOf(prompt);
+  if (hint.length < 4) return segments;
+  const out: T[] = [];
+  let i = 0;
+  while (i < segments.length) {
+    let heard: string[] = [];
+    let end = -1;
+    for (let j = i; j < segments.length; j++) {
+      heard = heard.concat(wordsOf(segments[j]!.text));
+      if (!isStretchOf(heard, hint)) break;
+      if (heard.length >= 4) end = j;
+    }
+    if (end >= 0) i = end + 1;
+    else out.push(segments[i++]!);
+  }
+  return out;
+}
+
+type Job = ReturnType<WhisperContext['transcribe']>;
+
+async function runJob(job: Job): Promise<{ segments: Segment[]; language?: string }> {
+  current = job;
+  let out;
+  try {
+    out = await job.promise;
+  } catch (e) {
+    // Start from a fresh context next time in case this one is unusable.
+    const old = ctx;
+    ctx = null;
+    void old?.context.release().catch(() => {});
+    throw e;
+  } finally {
+    current = null;
+  }
+  if (out.isAborted) throw new TranscribeCancelled('Stopped');
+  return out;
+}
+
+/**
+ * Decodes `audioUri` and runs Whisper on it; segment times are in 10 ms units. The language is
+ * detected from the middle of the song rather than its (often instrumental) start.
+ */
 async function whisperRun(
   audioUri: string,
   options: { maxLen?: number; tokenTimestamps?: boolean },
   onProgress?: (f: number) => void,
-): Promise<Segment[]> {
+): Promise<{ segments: Segment[]; language: string }> {
   const media = MusicaMedia;
   const kind = installedModel();
   if (!media || !kind) throw new TranscribeError('Speech model not installed');
   const wav = new File(Paths.cache, 'lyrics.wav');
+  const clip = new File(Paths.cache, 'lyrics-clip.wav');
+  const path = (f: File) => f.uri.replace(/^file:\/\//, '');
+  const job = ++jobSeq;
+  const checkStop = () => {
+    if (job <= stoppedUpTo) throw new TranscribeCancelled('Stopped');
+  };
   try {
     onProgress?.(0.02);
-    await step("Couldn't read the song", async () => {
-      const samples = await media.decodePcm(audioUri, wav.uri, 0, 0, 'wav');
-      if (!samples) throw new Error('no audio found');
+    const samples = await step("Couldn't read the song", async () => {
+      const n = await media.decodePcm(audioUri, wav.uri, 0, 0, 'wav');
+      if (!n) throw new Error('no audio found');
+      return n;
     });
+    checkStop();
     const context = await step("Couldn't load the speech model", async () => {
       // Required lazily: the native module loads on import.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -181,48 +284,74 @@ async function whisperRun(
         const old = ctx;
         ctx = null;
         await old?.context.release().catch(() => {});
-        ctx = { kind, context: await initWhisper({ filePath: modelFile(kind).uri.replace(/^file:\/\//, '') }) };
+        ctx = { kind, context: await initWhisper({ filePath: path(modelFile(kind)) }) };
       }
       return ctx.context;
     });
-    const res = await step('Transcription failed', async () => {
-      const job = context.transcribe(wav.uri.replace(/^file:\/\//, ''), {
-        language: 'auto',
-        // Without a hint Whisper often hears a whole song as "[MUSIC PLAYING]"; music notes as the
-        // prompt make it transcribe the singing (in any language).
-        prompt: '♪ ♪ ♪',
-        ...options,
-        onProgress: (p: number) => onProgress?.(0.05 + (p / 100) * 0.95),
-      });
-      current = job;
-      let out;
-      try {
-        out = await job.promise;
-      } catch (e) {
-        // Start from a fresh context next time in case this one is unusable.
-        const old = ctx;
-        ctx = null;
-        void old?.context.release().catch(() => {});
-        throw e;
+    checkStop();
+
+    // Whisper only listens to the first 30 s of what it's given to tell the language.
+    const seconds = samples / 16000;
+    let language = 'auto';
+    if (seconds >= 2 * DETECT_SECONDS) {
+      const heard: string[] = [];
+      for (const [i, at] of DETECT_AT.entries()) {
+        await step("Couldn't read the song", () =>
+          media.decodePcm(audioUri, clip.uri, seconds * at, DETECT_SECONDS, 'wav'),
+        );
+        checkStop();
+        const r = await step('Transcription failed', () =>
+          runJob(context.transcribe(path(clip), { language: 'auto', prompt: '♪ ♪ ♪' })),
+        );
+        heard.push(r.language ?? '');
+        onProgress?.(0.04 + ((i + 1) / DETECT_AT.length) * 0.08);
+        checkStop();
       }
-      if (out.isAborted) throw new TranscribeCancelled('Stopped');
-      return out;
-    });
-    return res.segments;
+      language = pickLanguage(heard);
+    }
+
+    const prompt = promptFor(language, kind, await hindiScript());
+    const res = await step('Transcription failed', () =>
+      runJob(
+        context.transcribe(path(wav), {
+          language,
+          prompt,
+          ...options,
+          onProgress: (p: number) => onProgress?.(0.12 + (p / 100) * 0.88),
+        }),
+      ),
+    );
+    // Over instrumental parts Whisper sometimes writes the hint itself down.
+    const segments = dropPromptEcho(res.segments, prompt);
+    return { segments, language: language === 'auto' ? (res.language ?? '') : language };
   } finally {
     current = null;
     if (wav.exists) wav.delete();
+    if (clip.exists) clip.delete();
   }
 }
 
 async function transcribeNow(t: TrackRow, onProgress?: (f: number) => void): Promise<number> {
-  const segments = await whisperRun(absUri(t.filePath)!, {}, onProgress);
-  const lines = segmentsToLines(segments);
+  const { segments, language } = await whisperRun(absUri(t.filePath)!, {}, onProgress);
+  let lines = segmentsToLines(segments);
+  if (language === 'hi' && (await hindiScript()) === 'roman')
+    lines = lines.map((l) => ({ ...l, text: romanizeHindi(l.text) }));
   if (lines.length) {
     await setLyrics(await openDb(), t.id, 'generated', toLrc(lines, { title: t.title, artist: t.artist, album: t.album }));
     bumpLibrary();
   }
   return lines.length;
+}
+
+/** How Hindi lyrics are written: Roman ("Tum hi ho", the usual way online) or Devanagari. */
+export type HindiScript = 'roman' | 'devanagari';
+
+export async function hindiScript(): Promise<HindiScript> {
+  return getSetting<HindiScript>(await openDb(), 'lyrics.hindiScript', 'roman');
+}
+
+export async function setHindiScript(script: HindiScript): Promise<void> {
+  await setSetting(await openDb(), 'lyrics.hindiScript', script);
 }
 
 /**
@@ -234,9 +363,13 @@ export function transcribeWords(audioUri: string, onProgress?: (f: number) => vo
   const run = queue.then(async () => {
     running = 'manual';
     try {
-      const segments = await whisperRun(audioUri, { maxLen: 1, tokenTimestamps: true }, onProgress);
+      const { segments, language } = await whisperRun(audioUri, { maxLen: 1, tokenTimestamps: true }, onProgress);
+      const roman = language === 'hi' && (await hindiScript()) === 'roman';
       return segments
-        .map((sg) => [sg.t0 / 100, sg.t1 / 100, sg.text.replace(/[\u266a\u266b]/g, '').trim()] as [number, number, string])
+        .map((sg) => {
+          const w = sg.text.replace(/[\u266a\u266b]/g, '').trim();
+          return [sg.t0 / 100, sg.t1 / 100, roman ? romanizeHindi(w, false) : w] as [number, number, string];
+        })
         .filter(([, , w]) => /[\p{L}\p{N}]/u.test(w) && !/^[[(*{]/.test(w));
     } finally {
       running = null;

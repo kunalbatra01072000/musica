@@ -18,7 +18,7 @@ import type { Db } from '../db/types';
 import { centroid, decode, encode, normalize, project, similarity } from '../ml/embedding';
 import { mainGenres, splitLabel, suggestGenres, topStyles } from '../ml/genres';
 import { DISCOGS_LABELS } from '../ml/labels';
-import { segmentsToLines } from '../lyrics/generate';
+import { dropPromptEcho, HINGLISH_PROMPT, pickLanguage, segmentsToLines } from '../lyrics/generate';
 import { hzToMel, melFilterbank, melSpectrogram, melToHz, N_MELS, PATCH, patches, SR } from '../ml/mel';
 import { type Candidate, radioOrder, smartShuffle } from '../radio/radio';
 import { testDb } from './fixtures/db';
@@ -301,6 +301,30 @@ describe('lyrics transcription cleanup', () => {
     expect(segmentsToLines(noise.map(seg))).toEqual([]);
     const lines = segmentsToLines(['♪ We were going way too fast ♪', '♫Chasing down the hourglass', '(Ooh) headed out'].map(seg));
     expect(lines.map((l) => l.text)).toEqual(['We were going way too fast', 'Chasing down the hourglass', '(Ooh) headed out']);
+  });
+
+  it('drops lines and word runs that only repeat the Hinglish hint', () => {
+    const lines = [HINGLISH_PROMPT, '♪ Dil ki baatein, pyaar ke geet ♪', '♪ Be khayaali mein bhi tera hi khayaal aaye ♪', 'Dil ki'];
+    expect(dropPromptEcho(lines.map((text) => ({ text })), HINGLISH_PROMPT).map((s) => s.text)).toEqual([
+      '♪ Be khayaali mein bhi tera hi khayaal aaye ♪',
+      'Dil ki',
+    ]);
+    const words = ['Dil', 'ki', 'baatein,', 'pyaar', 'Tera', 'hi', 'khayaal'].map((text) => ({ text }));
+    expect(dropPromptEcho(words, HINGLISH_PROMPT).map((s) => s.text)).toEqual(['Tera', 'hi', 'khayaal']);
+    expect(dropPromptEcho(words, '♪ ♪ ♪')).toEqual(words);
+  });
+});
+
+describe('song language', () => {
+  it('treats Urdu and any Hindi as a Hindi song', () => {
+    expect(pickLanguage(['ur', 'en'])).toBe('hi');
+    expect(pickLanguage(['en', 'hi'])).toBe('hi');
+  });
+
+  it('agrees on one language, else prefers English, else lets Whisper decide', () => {
+    expect(pickLanguage(['es', 'es'])).toBe('es');
+    expect(pickLanguage(['en', 'ja'])).toBe('en');
+    expect(pickLanguage(['', ''])).toBe('auto');
   });
 });
 
