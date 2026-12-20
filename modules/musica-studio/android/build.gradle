@@ -11,6 +11,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName "1.0.0"
+    // ONNX Runtime's JNI code looks its Java classes up by name.
+    consumerProguardFiles "proguard-rules.pro"
   }
 }
 
