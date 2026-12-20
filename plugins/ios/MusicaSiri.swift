@@ -191,17 +191,26 @@ struct SearchMusicaIntent: AppIntent {
   }
 }
 
-/// Raw values match MoodId in src/mood/moods.ts.
+/// Words Siri understands for each mood (one case per word: synonyms need iOS 17).
 enum MusicaMood: String, AppEnum {
-  case low, chill, happy, dance, energy
+  case sad, slow, chill, calm, relaxing, happy, upbeat, dance, party, energetic, workout
+
+  /// MoodId in src/mood/moods.ts.
+  var moodId: String {
+    switch self {
+    case .sad, .slow: return "low"
+    case .chill, .calm, .relaxing: return "chill"
+    case .happy, .upbeat: return "happy"
+    case .dance, .party: return "dance"
+    case .energetic, .workout: return "energy"
+    }
+  }
 
   static let typeDisplayRepresentation: TypeDisplayRepresentation = "Mood"
   static let caseDisplayRepresentations: [MusicaMood: DisplayRepresentation] = [
-    .low: DisplayRepresentation(title: "sad", synonyms: ["slow", "melancholy", "low"]),
-    .chill: DisplayRepresentation(title: "chill", synonyms: ["calm", "relaxing", "mellow"]),
-    .happy: DisplayRepresentation(title: "happy", synonyms: ["upbeat", "feel good", "cheerful"]),
-    .dance: DisplayRepresentation(title: "dance", synonyms: ["party", "dancing"]),
-    .energy: DisplayRepresentation(title: "energetic", synonyms: ["workout", "gym", "pump up"]),
+    .sad: "sad", .slow: "slow", .chill: "chill", .calm: "calm", .relaxing: "relaxing",
+    .happy: "happy", .upbeat: "upbeat", .dance: "dance", .party: "party",
+    .energetic: "energetic", .workout: "workout",
   ]
 }
 
@@ -215,7 +224,7 @@ struct PlayMoodIntent: AppIntent {
   var mood: MusicaMood
 
   func perform() async throws -> some IntentResult {
-    MusicaSiri.send(["action": "play", "id": "col:mood-\(mood.rawValue)"])
+    MusicaSiri.send(["action": "play", "id": "col:mood-\(mood.moodId)"])
     return .result()
   }
 }

@@ -6,7 +6,7 @@ import { saveAnalysis, saveMood } from '../db/repos/analysis';
 import { insertTrack, setTrackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
 import type { Db } from '../db/types';
 import { MOOD_KEYS, type MoodScores, moodForward, parseMoodHeads } from '../ml/mood';
-import { moodFromText } from '../mood/moods';
+import { moodFromText, MOODS } from '../mood/moods';
 import { collectionFromKey, collectionTracks, listMoods } from '../playlists/collections';
 import { compileRules } from '../playlists/rules';
 import { testDb } from './fixtures/db';
@@ -178,5 +178,9 @@ describe('mood mixes', () => {
     expect(named.tracks[named.index]!.title).toBe('Sunshine');
     const siri = await resolveSiri(db, { action: 'play', id: 'col:mood-dance' });
     expect(siri).toMatchObject({ context: 'Dance', shuffle: true });
+    // Every mood Siri can send exists here.
+    const swift = readFileSync(join(__dirname, '../../plugins/ios/MusicaSiri.swift'), 'utf8');
+    const ids = [...swift.matchAll(/case [.\w, ]+: return "(\w+)"/g)].map((m) => m[1]!);
+    expect(ids.sort()).toEqual(MOODS.map((m) => m.id).sort());
   });
 });
