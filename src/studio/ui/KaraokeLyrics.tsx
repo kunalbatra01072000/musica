@@ -29,7 +29,8 @@ export function KaraokeLyrics({ lines, accent }: { lines: KaraokeLine[]; accent:
     );
 
   const current = li >= 0 ? lines[li] : undefined;
-  const upcoming = lines.slice(li + 1, li + 3);
+  // Before the first line it's shown (dimmed) in the middle, so the list starts after it.
+  const upcoming = lines.slice(Math.max(li, 0) + 1, Math.max(li, 0) + 3);
   const previous = li > 0 ? lines[li - 1] : undefined;
   const lineText = (l: KaraokeLine) => l.words.map((w) => w.text).join(' ');
   return (
@@ -53,7 +54,7 @@ export function KaraokeLyrics({ lines, accent }: { lines: KaraokeLine[]; accent:
       )}
       {upcoming.map((l, i) => (
         <Text
-          key={li + 1 + i}
+          key={Math.max(li, 0) + 1 + i}
           style={[typeScale.headline, styles.next, { opacity: i === 0 ? 0.6 : 0.35 }]}
           numberOfLines={2}
         >

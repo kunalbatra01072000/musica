@@ -82,9 +82,14 @@ class KeyShifter(private val rate: Int) {
  * through a low-latency AudioTrack; the mic (with echo/reverb) is mixed in for monitoring and
  * tapped for recording and live pitch.
  */
+/** The device's native output rate: the engine (and mixing, to reuse its decoded stems) runs at it. */
+fun outputRate(context: Context): Int =
+  (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+    .getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
+
 class StudioEngine(private val context: Context) {
   private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-  val rate: Int = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
+  val rate: Int = outputRate(context)
 
   private var music: PcmFile? = null
   private var guide: PcmFile? = null
@@ -126,22 +131,9 @@ class StudioEngine(private val context: Context) {
   val frames: Int get() = music?.frames ?: 0
   val duration: Double get() = frames.toDouble() / rate
 
-  /** Decoded stems are kept in the cache, so singing the same song again starts straight away. */
-  private fun cachedPcm(uri: Uri, name: String): PcmFile {
-    val out = File(context.cacheDir, "$name.pcm")
-    val stamp = File(context.cacheDir, "$name.key")
-    val src = uri.path?.let { File(it) }
-    val key = "$uri|${src?.length()}|${src?.lastModified()}|$rate"
-    if (uri.scheme == "file" && out.exists() && stamp.exists() && stamp.readText() == key) return PcmFile(out, rate, 2)
-    stamp.delete()
-    val pcm = AudioIO.decodeToPcm(context, uri, out, rate, 2)
-    if (uri.scheme == "file") stamp.writeText(key)
-    return pcm
-  }
-
   fun load(instrumental: Uri, vocals: Uri, hasMic: Boolean): Double {
-    val m = cachedPcm(instrumental, "studio-music")
-    val g = cachedPcm(vocals, "studio-guide")
+    val m = AudioIO.cachedPcm(context, instrumental, "studio-music", rate)
+    val g = AudioIO.cachedPcm(context, vocals, "studio-guide", rate)
     music = m
     guide = g
     val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)

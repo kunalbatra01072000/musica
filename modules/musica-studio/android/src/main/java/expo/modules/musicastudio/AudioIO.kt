@@ -237,6 +237,22 @@ object AudioIO {
     return frames
   }
 
+  /**
+   * Stereo stems decoded once into the cache and reused while the file is unchanged, so singing a
+   * song again, and mixing the take right after singing, don't decode it again.
+   */
+  fun cachedPcm(context: Context, uri: Uri, name: String, rate: Int): PcmFile {
+    val out = File(context.cacheDir, "$name.pcm")
+    val stamp = File(context.cacheDir, "$name.key")
+    val src = uri.path?.let { File(it) }
+    val key = "$uri|${src?.length()}|${src?.lastModified()}|$rate"
+    if (uri.scheme == "file" && out.exists() && stamp.exists() && stamp.readText() == key) return PcmFile(out, rate, 2)
+    stamp.delete()
+    val pcm = decodeToPcm(context, uri, out, rate, 2)
+    if (uri.scheme == "file") stamp.writeText(key)
+    return pcm
+  }
+
   /** Decodes to a 16-bit interleaved PCM file at [rate] / [channels]. */
   fun decodeToPcm(context: Context, uri: Uri, out: File, rate: Int, channels: Int): PcmFile {
     BufferedOutputStream(FileOutputStream(out), 1 shl 16).use { os ->

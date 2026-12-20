@@ -6,8 +6,6 @@ import java.io.File
 
 /** Mixes a recorded take with the song offline, with the same key shift and voice effects as live. */
 object StudioRenderer {
-  private const val RATE = 44100
-
   fun render(
     context: Context,
     instrumental: Uri,
@@ -18,22 +16,23 @@ object StudioRenderer {
     songStart: Double,
     offsetMs: Double,
   ): Double {
-    val cache = context.cacheDir
-    val music = AudioIO.decodeToPcm(context, instrumental, File(cache, "render-music.pcm"), RATE, 2)
-    val guide = AudioIO.decodeToPcm(context, vocals, File(cache, "render-guide.pcm"), RATE, 2)
-    val take = AudioIO.decodeToPcm(context, voice, File(cache, "render-voice.pcm"), RATE, 1)
+    // Same rate and cache as the live engine: right after singing, the stems are already decoded.
+    val rate = outputRate(context)
+    val music = AudioIO.cachedPcm(context, instrumental, "studio-music", rate)
+    val guide = AudioIO.cachedPcm(context, vocals, "studio-guide", rate)
+    val take = AudioIO.decodeToPcm(context, voice, File(context.cacheDir, "render-voice.pcm"), rate, 1)
     try {
-      val startFrame = (songStart.coerceAtLeast(0.0) * RATE).toInt()
-      val endFrame = minOf(music.frames, startFrame + take.frames + (1.5 * RATE).toInt())
+      val startFrame = (songStart.coerceAtLeast(0.0) * rate).toInt()
+      val endFrame = minOf(music.frames, startFrame + take.frames + (1.5 * rate).toInt())
       if (endFrame <= startFrame) throw StudioException("Nothing to mix")
       // Positive offset = the take moves earlier (latency + the user's timing tweak).
-      val shift = (offsetMs / 1000 * RATE).toInt()
-      val key = KeyShifter(RATE).apply { setKey(mix.key) }
-      val fx = VoiceFx(RATE).apply {
+      val shift = (offsetMs / 1000 * rate).toInt()
+      val key = KeyShifter(rate).apply { setKey(mix.key) }
+      val fx = VoiceFx(rate).apply {
         echo = mix.echo
         reverb = mix.reverb
       }
-      val writer = AacWriter(out, RATE, 2, 256_000)
+      val writer = AacWriter(out, rate, 2, 256_000)
       try {
         val block = 2048
         val buf = ShortArray(block * 2)
@@ -62,10 +61,10 @@ object StudioRenderer {
       }
       return writer.durationSec
     } finally {
-      for (p in listOf(music, guide, take)) {
-        p.close()
-        p.file.delete()
-      }
+      music.close()
+      guide.close()
+      take.close()
+      take.file.delete()
     }
   }
 }
