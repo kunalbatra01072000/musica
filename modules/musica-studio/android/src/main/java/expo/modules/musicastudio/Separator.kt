@@ -45,7 +45,11 @@ class Separator(private val context: Context) {
       progress(0.02)
 
       val opts = OrtSession.SessionOptions().apply {
-        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        // Graph optimisation constant-folds the fp16 weights into fp32 copies: peak memory goes
+        // from ~0.9 GB to ~4.6 GB and the OS kills the app, so run the graph as shipped.
+        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
+        setCPUArenaAllocator(false)
+        setMemoryPatternOptimization(false)
         setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 6))
       }
       session = env.createSession(model.absolutePath, opts)

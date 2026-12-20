@@ -21,7 +21,11 @@ static NSError *OrtError(const char *message) {
   try {
     _env = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "musica");
     Ort::SessionOptions options;
-    options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    // Graph optimisation constant-folds the fp16 weights into fp32 copies (peak ~4.6 GB instead
+    // of ~0.9 GB), which gets the app killed, so run the graph as shipped.
+    options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_DISABLE_ALL);
+    options.DisableCpuMemArena();
+    options.DisableMemPattern();
     options.SetIntraOpNumThreads(threads);
     _session = std::make_unique<Ort::Session>(*_env, path.UTF8String, options);
   } catch (const Ort::Exception &e) {
