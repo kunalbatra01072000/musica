@@ -2,14 +2,20 @@ import { insertTrack, setTrackGenres, upsertAlbum, upsertArtist } from '../db/re
 import type { Db } from '../db/types';
 import {
   activity,
+  firstSong,
   fmtListening,
+  hasWrapped,
+  karaokeStats,
+  onRepeat,
   overview,
   periodRange,
   persona,
   rhythm,
   streaks,
   topArtists,
+  topDecades,
   topGenres,
+  topMoods,
   topTracks,
 } from '../stats/stats';
 import { testDb } from './fixtures/db';
@@ -111,6 +117,83 @@ describe('listening stats', () => {
     for (const d of [1, 2, 3, 4, 10, 11]) await play(db, a, at(2026, 5, d), 30);
     expect(await streaks(db, at(2026, 5, 12, 9))).toEqual({ current: 2, longest: 4 });
     expect(await streaks(db, at(2026, 5, 20))).toEqual({ current: 0, longest: 4 });
+  });
+
+  it('adds moods, eras, a song on repeat and the first song', async () => {
+    const db = await testDb();
+    const calm = await addTrack(db, 'Calm', 'Ana', 'Pop');
+    const loud = await addTrack(db, 'Loud', 'Ben', 'Rock');
+    await db.run('UPDATE tracks SET year = ? WHERE id = ?', [1994, calm]);
+    await db.run('UPDATE tracks SET year = ? WHERE id = ?', [2012, loud]);
+    const mood = (id: number, v: Record<string, number>) =>
+      db.run(
+        `INSERT INTO track_mood (track_id, analyzed_at, happy, sad, relaxed, aggressive, party, dance, acoustic)
+         VALUES (?, 1, ?, ?, ?, ?, ?, ?, 0.5)`,
+        [id, v.happy!, v.sad!, v.relaxed!, v.aggressive!, v.party!, v.dance!],
+      );
+    await mood(calm, {
+      happy: 0.1,
+      sad: 0.05,
+      relaxed: 0.95,
+      aggressive: 0.05,
+      party: 0.05,
+      dance: 0.1,
+    });
+    await mood(loud, {
+      happy: 0.1,
+      sad: 0.1,
+      relaxed: 0.1,
+      aggressive: 0.9,
+      party: 0.9,
+      dance: 0.1,
+    });
+    await play(db, loud, at(2026, 4, 1, 8), 100);
+    for (const h of [9, 10, 11]) await play(db, calm, at(2026, 4, 2, h), 100);
+
+    const r = periodRange('2026-04')!;
+    const moods = await topMoods(db, r);
+    expect(moods.find((m) => m.mood.id === 'chill')?.seconds).toBe(300);
+    expect(moods.find((m) => m.mood.id === 'energy')?.seconds).toBe(100);
+    expect(moods[0]!.share).toBeGreaterThan(moods.at(-1)!.share);
+
+    expect((await topDecades(db, r)).map((d) => [d.decade, d.seconds])).toEqual([
+      [1990, 300],
+      [2010, 100],
+    ]);
+    expect(await onRepeat(db, r)).toMatchObject({ title: 'Calm', plays: 3, day: '2026-04-02' });
+    expect((await firstSong(db, r))?.title).toBe('Loud');
+  });
+
+  it('summarises karaoke takes', async () => {
+    const db = await testDb();
+    const a = await addTrack(db, 'Alpha', 'Ana', 'Pop');
+    const take = (
+      createdAt: number,
+      score: number | null,
+      duration = 60,
+      trackId: number | null = a,
+    ) =>
+      db.run(
+        `INSERT INTO recordings (track_id, title, voice_path, mix_path, created_at, duration, mix, score)
+         VALUES (?, 'Alpha', 'v.m4a', 'm.m4a', ?, ?, '{}', ?)`,
+        [trackId, createdAt, duration, score],
+      );
+    await take(at(2026, 6, 1), 70);
+    await take(at(2026, 6, 2), 92, 90);
+    await take(at(2026, 6, 3), null);
+    await take(at(2025, 6, 3), 99);
+    const r = periodRange('2026')!;
+    expect(await karaokeStats(db, r)).toMatchObject({
+      takes: 3,
+      seconds: 210,
+      songs: 1,
+      averageScore: 81,
+      best: { title: 'Alpha', score: 92 },
+      mostSung: { trackId: a, takes: 3 },
+    });
+    // A few takes are enough for a Wrapped story, even without much listening.
+    expect(await hasWrapped(db, r)).toBe(true);
+    expect(await hasWrapped(db, periodRange('2024')!)).toBe(false);
   });
 
   it('formats listening time', () => {

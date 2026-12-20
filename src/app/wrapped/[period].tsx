@@ -23,7 +23,10 @@ import { useQuery } from '@/hooks/useQuery';
 import { absUri } from '@/lib/paths';
 import { playTracks } from '@/player/engine';
 import {
+  firstSong,
   fmtListening,
+  karaokeStats,
+  onRepeat,
   overview,
   periodRange,
   persona,
@@ -31,7 +34,9 @@ import {
   streaks,
   topAlbums,
   topArtists,
+  topDecades,
   topGenres,
+  topMoods,
   topTracks,
 } from '@/stats/stats';
 import { space } from '@/theme/tokens';
@@ -65,7 +70,13 @@ function Big({ value, suffix }: { value: number; suffix: string }) {
   const n = useCountUp(value);
   return (
     <Animated.View entering={ZoomIn.springify().damping(14)} style={{ alignItems: 'center' }}>
-      <Txt variant="display" tone="white" style={styles.huge} adjustsFontSizeToFit numberOfLines={1}>
+      <Txt
+        variant="display"
+        tone="white"
+        style={styles.huge}
+        adjustsFontSizeToFit
+        numberOfLines={1}
+      >
         {n.toLocaleString()}
       </Txt>
       <Txt variant="title" tone="white" style={{ opacity: 0.9 }}>
@@ -113,23 +124,30 @@ export default function Wrapped() {
   const { data } = useQuery(
     async (db) => {
       if (!range) return null;
-      const [o, tracks, artists, albums, genres, rh, st] = await Promise.all([
-        overview(db, range),
-        topTracks(db, range, 25),
-        topArtists(db, range, 5),
-        topAlbums(db, range, 1),
-        topGenres(db, range, 4),
-        rhythm(db, range),
-        streaks(db, Date.now(), range),
-      ]);
-      return { o, tracks, artists, albums, genres, rh, st };
+      const [o, tracks, artists, albums, genres, rh, st, moods, decades, repeat, first, karaoke] =
+        await Promise.all([
+          overview(db, range),
+          topTracks(db, range, 25),
+          topArtists(db, range, 5),
+          topAlbums(db, range, 1),
+          topGenres(db, range, 4),
+          rhythm(db, range),
+          streaks(db, Date.now(), range),
+          topMoods(db, range),
+          topDecades(db, range),
+          onRepeat(db, range),
+          firstSong(db, range),
+          karaokeStats(db, range),
+        ]);
+      return { o, tracks, artists, albums, genres, rh, st, moods, decades, repeat, first, karaoke };
     },
     [period],
   );
 
   const stories = useMemo<Story[]>(() => {
-    if (!data || !range || !data.o.plays) return [];
-    const { o, tracks, artists, albums, genres, rh, st } = data;
+    if (!data || !range || (!data.o.plays && !data.karaoke.takes)) return [];
+    const { o, tracks, artists, albums, genres, rh, st, moods, decades, repeat, first, karaoke } =
+      data;
     const minutes = Math.round(o.seconds / 60);
     const p = persona(rh.hours);
     const busiest = rh.weekdays.indexOf(Math.max(...rh.weekdays));
@@ -179,6 +197,34 @@ export default function Wrapped() {
         ),
       },
     ];
+    if (!o.plays) out.pop();
+    if (first)
+      out.push({
+        key: 'first',
+        colors: ['#0B486B', '#3B8D99', '#F5AF19'],
+        render: () => (
+          <>
+            <Line size="headline">Your {range.label} started with</Line>
+            <Animated.View
+              entering={ZoomIn.delay(150).springify().damping(13)}
+              style={styles.shadow}
+            >
+              <Artwork
+                uri={first.artwork}
+                size={width * 0.5}
+                seed={first.album ?? first.title}
+                rounded={18}
+              />
+            </Animated.View>
+            <Line delay={450}>{first.title}</Line>
+            {first.artist && (
+              <Line delay={600} size="callout">
+                {first.artist}
+              </Line>
+            )}
+          </>
+        ),
+      });
     const top = artists[0];
     if (top)
       out.push({
@@ -205,7 +251,8 @@ export default function Wrapped() {
             </Line>
             {artists.length > 1 && (
               <Line delay={900} size="callout">
-                Then {artists
+                Then{' '}
+                {artists
                   .slice(1, 4)
                   .map((a) => a.name)
                   .join(', ')}
@@ -236,18 +283,38 @@ export default function Wrapped() {
                     <Txt variant="headline" tone="white" numberOfLines={1}>
                       {t.title}
                     </Txt>
-                    <Txt
-                      variant="subhead"
-                      tone="white"
-                      numberOfLines={1}
-                      style={{ opacity: 0.75 }}
-                    >
+                    <Txt variant="subhead" tone="white" numberOfLines={1} style={{ opacity: 0.75 }}>
                       {t.artist} · {plural(t.plays, 'play')}
                     </Txt>
                   </View>
                 </Animated.View>
               ))}
             </View>
+          </>
+        ),
+      });
+    if (repeat)
+      out.push({
+        key: 'repeat',
+        colors: ['#200122', '#6F0000', '#F76B15'],
+        render: () => (
+          <>
+            <Line size="headline">On repeat</Line>
+            <Animated.View
+              entering={ZoomIn.delay(150).springify().damping(13)}
+              style={styles.shadow}
+            >
+              <Artwork
+                uri={repeat.artwork}
+                size={width * 0.5}
+                seed={repeat.album ?? repeat.title}
+                rounded={18}
+              />
+            </Animated.View>
+            <Line delay={450}>{repeat.title}</Line>
+            <Line delay={650} size="callout">
+              {plural(repeat.plays, 'play')} in a single day · {dayLabel(repeat.day)}
+            </Line>
           </>
         ),
       });
@@ -285,6 +352,87 @@ export default function Wrapped() {
           </>
         ),
       });
+    const m = moods[0];
+    if (m)
+      out.push({
+        key: 'mood',
+        colors: ['#0B0B0F', m.mood.colors[1], m.mood.colors[0]],
+        render: () => (
+          <>
+            <Animated.View entering={ZoomIn.springify().damping(12)}>
+              <Ionicons name={m.mood.icon} size={80} color="#fff" />
+            </Animated.View>
+            <Line delay={200} size="headline">
+              Your mood was mostly
+            </Line>
+            <Animated.View entering={FadeInUp.delay(350).duration(500)}>
+              <Txt
+                variant="display"
+                tone="white"
+                style={[styles.huge, { fontSize: 52, lineHeight: 60 }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+              >
+                {m.mood.title}
+              </Txt>
+            </Animated.View>
+            <Line delay={550} size="callout">
+              {m.mood.subtitle} · {Math.round(m.share * 100)}% of your moods
+            </Line>
+            {moods.length > 1 && (
+              <View style={{ alignSelf: 'stretch', gap: space.sm, marginTop: space.lg }}>
+                {moods.slice(1, 4).map((x, i) => (
+                  <Animated.View
+                    key={x.mood.id}
+                    entering={FadeInDown.delay(750 + i * 140).duration(400)}
+                    style={styles.moodRow}
+                  >
+                    <Ionicons name={x.mood.icon} size={18} color="#fff" />
+                    <Txt variant="headline" tone="white" style={{ flex: 1 }}>
+                      {x.mood.title}
+                    </Txt>
+                    <Txt variant="headline" tone="white" style={{ opacity: 0.8 }}>
+                      {Math.round(x.share * 100)}%
+                    </Txt>
+                  </Animated.View>
+                ))}
+              </View>
+            )}
+          </>
+        ),
+      });
+    const era = decades[0];
+    if (era)
+      out.push({
+        key: 'era',
+        colors: ['#232526', '#414345', '#C79081'],
+        render: () => (
+          <>
+            <Line size="headline">You lived in the</Line>
+            <Animated.View entering={ZoomIn.delay(150).springify().damping(12)}>
+              <Txt
+                variant="display"
+                tone="white"
+                style={[styles.huge, { fontSize: 76, lineHeight: 84 }]}
+              >
+                {era.decade}s
+              </Txt>
+            </Animated.View>
+            <Line delay={450} size="callout">
+              {Math.round(era.share * 100)}% of your listening came from that decade
+            </Line>
+            {decades.length > 1 && (
+              <Line delay={700} size="callout">
+                then the{' '}
+                {decades
+                  .slice(1, 3)
+                  .map((d) => `${d.decade}s`)
+                  .join(' and the ')}
+              </Line>
+            )}
+          </>
+        ),
+      });
     const al = albums[0];
     if (al)
       out.push({
@@ -297,7 +445,13 @@ export default function Wrapped() {
               entering={ZoomIn.delay(150).springify().damping(13)}
               style={styles.shadow}
             >
-              <Artwork uri={al.artwork} size={width * 0.62} seed={al.title} rounded={18} icon="disc" />
+              <Artwork
+                uri={al.artwork}
+                size={width * 0.62}
+                seed={al.title}
+                rounded={18}
+                icon="disc"
+              />
             </Animated.View>
             <Line delay={450}>{al.title}</Line>
             <Line delay={600} size="callout">
@@ -335,6 +489,38 @@ export default function Wrapped() {
             {busiest >= 0 && rh.weekdays[busiest]! > 0 && (
               <Line delay={850} size="callout">
                 Favourite day: {WEEKDAYS[busiest]}
+              </Line>
+            )}
+          </>
+        ),
+      });
+    if (karaoke.takes)
+      out.push({
+        key: 'karaoke',
+        colors: ['#1F1C2C', '#B0124A', '#FFD54A'],
+        render: () => (
+          <>
+            <Animated.View entering={ZoomIn.springify().damping(12)}>
+              <Ionicons name="mic" size={72} color="#fff" />
+            </Animated.View>
+            <Line delay={150} size="headline">
+              You took the mic
+            </Line>
+            <Big value={karaoke.takes} suffix={karaoke.takes === 1 ? 'time' : 'times'} />
+            <Line delay={600} size="callout">
+              {fmtListening(karaoke.seconds)} of singing across {plural(karaoke.songs, 'song')}
+            </Line>
+            {karaoke.best && (
+              <Animated.View entering={FadeInDown.delay(850)} style={styles.streak}>
+                <Ionicons name="star" size={20} color="#FFD54A" />
+                <Txt variant="headline" tone="white" numberOfLines={1} style={{ flexShrink: 1 }}>
+                  Best score {karaoke.best.score} · {karaoke.best.title}
+                </Txt>
+              </Animated.View>
+            )}
+            {karaoke.mostSung && (
+              <Line delay={1050} size="callout">
+                Your go-to: {karaoke.mostSung.title} ({plural(karaoke.mostSung.takes, 'take')})
               </Line>
             )}
           </>
@@ -380,7 +566,11 @@ export default function Wrapped() {
             {top && <Summary label="Top artist" value={top.name} />}
             {tracks[0] && <Summary label="Top song" value={tracks[0].title} />}
             {g && <Summary label="Top genre" value={g.name} />}
+            {m && <Summary label="Top mood" value={m.mood.title} />}
             <Summary label="Artists" value={o.artists.toLocaleString()} />
+            {karaoke.takes > 0 && (
+              <Summary label="Karaoke takes" value={karaoke.takes.toLocaleString()} />
+            )}
           </Animated.View>
           {!!tracks.length && (
             <Button
@@ -452,7 +642,12 @@ export default function Wrapped() {
     );
   const story = stories[Math.min(index, count - 1)];
   if (!story) return <View style={{ flex: 1, backgroundColor: '#000' }} />;
-  const blurArt = story.key === 'album' ? data?.albums[0]?.artwork : story.key === 'artist' ? data?.artists[0]?.artwork : null;
+  const blurArt =
+    story.key === 'album'
+      ? data?.albums[0]?.artwork
+      : story.key === 'artist'
+        ? data?.artists[0]?.artwork
+        : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
@@ -508,6 +703,12 @@ export default function Wrapped() {
   );
 }
 
+/** "12 Mar" for "2026-03-12". */
+function dayLabel(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y!, m! - 1, d!).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
 function Summary({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.summaryItem}>
@@ -555,6 +756,15 @@ const styles = StyleSheet.create({
     marginVertical: space.md,
   },
   songRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  moodRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.lg,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
   streak: {
     flexDirection: 'row',
     alignItems: 'center',

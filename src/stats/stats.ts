@@ -1,5 +1,6 @@
 import type { Db, Param } from '../db/types';
 import { TRACK_SELECT, type TrackRow } from '../db/repos/library';
+import { type Mood, moodCondition, MOODS } from '../mood/moods';
 
 /** Half-open time range in epoch ms. */
 export interface Range {
@@ -32,7 +33,9 @@ export function startOfDay(t: number): number {
 }
 
 /** A calendar period for Wrapped: "2026" or "2026-12". */
-export function periodRange(period: string): (Range & { label: string; kind: 'year' | 'month' }) | null {
+export function periodRange(
+  period: string,
+): (Range & { label: string; kind: 'year' | 'month' }) | null {
   const y = period.match(/^(\d{4})$/);
   if (y) {
     const year = parseInt(y[1]!, 10);
@@ -191,6 +194,124 @@ export async function topGenres(db: Db, r: Range, limit = 8): Promise<TopGenre[]
   return rows.slice(0, limit).map((g) => ({ ...g, share: g.seconds / total }));
 }
 
+export interface MoodShare {
+  mood: Mood;
+  seconds: number;
+  /** Fraction of the time spent in any mood (a song can fit more than one). */
+  share: number;
+}
+
+/** Listening time per mood (from the on-device mood analysis, or genres for unanalysed songs). */
+export async function topMoods(db: Db, r: Range): Promise<MoodShare[]> {
+  const rows: { mood: Mood; seconds: number }[] = [];
+  for (const mood of MOODS) {
+    const row = await db.get<{ seconds: number }>(
+      `${PLAYS} SELECT COALESCE(SUM(pe.secs), 0) AS seconds FROM pe JOIN tracks t ON t.id = pe.track_id
+       WHERE ${moodCondition(mood)}`,
+      [r.from, r.to],
+    );
+    if (row?.seconds) rows.push({ mood, seconds: row.seconds });
+  }
+  const total = rows.reduce((n, m) => n + m.seconds, 0) || 1;
+  return rows
+    .sort((a, b) => b.seconds - a.seconds)
+    .map((m) => ({ ...m, share: m.seconds / total }));
+}
+
+export interface DecadeShare {
+  /** 1990 for the 1990s. */
+  decade: number;
+  seconds: number;
+  /** Fraction of the listening time on songs with a year. */
+  share: number;
+}
+
+/** Which eras you listened to, by the songs' release years. */
+export async function topDecades(db: Db, r: Range): Promise<DecadeShare[]> {
+  const rows = await db.all<{ decade: number; seconds: number }>(
+    `${PLAYS} SELECT (t.year / 10) * 10 AS decade, SUM(pe.secs) AS seconds
+     FROM pe JOIN tracks t ON t.id = pe.track_id WHERE t.year >= 1900
+     GROUP BY decade ORDER BY seconds DESC`,
+    [r.from, r.to],
+  );
+  const total = rows.reduce((n, d) => n + d.seconds, 0) || 1;
+  return rows.map((d) => ({ ...d, share: d.seconds / total }));
+}
+
+/** The song you played most in a single day ("2026-03-14"), if it was on repeat (3+ plays). */
+export async function onRepeat(
+  db: Db,
+  r: Range,
+): Promise<(TrackRow & { plays: number; day: string }) | null> {
+  const row = await db.get<TrackRow & { plays: number; day: string }>(
+    `${PLAYS}, d AS (
+       SELECT pe.track_id, ${LOCAL('%Y-%m-%d')} AS day, COUNT(*) AS plays, MAX(pe.played_at) AS last
+       FROM pe GROUP BY pe.track_id, day ORDER BY plays DESC, last DESC LIMIT 1)
+     ${TRACK_SELECT.replace('SELECT ', 'SELECT d.plays, d.day, ')} JOIN d ON d.track_id = t.id`,
+    [r.from, r.to],
+  );
+  return row && row.plays >= 3 ? row : null;
+}
+
+/** The first song you played in the range. */
+export function firstSong(db: Db, r: Range): Promise<TrackRow | null> {
+  return db.get<TrackRow>(
+    `${TRACK_SELECT} JOIN (SELECT track_id FROM play_events WHERE played_at >= ? AND played_at < ?
+       ORDER BY played_at LIMIT 1) f ON f.track_id = t.id`,
+    [r.from, r.to],
+  );
+}
+
+export interface KaraokeStats {
+  /** Recordings kept. */
+  takes: number;
+  /** Time sung (length of the takes). */
+  seconds: number;
+  songs: number;
+  averageScore: number | null;
+  best: { id: number; title: string; score: number } | null;
+  mostSung: { trackId: number; title: string; takes: number } | null;
+  /** Songs made ready for karaoke. */
+  prepared: number;
+}
+
+/** Studio: takes recorded, scores and songs prepared in the range. */
+export async function karaokeStats(db: Db, r: Range): Promise<KaraokeStats> {
+  const p: Param[] = [r.from, r.to];
+  const sum = await db.get<{ takes: number; seconds: number; songs: number; avg: number | null }>(
+    `SELECT COUNT(*) AS takes, COALESCE(SUM(duration), 0) AS seconds,
+       COUNT(DISTINCT COALESCE(track_id, -id)) AS songs, AVG(score) AS avg
+     FROM recordings WHERE created_at >= ? AND created_at < ?`,
+    p,
+  );
+  const best = await db.get<{ id: number; title: string; score: number }>(
+    `SELECT id, title, score FROM recordings
+     WHERE created_at >= ? AND created_at < ? AND score IS NOT NULL
+     ORDER BY score DESC, created_at LIMIT 1`,
+    p,
+  );
+  const most = await db.get<{ trackId: number; title: string; takes: number }>(
+    `SELECT r.track_id AS trackId, COALESCE(t.title, r.title) AS title, COUNT(*) AS takes
+     FROM recordings r LEFT JOIN tracks t ON t.id = r.track_id
+     WHERE r.created_at >= ? AND r.created_at < ? AND r.track_id IS NOT NULL
+     GROUP BY r.track_id ORDER BY takes DESC, MAX(r.created_at) DESC LIMIT 1`,
+    p,
+  );
+  const prepared = await db.get<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM studio_assets WHERE prepared_at >= ? AND prepared_at < ?',
+    p,
+  );
+  return {
+    takes: sum?.takes ?? 0,
+    seconds: Math.round(sum?.seconds ?? 0),
+    songs: sum?.songs ?? 0,
+    averageScore: sum?.avg != null ? Math.round(sum.avg) : null,
+    best: best ?? null,
+    mostSung: most && most.takes > 1 ? most : null,
+    prepared: prepared?.n ?? 0,
+  };
+}
+
 export type Bucket = 'day' | 'month' | 'year';
 
 const BUCKET_FMT: Record<Bucket, string> = { day: '%Y-%m-%d', month: '%Y-%m', year: '%Y' };
@@ -204,7 +325,11 @@ export function bucketKey(t: number, bucket: Bucket): string {
 }
 
 /** Listening seconds per local day / month / year, including empty buckets. */
-export async function activity(db: Db, r: Range, bucket: Bucket): Promise<{ key: string; seconds: number }[]> {
+export async function activity(
+  db: Db,
+  r: Range,
+  bucket: Bucket,
+): Promise<{ key: string; seconds: number }[]> {
   const rows = await db.all<{ key: string; seconds: number }>(
     `${PLAYS} SELECT ${LOCAL(BUCKET_FMT[bucket])} AS key, SUM(pe.secs) AS seconds FROM pe GROUP BY key ORDER BY key`,
     [r.from, r.to],
@@ -281,7 +406,12 @@ export interface Persona {
 }
 
 const BLOCKS: (Persona & { hours: number[] })[] = [
-  { title: 'Early bird', subtitle: 'Mornings are your soundtrack', icon: 'sunny', hours: [5, 6, 7, 8, 9, 10] },
+  {
+    title: 'Early bird',
+    subtitle: 'Mornings are your soundtrack',
+    icon: 'sunny',
+    hours: [5, 6, 7, 8, 9, 10],
+  },
   {
     title: 'Daytime listener',
     subtitle: 'Music keeps your day moving',
@@ -294,7 +424,12 @@ const BLOCKS: (Persona & { hours: number[] })[] = [
     icon: 'cloudy-night',
     hours: [17, 18, 19, 20, 21],
   },
-  { title: 'Night owl', subtitle: 'Your best listening happens after dark', icon: 'moon', hours: [22, 23, 0, 1, 2, 3, 4] },
+  {
+    title: 'Night owl',
+    subtitle: 'Your best listening happens after dark',
+    icon: 'moon',
+    hours: [22, 23, 0, 1, 2, 3, 4],
+  },
 ];
 
 /** Names the listening habit from the busiest part of the day. */
@@ -322,11 +457,12 @@ export function fmtListening(seconds: number): string {
   return h >= 100 || !m ? `${h.toLocaleString()} h` : `${h} h ${m} min`;
 }
 
-/** Whether there is enough history for a Wrapped story. */
+/** Whether there is enough history for a Wrapped story (listening, or a few karaoke takes). */
 export async function hasWrapped(db: Db, r: Range): Promise<boolean> {
-  const row = await db.get<{ n: number }>(
-    'SELECT COUNT(*) AS n FROM play_events WHERE played_at >= ? AND played_at < ?',
-    [r.from, r.to],
+  const row = await db.get<{ n: number; takes: number }>(
+    `SELECT (SELECT COUNT(*) FROM play_events WHERE played_at >= ? AND played_at < ?) AS n,
+       (SELECT COUNT(*) FROM recordings WHERE created_at >= ? AND created_at < ?) AS takes`,
+    [r.from, r.to, r.from, r.to],
   );
-  return (row?.n ?? 0) >= 5;
+  return (row?.n ?? 0) >= 5 || (row?.takes ?? 0) >= 3;
 }

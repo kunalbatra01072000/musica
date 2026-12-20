@@ -12,6 +12,8 @@ import {
   type Bucket,
   fmtListening,
   hasWrapped,
+  karaokeStats,
+  onRepeat,
   overview,
   periodRange,
   persona,
@@ -21,7 +23,9 @@ import {
   streaks,
   topAlbums,
   topArtists,
+  topDecades,
   topGenres,
+  topMoods,
   topTracks,
 } from '@/stats/stats';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -47,15 +51,28 @@ const RANGES: { key: RangeKind; label: string }[] = [
   { key: 'all', label: 'All time' },
 ];
 
-const BUCKET: Record<RangeKind, Bucket> = { week: 'day', month: 'day', year: 'month', all: 'month' };
+const BUCKET: Record<RangeKind, Bucket> = {
+  week: 'day',
+  month: 'day',
+  year: 'month',
+  all: 'month',
+};
 
 function bucketLabel(key: string, bucket: Bucket, short = false): string {
   const [y, m, d] = key.split('-').map(Number);
   const date = new Date(y!, (m ?? 1) - 1, d ?? 1);
   if (bucket === 'year') return String(y);
   if (bucket === 'month')
-    return date.toLocaleDateString(undefined, short ? { month: 'short' } : { month: 'long', year: 'numeric' });
-  return date.toLocaleDateString(undefined, short ? { day: 'numeric', month: 'short' } : { weekday: 'short', day: 'numeric', month: 'short' });
+    return date.toLocaleDateString(
+      undefined,
+      short ? { month: 'short' } : { month: 'long', year: 'numeric' },
+    );
+  return date.toLocaleDateString(
+    undefined,
+    short
+      ? { day: 'numeric', month: 'short' }
+      : { weekday: 'short', day: 'numeric', month: 'short' },
+  );
 }
 
 const HOURS = Array.from({ length: 24 }, (_, h) =>
@@ -71,22 +88,43 @@ export default function Stats() {
   const { data } = useQuery(
     async (db) => {
       const r = rangeFor(kind);
-      const [o, tracks, artists, albums, genres, act, rh, st] = await Promise.all([
-        overview(db, r),
-        topTracks(db, r, 5),
-        topArtists(db, r, 10),
-        topAlbums(db, r, 10),
-        topGenres(db, r, 6),
-        activity(db, r, BUCKET[kind]),
-        rhythm(db, r),
-        streaks(db),
-      ]);
+      const [o, tracks, artists, albums, genres, act, rh, st, moods, decades, repeat, karaoke] =
+        await Promise.all([
+          overview(db, r),
+          topTracks(db, r, 5),
+          topArtists(db, r, 10),
+          topAlbums(db, r, 10),
+          topGenres(db, r, 6),
+          activity(db, r, BUCKET[kind]),
+          rhythm(db, r),
+          streaks(db),
+          topMoods(db, r),
+          topDecades(db, r),
+          onRepeat(db, r),
+          karaokeStats(db, r),
+        ]);
       const wrapped = (
         await Promise.all(
-          [year, year - 1].map(async (y) => ((await hasWrapped(db, periodRange(String(y))!)) ? y : null)),
+          [year, year - 1].map(async (y) =>
+            (await hasWrapped(db, periodRange(String(y))!)) ? y : null,
+          ),
         )
       ).filter((y): y is number => y !== null);
-      return { o, tracks, artists, albums, genres, act, rh, st, wrapped };
+      return {
+        o,
+        tracks,
+        artists,
+        albums,
+        genres,
+        act,
+        rh,
+        st,
+        moods,
+        decades,
+        repeat,
+        karaoke,
+        wrapped,
+      };
     },
     [kind],
   );
@@ -131,7 +169,11 @@ export default function Stats() {
         {!data && <Skeleton width="100%" height={150} rounded={radius.xl} />}
 
         {empty && (
-          <EmptyState icon="stats-chart" title="Play some music to see your stats" style={{ marginTop: 40 }} />
+          <EmptyState
+            icon="stats-chart"
+            title="Play some music to see your stats"
+            style={{ marginTop: 40 }}
+          />
         )}
 
         {data && !empty && (
@@ -194,7 +236,8 @@ export default function Stats() {
               <Card style={[styles.card, styles.inline]}>
                 <Ionicons name="sparkles" size={20} color="#12A594" />
                 <Txt variant="callout" style={{ flex: 1 }}>
-                  {plural(data.o.newTracks, 'new song')} and {plural(data.o.newArtists, 'new artist')} discovered
+                  {plural(data.o.newTracks, 'new song')} and{' '}
+                  {plural(data.o.newArtists, 'new artist')} discovered
                 </Txt>
               </Card>
             )}
@@ -245,7 +288,9 @@ export default function Stats() {
                 <TrackItem
                   key={t.id}
                   track={t}
-                  onPress={() => void playTracks(data.tracks, i, { shuffle: false, context: 'Top songs' })}
+                  onPress={() =>
+                    void playTracks(data.tracks, i, { shuffle: false, context: 'Top songs' })
+                  }
                   right={
                     <Txt variant="subhead" tone="secondary">
                       {plural(t.plays, 'play')}
@@ -265,7 +310,12 @@ export default function Stats() {
                 contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}
               >
                 {data.albums.map((a) => (
-                  <AlbumTile key={a.id} album={a} width={130} onPress={() => router.push(`/album/${a.id}`)} />
+                  <AlbumTile
+                    key={a.id}
+                    album={a}
+                    width={130}
+                    onPress={() => router.push(`/album/${a.id}`)}
+                  />
                 ))}
               </ScrollView>
             </>
@@ -305,11 +355,125 @@ export default function Stats() {
                 />
               </Card>
             )}
+
+            {!!data.moods.length && (
+              <Card style={styles.card}>
+                <Txt variant="headline">Moods</Txt>
+                <ShareBar
+                  parts={data.moods.map((m) => ({
+                    label: m.mood.title,
+                    share: m.share,
+                    color: m.mood.colors[0],
+                  }))}
+                />
+              </Card>
+            )}
+
+            {!!data.decades.length && (
+              <Card style={styles.card}>
+                <Txt variant="headline">Eras</Txt>
+                <ShareBar
+                  parts={data.decades.slice(0, 5).map((d, i) => ({
+                    label: `${d.decade}s`,
+                    share: d.share,
+                    color: CHART_COLORS[(i + 3) % CHART_COLORS.length]!,
+                  }))}
+                />
+              </Card>
+            )}
+
+            {data.repeat && (
+              <PressableScale
+                onPress={() =>
+                  void playTracks([data.repeat!], 0, { shuffle: false, context: 'On repeat' })
+                }
+              >
+                <Card style={[styles.card, styles.inline]}>
+                  <Artwork
+                    uri={data.repeat.artwork}
+                    size={56}
+                    seed={data.repeat.album ?? data.repeat.title}
+                    rounded={radius.md}
+                  />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Txt variant="caption" tone="secondary" style={{ letterSpacing: 0.5 }}>
+                      ON REPEAT
+                    </Txt>
+                    <Txt variant="headline" numberOfLines={1}>
+                      {data.repeat.title}
+                    </Txt>
+                    <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+                      {plural(data.repeat.plays, 'play')} on {dayLabel(data.repeat.day)}
+                    </Txt>
+                  </View>
+                  <Ionicons name="repeat" size={20} color={colors.accent} />
+                </Card>
+              </PressableScale>
+            )}
+
+            {(data.karaoke.takes > 0 || data.karaoke.prepared > 0) && (
+              <PressableScale onPress={() => router.push('/recordings')}>
+                <Card style={styles.card}>
+                  <View style={styles.inline}>
+                    <Ionicons name="mic" size={20} color="#E5484D" />
+                    <Txt variant="headline" style={{ flex: 1 }}>
+                      Karaoke
+                    </Txt>
+                    <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+                  </View>
+                  <View style={styles.row2}>
+                    <Figure
+                      value={String(data.karaoke.takes)}
+                      label={data.karaoke.takes === 1 ? 'take' : 'takes'}
+                    />
+                    <Figure value={fmtListening(data.karaoke.seconds)} label="sung" />
+                    {data.karaoke.averageScore !== null && (
+                      <Figure value={String(data.karaoke.averageScore)} label="avg score" />
+                    )}
+                  </View>
+                  {data.karaoke.best && (
+                    <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+                      Best take: {data.karaoke.best.title} · {data.karaoke.best.score}
+                    </Txt>
+                  )}
+                  {data.karaoke.mostSung && (
+                    <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+                      Sung most: {data.karaoke.mostSung.title} ·{' '}
+                      {plural(data.karaoke.mostSung.takes, 'take')}
+                    </Txt>
+                  )}
+                  {data.karaoke.prepared > 0 && (
+                    <Txt variant="subhead" tone="secondary">
+                      {plural(data.karaoke.prepared, 'song')} made ready to sing
+                    </Txt>
+                  )}
+                </Card>
+              </PressableScale>
+            )}
           </View>
         </>
       )}
     </ScrollView>
   );
+}
+
+function Figure({ value, label }: { value: string; label: string }) {
+  return (
+    <View style={{ flex: 1 }}>
+      <Txt variant="title" numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Txt>
+      <Txt variant="caption" tone="secondary" style={{ letterSpacing: 0 }}>
+        {label}
+      </Txt>
+    </View>
+  );
+}
+
+/** "12 Mar" for "2026-03-12". */
+function dayLabel(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y!, m! - 1, d!).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
 function Pill({ icon, label }: { icon: 'play' | 'musical-note' | 'person'; label: string }) {
