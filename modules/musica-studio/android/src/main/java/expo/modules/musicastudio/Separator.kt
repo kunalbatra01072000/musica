@@ -50,7 +50,8 @@ class Separator(private val context: Context) {
         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
         setCPUArenaAllocator(false)
         setMemoryPatternOptimization(false)
-        setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 6))
+        // Half the cores (the big ones on most phones), leaving room for the UI and playback.
+        setIntraOpNumThreads((Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4))
       }
       session = env.createSession(model.absolutePath, opts)
 

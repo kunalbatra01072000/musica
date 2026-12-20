@@ -57,6 +57,9 @@ class MusicaStudioModule : Module() {
       val sep = Separator(ctx)
       separator = sep
       separating.execute {
+        // Songs are prepared while music keeps playing: the UI and playback come first. ONNX's
+        // worker threads are created from this thread and inherit its priority.
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
         try {
           var last = -1.0
           val r = sep.run(uriOf(input), fileOf(outDir), fileOf(modelPath)) { p ->
