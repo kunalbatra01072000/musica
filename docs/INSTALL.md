@@ -68,9 +68,9 @@ You only need a new native build when you add or upgrade a package with native c
 
 musica is a full Android Auto media app. On the car screen you get:
 
-- **Home:** Shuffle all, your special albums (On Repeat, Fresh, daily mixes, decades…), and recently added albums.
+- **Home:** Shuffle all, your moods (Feeling low, Chill, Happy, Dance, Energy), your special albums (On Repeat, Fresh, daily mixes, decades…), and recently added albums.
 - **Playlists, Albums, Artists:** tap to browse, or play the whole list.
-- **Search and voice:** "Hey Google, play *Blue* on musica".
+- **Search and voice:** "Hey Google, play *Blue* on musica", or a mood: "Hey Google, play sad songs on musica".
 - **Now Playing:** artwork, seek bar, next/previous, shuffle, repeat, and the queue.
 
 **One-time setup.** Android Auto hides apps that weren't installed from the Play Store until you allow them:
@@ -127,6 +127,7 @@ musica adds Siri phrases through **App Shortcuts** (App Intents), which need no 
 - "Hey Siri, **play** *Coldplay* **in musica**" (or "**start** *Road Trip* **in musica**"): your playlists and most played artists and albums, by name.
 - "Hey Siri, **shuffle musica**" (or "**mix up musica**"): shuffles everything.
 - "Hey Siri, **search musica**": Siri asks "What should I play?" and plays the best match, any song included.
+- "Hey Siri, **play something happy in musica**" (also *sad*, *chill*, *dance*/*party*, *energetic*/*workout*), or "**musica I'm feeling** *chill*": shuffles that mood's mix.
 
 **First time:** iOS asks once whether musica may be used with Siri. Until you agree, every request gets "musica hasn't added support for that with Siri". Open musica, keep it on screen, say "Hey Siri, shuffle musica" and tap **Turn On**. If that doesn't happen, turn on **Settings → Apps → musica → Siri → Use with Siri**. **Settings → Siri** in musica walks through this.
 
@@ -157,7 +158,7 @@ Keep musica open while transferring; the screen stays on until you leave the pag
 
 ## On-device models
 
-- **Genre detection** uses the Discogs-EffNet model bundled with the app (9 MB, `assets/models/`). Analysis runs only while the app is open; check its progress in **Settings → Detect genres**. Audiobooks and long tracks are skipped.
+- **Genre and mood detection** uses the Discogs-EffNet model bundled with the app (9 MB) plus Essentia's mood heads (0.9 MB), both in `assets/models/`. Analysis runs only while the app is open; check its progress in **Settings → Genres & moods**. Songs analysed before moods existed are listened to once more for their mood. Audiobooks and long tracks are skipped.
 - **Lyrics transcription** uses Whisper models you download on first use: *Standard* (142 MB, faster) or *Accurate* (466 MB). Delete them in **Settings → Lyrics transcription**. A 4-minute song takes about 1–3 minutes on a recent phone. Expect rough timing, so check it in the sync editor afterwards.
 - **Online lookups** are off until you turn on **Settings → Internet lookups**. They only fetch album artwork from iTunes and the Cover Art Archive. Nothing else is sent; lyrics are never looked up online.
 

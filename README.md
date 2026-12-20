@@ -12,12 +12,13 @@ An offline music player for iOS and Android. Import your own files, organize and
 - **Library:** Songs, Albums, Artists, and Genres, with sorting, songs credited to several artists ("A, B", "A feat. B") listed under each, a "loved only" filter, and full-text search (SQLite FTS5, prefix and diacritic-insensitive).
 - **Playback:** gapless native queue with shuffle and repeat, background audio, lock-screen and notification controls (play/pause/next/previous/seek) with the song's artwork (or a musica cover when it has none), and a queue you can reorder with drag-and-drop. The queue is restored on launch.
 - **CarPlay:** plays through CarPlay's **Now Playing** screen with title, artist, artwork, play/pause, next/previous and scrubbing. A dedicated musica app on the car screen needs a paid Apple account (see [docs/INSTALL.md](docs/INSTALL.md#carplay)).
-- **Siri (iPhone):** "Play *Coldplay* in musica", "Shuffle musica", "Search musica". Playlists and your most played artists and albums are matched by name through App Shortcuts, which work with a free Apple ID; any song works through "Search musica" (see [docs/INSTALL.md](docs/INSTALL.md#siri)).
-- **Android Auto:** full media app on the car screen. Browse Home (special albums and mixes), Playlists, Albums and Artists; search; use voice ("play … on musica"); and see Now Playing with the queue. It works even when the phone app is closed ([setup](docs/INSTALL.md#android-auto)).
+- **Siri (iPhone):** "Play *Coldplay* in musica", "Shuffle musica", "Search musica", "Play something happy in musica". Playlists and your most played artists and albums are matched by name through App Shortcuts, which work with a free Apple ID; any song works through "Search musica" (see [docs/INSTALL.md](docs/INSTALL.md#siri)).
+- **Android Auto:** full media app on the car screen. Browse Home (moods, special albums and mixes), Playlists, Albums and Artists; search; use voice ("play … on musica", "play sad songs on musica"); and see Now Playing with the queue. It works even when the phone app is closed ([setup](docs/INSTALL.md#android-auto)).
 - **Editing:** edit one or many tracks and albums, replace album artwork or give a song its own, set artist images and playlist covers, reorder an album's songs, add genres in bulk, and **reset to original** tags at any time. Edits live in the app DB only; your files are never modified.
 - **Drag to album:** long-press a song (or a selection) and drop it on an album in the tray that slides up — best matches first, a new album, or the full list — with Undo. Also in the ⋯ menu as **Move to album…**.
 - **Playlists:** manual playlists (multi-select from the whole library, drag to reorder) and **smart playlists** (rules with all/any, sort, and limit, plus a live match count).
 - **Special albums:** On Repeat, Fresh, Rewind, Loved, Unheard, daily genre mixes, and decades.
+- **Moods (v2):** "How are you feeling?" on Home plays **Feeling low** (slow and sad), **Chill**, **Happy**, **Dance** or **Energy** from your own library. The on-device analysis scores every song for happy, sad, relaxed, aggressive, party, danceable and acoustic (Essentia's mood models), and each mix keeps the best fits. Songs not analysed yet are matched by genre. Typing a feeling in Search ("sad", "workout", "chill") offers that mix, and smart playlists have a **Mood** rule.
 - **Lyrics:** embedded and imported `.lrc` (auto-matched by file name or "Artist - Title"), with synced highlighting and tap-to-seek. A **sync editor** stamps plain lyrics line by line while the song plays. **Generate lyrics** transcribes the song on the device with Whisper (one-time model download of 142 or 466 MB), and **Lyrics for every song** (Settings) does it in the background for songs without lyrics.
 - **Genre detection (v2):** an on-device model (Discogs-EffNet, TFLite) listens to a few seconds of each track. Songs without a genre get the detected main genre automatically (switchable), judged together with the rest of their album for consistency. Finer styles, and genres for songs you've already tagged, are offered as suggestions to accept or dismiss.
 - **Radio & smart shuffle (v2):** "Start radio" from any song or album plays similar-sounding tracks from your library (using the same on-device audio embeddings); an artist's radio plays only that artist. Smart shuffle avoids back-to-back repeats of an artist and keeps the mood flowing.
@@ -45,7 +46,8 @@ src/
   auto/         Android Auto browse tree, play resolution, and the bridge to modules/musica-auto
   playlists/    smart-rule → SQL compiler, special albums
   lyrics/       LRC parser, sync editor helpers, Whisper transcription, background lyrics queue
-  ml/           mel spectrogram, Discogs-EffNet inference, embeddings, genre suggestions, analysis queue
+  ml/           mel spectrogram, Discogs-EffNet inference, embeddings, genre suggestions, mood heads, analysis queue
+  mood/         mood definitions (scores, search words, genre fallback) and playing a mood
   radio/        similarity radio and smart shuffle
   stats/        listening stats and Wrapped
   health/       library health checks and duplicate merge
@@ -84,4 +86,4 @@ Builds run on GitHub Actions. You sideload the iPhone build with a free Apple ID
 
 ## Credits
 
-The genre model is [Discogs-EffNet](https://essentia.upf.edu/models.html) by the Music Technology Group (Universitat Pompeu Fabra), licensed CC BY-NC-SA 4.0. That's fine for personal use, but not for a commercial release. Transcription uses [whisper.cpp](https://github.com/ggerganov/whisper.cpp) through whisper.rn.
+The genre and mood models are [Discogs-EffNet](https://essentia.upf.edu/models.html) and its mood classification heads by the Music Technology Group (Universitat Pompeu Fabra), licensed CC BY-NC-SA 4.0. That's fine for personal use, but not for a commercial release. Transcription uses [whisper.cpp](https://github.com/ggerganov/whisper.cpp) through whisper.rn.
