@@ -65,7 +65,14 @@ enum AudioIO {
       }
       if status == .endOfStream || status == .error { break }
     }
-    if let e = readError { throw e }
+    // A damaged last frame (common in downloaded MP3s) fails to read, often without an NSError,
+    // because the file's length counts it: that's just the end of the song.
+    if readError != nil {
+      let decoded = out.first?.count ?? 0
+      if Double(decoded) < Double(expected - 4096) * 0.9 {
+        throw StudioError("Couldn't read this song's audio (the file may be damaged)")
+      }
+    }
     if channels == 2 && out.count == 1 { out.append(out[0]) }
     return Planar(channels: out, rate: rate)
   }

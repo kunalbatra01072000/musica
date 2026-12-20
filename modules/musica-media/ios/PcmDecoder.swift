@@ -87,6 +87,7 @@ enum PcmDecoder {
     var remaining: AVAudioFramePosition = duration > 0
       ? min(file.length - startFrame, AVAudioFramePosition(duration * rate))
       : file.length - startFrame
+    let wanted = Double(remaining) * 16000 / rate
 
     guard let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
           let converter = AVAudioConverter(from: inFormat, to: outFormat)
@@ -136,7 +137,11 @@ enum PcmDecoder {
       }
       if status == .endOfStream || status == .error { finished = true }
     }
-    if let e = readError { throw e }
+    // A damaged last frame (common in downloaded MP3s) fails to read, often without an NSError,
+    // because the file's length counts it: that's just the end of the song.
+    if readError != nil && Double(writer.count) < wanted * 0.9 {
+      throw DecodeError(description: "Couldn't read this song's audio (the file may be damaged)")
+    }
     return writer.count
   }
 }
