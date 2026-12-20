@@ -289,6 +289,7 @@ class AacWriter(private val out: File, private val rate: Int, private val channe
   private var muxing = false
   private val info = MediaCodec.BufferInfo()
   private var framesIn = 0L
+  private var framesOut = 0L
   private val pending = ByteBuffer.allocate(1 shl 16).order(ByteOrder.LITTLE_ENDIAN)
   private var closed = false
 
@@ -358,6 +359,10 @@ class AacWriter(private val out: File, private val rate: Int, private val channe
           if (!config && info.size > 0 && muxing) {
             buf.position(info.offset)
             buf.limit(info.offset + info.size)
+            // Some encoders stamp a frame earlier than the one before, which the muxer rejects
+            // (and the whole file is lost); AAC-LC frames are 1024 samples, so count them.
+            info.presentationTimeUs = framesOut * 1024L * 1_000_000L / rate
+            framesOut++
             muxer.writeSampleData(track, buf, info)
           }
           codec.releaseOutputBuffer(o, false)
