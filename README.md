@@ -85,6 +85,8 @@ Tests use Node's built-in `node:sqlite`, so the real migrations, FTS5 triggers, 
 
 Builds run on GitHub Actions. You sideload the iPhone build with a free Apple ID through Sideloadly, and install the Android APK directly. See **[docs/INSTALL.md](docs/INSTALL.md)**.
 
+Test feedback and what was done about each item is tracked in **[docs/REVIEWS.md](docs/REVIEWS.md)**.
+
 ## Credits
 
 The genre and mood models are [Discogs-EffNet](https://essentia.upf.edu/models.html) and its mood classification heads by the Music Technology Group (Universitat Pompeu Fabra), licensed CC BY-NC-SA 4.0. That's fine for personal use, but not for a commercial release. Transcription uses [whisper.cpp](https://github.com/ggerganov/whisper.cpp) through whisper.rn. Studio's vocal separation is [HT-Demucs](https://github.com/facebookresearch/demucs) (MIT), run with ONNX Runtime.
