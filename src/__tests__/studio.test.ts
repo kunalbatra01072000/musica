@@ -41,6 +41,25 @@ describe('melody', () => {
 });
 
 describe('karaoke lyrics', () => {
+  it('times music markers like ? but leaves them out of the lines to sing', () => {
+    const lines = karaokeLines(
+      [
+        { time: 0, text: '?' },
+        { time: 4, text: 'Chrome hearts beating' },
+        { time: 25, text: 'Nothing here' },
+        { time: 31, text: '?' },
+      ],
+      null,
+      50,
+    );
+    expect(lines.map((l) => l.words.map((w) => w.text).join(' '))).toEqual([
+      'Chrome hearts beating',
+      'Nothing here',
+    ]);
+    expect(lines[1]!.end).toBeLessThanOrEqual(31);
+    expect(defaultSection(lines, 50).end).toBeLessThan(35);
+  });
+
   const synced = [
     { time: 10, text: 'Hello darkness my old friend' },
     { time: 15, text: "I've come to talk with you again" },

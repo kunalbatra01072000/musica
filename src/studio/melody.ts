@@ -169,7 +169,8 @@ export function karaokeLines(
     lineStart[li] = t0 + ((t1 - t0) * (li - prev)) / (next - prev);
   }
 
-  return lines.map((_, li) => {
+  const sung = lines.map((l) => /[\p{L}\p{N}]/u.test(l.text));
+  const out = lines.map((_, li) => {
     const start = lineStart[li]!;
     const nextStart = li + 1 < lines.length ? lineStart[li + 1]! : duration;
     const idx = lyricWords.map((w, k) => (w.line === li ? k : -1)).filter((k) => k >= 0);
@@ -210,6 +211,8 @@ export function karaokeLines(
     }
     return { start, end, words };
   });
+  // Markers like "?" only time the music between lines: nothing to sing or score.
+  return out.filter((_, li) => sung[li]);
 }
 
 /** Groups heard words into lines at pauses (or every ~8 words). */
