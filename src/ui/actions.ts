@@ -18,8 +18,9 @@ import { openMoveToAlbum } from './albumMove';
 import { gcArtwork } from '../lib/maintenance';
 import { deleteQuietly } from '../lib/paths';
 import { generateLyricsFlow } from '../lyrics/generateFlow';
-import { addToQueue, playNext, refreshQueue } from '../player/engine';
+import { addToQueue, isRecording, playNext, refreshQueue } from '../player/engine';
 import { startRadio } from '../radio/start';
+import { useStudio } from '../studio/model';
 import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
 import { plural } from './primitives';
@@ -124,7 +125,19 @@ export async function goToArtist(t: Pick<TrackRow, 'id' | 'artistId'>, before?: 
 }
 
 export function openTrackActions(t: TrackRow, ctx: { playlistId?: number; entryId?: number } = {}) {
+  // A studio recording playing in the player: its own actions.
+  if (isRecording(t)) {
+    showActions({
+      title: t.title,
+      subtitle: t.artist ?? undefined,
+      actions: [{ label: 'Open recording', icon: 'mic-outline', onPress: () => router.push(`/recording/${-t.id}`) }],
+    });
+    return;
+  }
   const actions: SheetAction[] = [
+    ...(useStudio.getState().enabled
+      ? [{ label: 'Sing', icon: 'mic-outline' as const, onPress: () => router.push(`/sing/${t.id}`) }]
+      : []),
     { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext([t]) },
     { label: 'Add to queue', icon: 'list', onPress: () => void queueLast([t]) },
     {

@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.musicastudio'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.musicastudio"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // Vocal separation model (HT-Demucs, ONNX).
+  implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.30.0'
+  // Sonic pitch shifting; same Media3 version as expo-audio so only one copy ends up in the app.
+  implementation "androidx.media3:media3-common:1.9.1"
+}

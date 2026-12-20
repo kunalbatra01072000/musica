@@ -9,6 +9,8 @@ import { countPendingSuggestions } from '@/db/repos/analysis';
 import { useQuery } from '@/hooks/useQuery';
 import { pickAudioFiles, pickFolder, pickLyricsFiles } from '@/import/sources';
 import { refreshAutoLyrics, setAutoLyrics, useAutoLyrics } from '@/lyrics/auto';
+import { enableStudio } from '@/studio/enable';
+import { setStudioMode, useStudio } from '@/studio/model';
 import { deleteModels, installedModel, WHISPER_MODELS } from '@/lyrics/generate';
 import { withSpeechModel } from '@/lyrics/generateFlow';
 import { refreshAnalysisProgress, useAnalysis } from '@/ml/queue';
@@ -223,6 +225,39 @@ function SmartSection() {
   );
 }
 
+function StudioSection() {
+  const { colors } = useTheme();
+  const enabled = useStudio((st) => st.enabled);
+  return (
+    <Card>
+      <Row
+        icon="mic"
+        color="#FF3B30"
+        title="Studio mode"
+        right={
+          <Switch
+            value={enabled}
+            onValueChange={(v) => {
+              haptic.tap();
+              if (v) enableStudio();
+              else void setStudioMode(false);
+            }}
+            trackColor={{ true: colors.accent }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Studio mode"
+          />
+        }
+      />
+      {enabled && (
+        <>
+          <Divider inset={56} />
+          <Row icon="albums" color="#D6409F" title="Studio" onPress={() => router.push('/studio')} />
+        </>
+      )}
+    </Card>
+  );
+}
+
 function InternetSection() {
   const { colors } = useTheme();
   const online = useOnline((s) => s.enabled);
@@ -372,6 +407,14 @@ export default function Settings() {
             <Row icon="mic" color="#E5484D" title="Siri" onPress={() => router.push('/siri')} />
           </Card>
         )}
+
+        <Txt variant="caption" tone="secondary" style={styles.label}>
+          STUDIO
+        </Txt>
+        <StudioSection />
+        <Txt variant="subhead" tone="tertiary" style={styles.note}>
+          Sing along to your songs: karaoke with the singer removed, pitch scoring and recording.
+        </Txt>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
           INSIGHTS

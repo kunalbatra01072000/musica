@@ -1,0 +1,185 @@
+import { Directory, File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+
+import { openDb } from '../db/client';
+import type { TrackRow } from '../db/repos/library';
+import {
+  addRecording,
+  deleteRecording,
+  getRecording,
+  type Recording,
+  type StudioAsset,
+  type StudioMixSettings,
+  updateRecording,
+} from '../db/repos/studio';
+import { absUri, deleteQuietly, uuid } from '../lib/paths';
+import { MusicaStudio } from '../native/studio';
+import { removeQueuedRecording, replaceQueuedRecording } from '../player/engine';
+import { bumpLibrary } from '../store/library';
+import { preparedAsset } from './prepare';
+
+export const RECORDINGS_DIR = 'recordings';
+
+export const fmtDate = (ms: number) =>
+  new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
+const recordingsDir = () => {
+  const d = new Directory(Paths.document, RECORDINGS_DIR);
+  d.create({ idempotent: true, intermediates: true });
+  return d;
+};
+
+/** Where a new take is recorded before it's saved (or discarded). */
+export function newTakePath(): string {
+  const d = new Directory(Paths.cache, 'takes');
+  d.create({ idempotent: true, intermediates: true });
+  return new File(d, `${uuid()}.m4a`).uri;
+}
+
+async function renderMix(
+  asset: StudioAsset,
+  voiceRel: string,
+  mix: StudioMixSettings,
+  songStart: number,
+  offsetMs: number,
+): Promise<{ rel: string; duration: number }> {
+  const studio = MusicaStudio;
+  if (!studio) throw new Error('Install the latest musica build to use Studio');
+  const rel = `${RECORDINGS_DIR}/${uuid()}.m4a`;
+  recordingsDir();
+  const r = await studio.render({
+    instrumental: absUri(asset.instrumentalPath)!,
+    vocals: absUri(asset.vocalsPath)!,
+    voice: absUri(voiceRel)!,
+    out: absUri(rel)!,
+    mix,
+    songStart,
+    offsetMs,
+  });
+  return { rel, duration: r.duration };
+}
+
+export interface Take {
+  track: TrackRow;
+  asset: StudioAsset;
+  /** file:// of the recorded voice (from newTakePath). */
+  voiceUri: string;
+  songStart: number;
+  latencyMs: number;
+  mix: StudioMixSettings;
+  score: number | null;
+  lineScores: (number | null)[] | null;
+}
+
+/** Keeps a take: moves the voice into the library, mixes it with the song and lists it. */
+export async function saveTake(take: Take): Promise<number> {
+  const voiceRel = `${RECORDINGS_DIR}/${uuid()}-voice.m4a`;
+  recordingsDir();
+  new File(take.voiceUri).moveSync(new File(absUri(voiceRel)!));
+  const { rel, duration } = await renderMix(
+    take.asset,
+    voiceRel,
+    take.mix,
+    take.songStart,
+    take.latencyMs,
+  );
+  const db = await openDb();
+  const id = await addRecording(db, {
+    trackId: take.track.id,
+    title: take.track.title,
+    voicePath: voiceRel,
+    mixPath: rel,
+    createdAt: Date.now(),
+    duration,
+    songStart: take.songStart,
+    latencyMs: take.latencyMs,
+    nudgeMs: 0,
+    mix: take.mix,
+    score: take.score,
+    lineScores: take.lineScores?.map((s) => s ?? -1) ?? null,
+  });
+  bumpLibrary();
+  return id;
+}
+
+/** Re-mixes a recording with new levels / effects / timing. */
+export async function remixRecording(
+  id: number,
+  mix: StudioMixSettings,
+  nudgeMs: number,
+): Promise<void> {
+  const db = await openDb();
+  const r = await getRecording(db, id);
+  if (!r) throw new Error('Recording not found');
+  if (r.trackId === null) throw new Error('The song is no longer in your library');
+  const asset = await preparedAsset(r.trackId);
+  if (!asset) throw new Error('Prepare the song for karaoke again to re-mix');
+  const { rel, duration } = await renderMix(
+    asset,
+    r.voicePath,
+    mix,
+    r.songStart,
+    r.latencyMs + nudgeMs,
+  );
+  const old = r.mixPath;
+  await updateRecording(db, id, { mix, nudgeMs, mixPath: rel, duration });
+  const fresh = await getRecording(db, id);
+  if (fresh) await replaceQueuedRecording(recordingAsTrack(fresh));
+  if (old) deleteQuietly(old);
+  bumpLibrary();
+}
+
+export async function renameRecording(id: number, title: string): Promise<void> {
+  await updateRecording(await openDb(), id, { title: title.trim() || 'Recording' });
+  bumpLibrary();
+}
+
+export async function removeRecording(r: Recording): Promise<void> {
+  await removeQueuedRecording(-r.id);
+  await deleteRecording(await openDb(), r.id);
+  deleteQuietly(r.voicePath);
+  deleteQuietly(r.mixPath);
+  bumpLibrary();
+}
+
+export async function shareRecording(r: Recording): Promise<void> {
+  if (!r.mixPath) throw new Error('Nothing to share yet');
+  await Sharing.shareAsync(absUri(r.mixPath)!, {
+    mimeType: 'audio/mp4',
+    UTI: 'public.mpeg-4-audio',
+    dialogTitle: r.title,
+  });
+}
+
+/** A recording as a playable row for the regular player (negative id; see isRecording). */
+export function recordingAsTrack(r: Recording): TrackRow {
+  return {
+    id: -r.id,
+    title: r.title,
+    artist: r.artist ? `You · ${r.artist}` : 'You',
+    artistId: null,
+    album: 'My recordings',
+    albumId: null,
+    albumArtist: null,
+    artwork: r.artwork,
+    palette: null,
+    ownArtwork: null,
+    duration: r.duration,
+    trackNo: null,
+    discNo: null,
+    year: null,
+    composer: null,
+    favorite: 0,
+    rating: 0,
+    playCount: 0,
+    lastPlayedAt: null,
+    addedAt: r.createdAt,
+    filePath: r.mixPath ?? r.voicePath,
+    format: 'm4a',
+    originalName: `${r.title}.m4a`,
+    bitrate: 256,
+    longForm: 0,
+    longFormPref: 0,
+    resumePosition: null,
+  };
+}

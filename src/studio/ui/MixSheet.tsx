@@ -1,0 +1,136 @@
+import { Ionicons } from '@expo/vector-icons';
+import { Modal, Pressable, StyleSheet, Switch, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import type { StudioMixSettings } from '../../db/repos/studio';
+import { useTheme } from '../../theme/ThemeProvider';
+import { radius, space } from '../../theme/tokens';
+import { type IconName, Txt } from '../../ui/primitives';
+import { Slider } from '../../ui/Slider';
+
+type Level = 'music' | 'guide' | 'voice' | 'echo' | 'reverb';
+
+const LEVELS: { key: Level; label: string; icon: IconName; hint?: string }[] = [
+  { key: 'music', label: 'Music', icon: 'musical-notes' },
+  {
+    key: 'guide',
+    label: 'Guide vocal',
+    icon: 'person',
+    hint: 'The original singer, softly, to help you along',
+  },
+  { key: 'voice', label: 'Your voice', icon: 'mic' },
+  { key: 'echo', label: 'Echo', icon: 'repeat' },
+  { key: 'reverb', label: 'Reverb', icon: 'sparkles' },
+];
+
+/** Levels and effects, plus hearing yourself (live) when there's a monitor. */
+export function MixSheet({
+  visible,
+  onClose,
+  mix,
+  onChange,
+  monitor,
+  onMonitor,
+  headphones,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  mix: StudioMixSettings;
+  onChange: (m: StudioMixSettings) => void;
+  /** null: no monitoring control (re-mixing a recording). */
+  monitor: boolean | null;
+  onMonitor?: (on: boolean) => void;
+  headphones?: boolean;
+}) {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+      statusBarTranslucent
+    >
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
+      <View
+        style={[
+          styles.sheet,
+          { backgroundColor: colors.elevated, paddingBottom: insets.bottom + space.lg },
+        ]}
+      >
+        <View style={[styles.grabber, { backgroundColor: colors.separator }]} />
+        <Txt variant="headline" style={{ marginBottom: space.sm }}>
+          Mix
+        </Txt>
+        {LEVELS.map((l) => (
+          <View key={l.key} style={styles.row}>
+            <View style={styles.label}>
+              <Ionicons name={l.icon} size={16} color={colors.textSecondary} />
+              <Txt variant="callout" style={{ flex: 1 }}>
+                {l.label}
+              </Txt>
+              <Txt variant="subhead" tone="tertiary">
+                {Math.round(mix[l.key] * 100)}%
+              </Txt>
+            </View>
+            {l.hint && (
+              <Txt variant="caption" tone="tertiary" style={{ letterSpacing: 0 }}>
+                {l.hint}
+              </Txt>
+            )}
+            <Slider
+              value={mix[l.key]}
+              onChange={(v) => onChange({ ...mix, [l.key]: v })}
+              accessibilityLabel={l.label}
+            />
+          </View>
+        ))}
+        {monitor !== null && (
+          <View style={[styles.monitor, { borderTopColor: colors.separator }]}>
+            <View style={{ flex: 1 }}>
+              <Txt variant="callout" style={{ fontWeight: '600' }}>
+                Hear yourself
+              </Txt>
+              <Txt variant="subhead" tone="secondary">
+                {headphones
+                  ? 'Your voice with echo and reverb in your headphones'
+                  : 'Plug in wired headphones to hear yourself live'}
+              </Txt>
+            </View>
+            <Switch
+              value={monitor && !!headphones}
+              disabled={!headphones}
+              onValueChange={(v) => onMonitor?.(v)}
+              trackColor={{ true: colors.accent }}
+              thumbColor="#FFFFFF"
+              accessibilityLabel="Hear yourself"
+            />
+          </View>
+        )}
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
+  sheet: {
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    paddingHorizontal: space.xl,
+    paddingTop: space.sm,
+    gap: space.sm,
+  },
+  grabber: { alignSelf: 'center', width: 36, height: 5, borderRadius: 3, marginBottom: space.sm },
+  row: { gap: 2 },
+  label: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  monitor: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: space.md,
+    marginTop: space.sm,
+  },
+});

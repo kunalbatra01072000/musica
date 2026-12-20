@@ -1,0 +1,712 @@
+import { Ionicons } from '@expo/vector-icons';
+import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { openDb } from '@/db/client';
+import { getTrack, type TrackRow } from '@/db/repos/library';
+import { getLyrics } from '@/db/repos/lyrics';
+import type { StudioAsset, StudioMixSettings } from '@/db/repos/studio';
+import { backdrop, type Palette } from '@/lib/color';
+import { absUri, deleteQuietly } from '@/lib/paths';
+import { parseLyrics } from '@/lyrics/lrc';
+import { MusicaStudio, type StudioRoute } from '@/native/studio';
+import { pause as pausePlayer, restoreAudioMode } from '@/player/engine';
+import { useLive } from '@/studio/live';
+import { karaokeLines, type KaraokeLine } from '@/studio/melody';
+import { loadSingPrefs, saveSingPrefs, type SingPrefs, studioModelInstalled } from '@/studio/model';
+import { cancelPrepare, prepareSong, preparedAsset, usePrepare } from '@/studio/prepare';
+import { newTakePath, saveTake } from '@/studio/recordings';
+import { ScoreKeeper, stars } from '@/studio/scoring';
+import { KaraokeLyrics } from '@/studio/ui/KaraokeLyrics';
+import { MixSheet } from '@/studio/ui/MixSheet';
+import { NotesLane } from '@/studio/ui/NotesLane';
+import { toast } from '@/store/toast';
+import { useTheme } from '@/theme/ThemeProvider';
+import { layout, radius, space } from '@/theme/tokens';
+import { Button, fmtTime, haptic, IconButton, PressableScale, Txt } from '@/ui/primitives';
+import { confirm } from '@/ui/sheets';
+
+type Phase = 'loading' | 'preparing' | 'ready' | 'error';
+
+interface Pending {
+  path: string;
+  songStart: number;
+  latencyMs: number;
+  score: number;
+  lineScores: (number | null)[];
+}
+
+const STAGE_LABEL = {
+  separate: 'Separating the singer from the music…',
+  melody: 'Finding the melody…',
+  words: 'Timing the words…',
+} as const;
+
+export default function Sing() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const trackId = Number(id);
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const [track, setTrack] = useState<TrackRow | null>(null);
+  const [asset, setAsset] = useState<StudioAsset | null>(null);
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [error, setError] = useState('');
+  const prep = usePrepare();
+  const [lines, setLines] = useState<KaraokeLine[]>([]);
+  const [duration, setDuration] = useState(0);
+  const [prefs, setPrefs] = useState<SingPrefs | null>(null);
+  const [key, setKey] = useState(0);
+  const [route, setRoute] = useState<StudioRoute | null>(null);
+  const [micOk, setMicOk] = useState(false);
+  const [recording, setRecording] = useState<string | null>(null);
+  const [countIn, setCountIn] = useState(0);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [mixOpen, setMixOpen] = useState(false);
+  const playing = useLive((s) => s.playing);
+  const position = useLive((s) => Math.floor(s.position));
+  const score = useLive((s) => s.score);
+  const scorer = useRef<ScoreKeeper | null>(null);
+  const keyRef = useRef(0);
+  const recordingRef = useRef<string | null>(null);
+  const loaded = useRef(false);
+
+  const mix: StudioMixSettings | null = prefs ? { ...prefs, key } : null;
+
+  // ---------- Load / prepare ----------
+
+  const start = useCallback(async (t: TrackRow, a: StudioAsset) => {
+    const studio = MusicaStudio!;
+    await pausePlayer();
+    const perm = await requestRecordingPermissionsAsync().catch(() => null);
+    setMicOk(!!perm?.granted);
+    const p = await loadSingPrefs();
+    const r = await studio.load(absUri(a.instrumentalPath)!, absUri(a.vocalsPath)!);
+    loaded.current = true;
+    studio.setMix({ ...p, key: 0 });
+    studio.setMonitor(p.monitor);
+    setPrefs(p);
+    setDuration(r.duration);
+    setRoute(studio.route());
+    const lyr = await getLyrics(await openDb(), t.id);
+    const parsed = lyr ? parseLyrics(lyr.content) : null;
+    const lyricLines = parsed?.synced
+      ? parsed.lines
+      : parsed?.text
+        ? parsed.text.split('\n').map((text) => ({ time: 0, text }))
+        : null;
+    const kl = karaokeLines(lyricLines, a.words, r.duration);
+    setLines(kl);
+    scorer.current = new ScoreKeeper(a.melody, kl);
+    useLive.setState({ position: 0, playing: false, pitch: 0, level: 0, onPitch: null, score: 0 });
+    setPhase('ready');
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        if (!MusicaStudio) throw new Error('Install the latest musica build to use Studio');
+        const t = await getTrack(await openDb(), trackId);
+        if (!t) throw new Error('Song not found');
+        if (!alive) return;
+        setTrack(t);
+        let a = await preparedAsset(t.id);
+        if (!a) {
+          if (!studioModelInstalled())
+            throw new Error('Download the Studio model in Settings → Studio first');
+          setPhase('preparing');
+          a = await prepareSong(t);
+        }
+        if (!alive) return;
+        setAsset(a);
+        await start(t, a);
+      } catch (e) {
+        if (!alive) return;
+        setError(String((e as Error)?.message ?? e));
+        setPhase('error');
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [trackId, start]);
+
+  // Engine events.
+  useEffect(() => {
+    const studio = MusicaStudio;
+    if (!studio || phase !== 'ready') return;
+    const tick = studio.addListener('onTick', (e) => {
+      const prev = useLive.getState();
+      let onPitch: boolean | null = null;
+      if (e.playing && e.position > prev.position && scorer.current)
+        onPitch = scorer.current.add(e.position, e.pitch, keyRef.current);
+      useLive.setState({
+        position: e.position,
+        playing: e.playing,
+        pitch: e.pitch,
+        level: e.level,
+        onPitch,
+        score: scorer.current?.score ?? 0,
+      });
+    });
+    const ended = studio.addListener('onEnded', () => {
+      if (recordingRef.current) void finishTake();
+    });
+    return () => {
+      tick.remove();
+      ended.remove();
+    };
+  }, [phase]);
+
+  // Headphones plugged in / out.
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const timer = setInterval(() => setRoute(MusicaStudio?.route() ?? null), 2000);
+    return () => clearInterval(timer);
+  }, [phase]);
+
+  // Leaving: stop everything and hand the audio back to the player.
+  useEffect(
+    () => () => {
+      const studio = MusicaStudio;
+      if (recordingRef.current) {
+        const path = recordingRef.current;
+        void studio
+          ?.stopRecording()
+          .then(() => deleteQuietly(path))
+          .catch(() => {});
+      }
+      if (loaded.current) studio?.unload();
+      void restoreAudioMode();
+    },
+    [],
+  );
+
+  // ---------- Controls ----------
+
+  const updateMix = (next: StudioMixSettings) => {
+    const { key: _k, ...levels } = next;
+    const p: SingPrefs = { ...(prefs as SingPrefs), ...levels };
+    setPrefs(p);
+    MusicaStudio?.setMix(next);
+  };
+
+  const changeKey = (delta: number) => {
+    const k = Math.max(-6, Math.min(6, key + delta));
+    if (k === key) return;
+    haptic.tap();
+    setKey(k);
+    keyRef.current = k;
+    if (prefs) MusicaStudio?.setMix({ ...prefs, key: k });
+  };
+
+  const togglePlay = () => {
+    const studio = MusicaStudio;
+    if (!studio || countIn) return;
+    if (playing) studio.pause();
+    else {
+      if (duration && useLive.getState().position >= duration - 0.5) {
+        studio.seek(0);
+        scorer.current?.reset();
+      }
+      studio.play();
+    }
+  };
+
+  const restart = () => {
+    if (recording) return;
+    MusicaStudio?.seek(0);
+    scorer.current?.reset();
+    useLive.setState({ position: 0, score: 0 });
+  };
+
+  const seekTo = (fraction: number) => {
+    if (recording || !duration) return;
+    MusicaStudio?.seek(fraction * duration);
+  };
+
+  async function finishTake() {
+    const studio = MusicaStudio;
+    const path = recordingRef.current;
+    if (!studio || !path) return;
+    recordingRef.current = null;
+    setRecording(null);
+    studio.pause();
+    try {
+      const r = await studio.stopRecording();
+      if (r.duration < 2) {
+        deleteQuietly(path);
+        toast('Too short to keep', 'mic-off');
+        return;
+      }
+      setPending({
+        path,
+        songStart: r.songStart,
+        latencyMs: r.latencyMs,
+        score: scorer.current?.score ?? 0,
+        lineScores: scorer.current?.lineScores() ?? [],
+      });
+    } catch (e) {
+      deleteQuietly(path);
+      toast(`Recording failed: ${String((e as Error)?.message ?? e)}`, 'alert-circle');
+    }
+  }
+
+  const record = async () => {
+    const studio = MusicaStudio;
+    if (!studio || countIn) return;
+    if (recording) return finishTake();
+    if (!micOk) {
+      toast('Allow microphone access for musica in Settings to record', 'mic-off');
+      return;
+    }
+    if (!route?.headphones) toast('Tip: with headphones only your voice is recorded', 'headset');
+    haptic.impact();
+    const begin = async () => {
+      const path = newTakePath();
+      try {
+        await studio.startRecording(path);
+      } catch (e) {
+        toast(`Can't record: ${String((e as Error)?.message ?? e)}`, 'alert-circle');
+        return;
+      }
+      recordingRef.current = path;
+      setRecording(path);
+      scorer.current?.reset();
+      if (!useLive.getState().playing) studio.play();
+    };
+    if (useLive.getState().playing) return begin();
+    // 3-2-1 count-in when starting from a stop.
+    for (const n of [3, 2, 1]) {
+      setCountIn(n);
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    setCountIn(0);
+    await begin();
+  };
+
+  const close = () => {
+    if (recording || pending) {
+      confirm({
+        title: 'Discard this take?',
+        message: 'Your recording won’t be saved.',
+        confirm: 'Discard',
+        destructive: true,
+        onConfirm: () => {
+          if (pending) deleteQuietly(pending.path);
+          router.back();
+        },
+      });
+      return;
+    }
+    if (prefs) void saveSingPrefs(prefs);
+    router.back();
+  };
+
+  const keep = async () => {
+    if (!pending || !track || !asset || !mix) return;
+    setSaving(true);
+    try {
+      const recId = await saveTake({
+        track,
+        asset,
+        voiceUri: pending.path,
+        songStart: pending.songStart,
+        latencyMs: pending.latencyMs,
+        mix,
+        score: pending.score,
+        lineScores: pending.lineScores,
+      });
+      if (prefs) void saveSingPrefs(prefs);
+      setPending(null);
+      toast('Saved to My recordings', 'checkmark-circle');
+      router.replace(`/recording/${recId}`);
+    } catch (e) {
+      toast(`Couldn't save: ${String((e as Error)?.message ?? e)}`, 'alert-circle');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const discard = (again: boolean) => {
+    if (pending) deleteQuietly(pending.path);
+    setPending(null);
+    if (again) restart();
+  };
+
+  // ---------- UI ----------
+
+  let palette: Palette | null = null;
+  try {
+    palette = track?.palette ? (JSON.parse(track.palette) as Palette) : null;
+  } catch {
+    palette = null;
+  }
+  const tint = backdrop(palette?.base ?? '#2A2350', true);
+  const accent = '#FFD54A';
+
+  return (
+    <View style={styles.root}>
+      <LinearGradient colors={[tint, '#0B0B0F']} style={StyleSheet.absoluteFill} />
+      {track?.artwork && (
+        <Image
+          source={{ uri: absUri(track.artwork) }}
+          style={[StyleSheet.absoluteFill, { opacity: 0.18 }]}
+          blurRadius={60}
+        />
+      )}
+      <View style={[styles.header, { paddingTop: insets.top + space.sm }]}>
+        <IconButton name="chevron-down" label="Close" color="#fff" onPress={close} />
+        <View style={{ flex: 1, alignItems: 'center' }}>
+          <Txt variant="headline" tone="white" numberOfLines={1}>
+            {track?.title ?? ''}
+          </Txt>
+          <Txt variant="subhead" tone="white" numberOfLines={1} style={{ opacity: 0.7 }}>
+            {track?.artist ?? ''}
+          </Txt>
+        </View>
+        <View style={styles.scoreBadge} accessibilityLabel={`Score ${score}`}>
+          <Txt variant="caption" tone="white" style={{ opacity: 0.7, letterSpacing: 0 }}>
+            SCORE
+          </Txt>
+          <Txt variant="headline" tone="white">
+            {phase === 'ready' ? score : '–'}
+          </Txt>
+        </View>
+      </View>
+
+      {phase === 'loading' && <ActivityIndicator color="#fff" style={{ marginTop: 120 }} />}
+
+      {phase === 'preparing' && (
+        <View style={styles.center}>
+          <Ionicons name="mic" size={44} color="#fff" />
+          <Txt variant="title" tone="white" style={{ textAlign: 'center' }}>
+            Getting this song ready
+          </Txt>
+          <Txt variant="subhead" tone="white" style={{ opacity: 0.75, textAlign: 'center' }}>
+            {prep.stage ? STAGE_LABEL[prep.stage] : 'Starting…'} This happens once per song and
+            takes a few minutes. Keep musica open.
+          </Txt>
+          <View style={styles.bar}>
+            <View style={[styles.barFill, { width: `${Math.max(3, prep.progress * 100)}%` }]} />
+          </View>
+          <Txt variant="caption" tone="white" style={{ opacity: 0.7 }}>
+            {Math.round(prep.progress * 100)}%
+          </Txt>
+          <Button
+            title="Cancel"
+            kind="secondary"
+            onPress={() => {
+              cancelPrepare();
+              router.back();
+            }}
+          />
+        </View>
+      )}
+
+      {phase === 'error' && (
+        <View style={styles.center}>
+          <Ionicons name="alert-circle" size={44} color="#fff" />
+          <Txt variant="headline" tone="white" style={{ textAlign: 'center' }}>
+            {error === 'Cancelled' ? 'Stopped' : error}
+          </Txt>
+          <Button title="Close" kind="secondary" onPress={() => router.back()} />
+        </View>
+      )}
+
+      {phase === 'ready' && asset && mix && (
+        <>
+          <View style={styles.lyrics}>
+            <KaraokeLyrics lines={lines} accent={accent} />
+          </View>
+          <View style={{ paddingHorizontal: layout.gutter }}>
+            <NotesLane
+              melody={asset.melody}
+              keyShift={key}
+              width={width - layout.gutter * 2}
+              accent={accent}
+            />
+          </View>
+          <View style={[styles.controls, { paddingBottom: insets.bottom + space.lg }]}>
+            <Pressable
+              style={styles.progressHit}
+              disabled={!!recording}
+              onPress={(e) => seekTo(e.nativeEvent.locationX / (width - layout.gutter * 2))}
+              accessibilityLabel="Song position"
+            >
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: `${duration ? (position / duration) * 100 : 0}%` },
+                  ]}
+                />
+              </View>
+            </Pressable>
+            <View style={styles.times}>
+              <Txt variant="caption" tone="white" style={styles.time}>
+                {fmtTime(position)}
+              </Txt>
+              <Txt variant="caption" tone="white" style={styles.time}>
+                -{fmtTime(Math.max(0, duration - position))}
+              </Txt>
+            </View>
+            <View style={styles.transport}>
+              <IconButton name="play-skip-back" label="Start over" color="#fff" onPress={restart} />
+              <PressableScale
+                style={styles.play}
+                onPress={togglePlay}
+                accessibilityLabel={playing ? 'Pause' : 'Play'}
+              >
+                <Ionicons
+                  name={playing ? 'pause' : 'play'}
+                  size={30}
+                  color="#111"
+                  style={{ marginLeft: playing ? 0 : 3 }}
+                />
+              </PressableScale>
+              <PressableScale
+                style={[styles.rec, recording ? styles.recOn : null]}
+                onPress={() => void record()}
+                accessibilityLabel={recording ? 'Stop recording' : 'Record'}
+              >
+                <View style={recording ? styles.recStop : styles.recDot} />
+              </PressableScale>
+            </View>
+            <View style={styles.tools}>
+              <View style={styles.keyBox}>
+                <IconButton
+                  name="remove"
+                  label="Lower key"
+                  color="#fff"
+                  onPress={() => changeKey(-1)}
+                />
+                <Txt variant="callout" tone="white" style={{ minWidth: 64, textAlign: 'center' }}>
+                  Key {key > 0 ? `+${key}` : key}
+                </Txt>
+                <IconButton
+                  name="add"
+                  label="Raise key"
+                  color="#fff"
+                  onPress={() => changeKey(1)}
+                />
+              </View>
+              <Pressable
+                style={styles.toolBtn}
+                onPress={() => setMixOpen(true)}
+                accessibilityRole="button"
+              >
+                <Ionicons name="options" size={18} color="#fff" />
+                <Txt variant="callout" tone="white">
+                  Mix
+                </Txt>
+              </Pressable>
+              {route && (
+                <Ionicons
+                  name={
+                    route.headphones ? 'headset' : route.bluetooth ? 'bluetooth' : 'volume-high'
+                  }
+                  size={18}
+                  color="rgba(255,255,255,0.7)"
+                  accessibilityLabel={
+                    route.headphones ? 'Headphones' : route.bluetooth ? 'Bluetooth' : 'Speaker'
+                  }
+                />
+              )}
+            </View>
+          </View>
+          <MixSheet
+            visible={mixOpen}
+            onClose={() => setMixOpen(false)}
+            mix={mix}
+            onChange={updateMix}
+            monitor={prefs?.monitor ?? true}
+            onMonitor={(on) => {
+              setPrefs((p) => (p ? { ...p, monitor: on } : p));
+              MusicaStudio?.setMonitor(on);
+            }}
+            headphones={!!route?.headphones}
+          />
+        </>
+      )}
+
+      {countIn > 0 && (
+        <View style={styles.countIn} pointerEvents="none">
+          <Txt variant="display" tone="white" style={{ fontSize: 96, lineHeight: 110 }}>
+            {countIn}
+          </Txt>
+        </View>
+      )}
+
+      <Modal
+        visible={!!pending}
+        transparent
+        animationType="fade"
+        onRequestClose={() => discard(false)}
+      >
+        <View style={styles.summaryWrap}>
+          <View style={[styles.summary, { backgroundColor: colors.elevated }]}>
+            <Txt variant="caption" tone="secondary" style={{ letterSpacing: 1 }}>
+              YOUR SCORE
+            </Txt>
+            <Txt variant="display" style={{ fontSize: 64, lineHeight: 72 }}>
+              {pending?.score ?? 0}
+            </Txt>
+            <View style={{ flexDirection: 'row', gap: 4 }}>
+              {Array.from({ length: 5 }, (_, i) => (
+                <Ionicons
+                  key={i}
+                  name={i < stars(pending?.score ?? 0) ? 'star' : 'star-outline'}
+                  size={26}
+                  color="#FFB800"
+                />
+              ))}
+            </View>
+            <Txt variant="subhead" tone="secondary" style={{ textAlign: 'center' }}>
+              {(pending?.score ?? 0) >= 75
+                ? 'Brilliant! '
+                : (pending?.score ?? 0) >= 45
+                  ? 'Nice one. '
+                  : ''}
+              Keep it to listen any time, re-mix it or share it.
+            </Txt>
+            <Button
+              title="Save recording"
+              icon="download-outline"
+              loading={saving}
+              onPress={() => void keep()}
+              style={{ alignSelf: 'stretch' }}
+            />
+            <Button
+              title="Sing again"
+              icon="refresh"
+              kind="secondary"
+              disabled={saving}
+              onPress={() => discard(true)}
+              style={{ alignSelf: 'stretch' }}
+            />
+            <Button title="Discard" kind="ghost" disabled={saving} onPress={() => discard(false)} />
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0B0B0F' },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: space.md,
+    gap: space.sm,
+  },
+  scoreBadge: {
+    minWidth: 56,
+    alignItems: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: radius.md,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.md,
+    paddingHorizontal: space.xxl,
+  },
+  bar: {
+    alignSelf: 'stretch',
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    overflow: 'hidden',
+  },
+  barFill: { height: 6, borderRadius: 3, backgroundColor: '#fff' },
+  lyrics: { flex: 1, justifyContent: 'center' },
+  controls: { paddingHorizontal: layout.gutter, paddingTop: space.lg, gap: space.sm },
+  progressHit: { height: 24, justifyContent: 'center' },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    overflow: 'hidden',
+  },
+  progressFill: { height: 4, backgroundColor: '#fff' },
+  times: { flexDirection: 'row', justifyContent: 'space-between', marginTop: -6 },
+  time: { opacity: 0.7, letterSpacing: 0 },
+  transport: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly' },
+  play: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rec: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 3,
+    borderColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recOn: { borderColor: '#FF3B30' },
+  recDot: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#FF3B30' },
+  recStop: { width: 20, height: 20, borderRadius: 4, backgroundColor: '#FF3B30' },
+  tools: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: space.sm,
+  },
+  keyBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: radius.full,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  toolBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: space.lg,
+    height: 40,
+    borderRadius: radius.full,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  countIn: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  summaryWrap: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    padding: space.xl,
+  },
+  summary: { borderRadius: radius.xl, padding: space.xl, gap: space.md, alignItems: 'center' },
+});

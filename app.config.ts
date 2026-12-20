@@ -94,12 +94,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     predictiveBackGestureEnabled: false,
     permissions: ['android.permission.POST_NOTIFICATIONS'],
-    // Not needed: playback only, files come in via the system pickers (SAF).
-    blockedPermissions: [
-      'android.permission.RECORD_AUDIO',
-      'android.permission.READ_EXTERNAL_STORAGE',
-      'android.permission.WRITE_EXTERNAL_STORAGE',
-    ],
+    // Not needed: files come in via the system pickers (SAF). The mic (Studio karaoke) is
+    // requested only when you sing.
+    blockedPermissions: ['android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE'],
     intentFilters: [
       {
         // "Open with musica"
@@ -113,7 +110,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     [
       'expo-audio',
-      { enableBackgroundPlayback: true, microphonePermission: false, recordAudioAndroid: false },
+      {
+        enableBackgroundPlayback: true,
+        microphonePermission: 'musica uses the microphone when you sing in Studio, to hear you and record you.',
+        recordAudioAndroid: true,
+      },
     ],
     ['expo-sqlite', { enableFTS: true }],
     [

@@ -426,7 +426,7 @@ function onStatus(s: AudioPlaylistStatus) {
 
   if (s.duration > 0 && t.duration <= 0) {
     t.duration = s.duration;
-    void openDb().then((db) => updateDuration(db, t.id, s.duration));
+    if (!isRecording(t)) void openDb().then((db) => updateDuration(db, t.id, s.duration));
   }
   // A native loop (repeat one / single-item repeat all) jumps back to 0 without a track change.
   if (s.playing && s.currentTime + 2 < lastPos && lastPos > s.duration - 3 && s.currentTime < 2)
@@ -434,7 +434,7 @@ function onStatus(s: AudioPlaylistStatus) {
   lastPos = s.currentTime;
 
   const tr = tracker;
-  if (tr && tr.trackId === t.id && tr.sample(s.currentTime, s.playing, s.duration)) {
+  if (tr && tr.trackId === t.id && !isRecording(t) && tr.sample(s.currentTime, s.playing, s.duration)) {
     const event = openDb().then((db) => recordPlayEvent(db, t.id, false));
     trackerEvents.set(tr, event);
     void event.then(bumpLibrary).catch(() => undefined);
@@ -450,6 +450,31 @@ function onStatus(s: AudioPlaylistStatus) {
     )
       void rebuild(0, { play: true });
   }
+}
+
+/** Studio recordings play like songs but have negative ids (see src/studio/recordings.ts). */
+export const isRecording = (t: Pick<TrackRow, 'id'>) => t.id < 0;
+
+/** A re-mixed recording got a new file: queued copies switch to it (playback pauses if it's on). */
+export async function replaceQueuedRecording(row: TrackRow): Promise<void> {
+  const s = get();
+  if (!s.queue.some((t) => t.id === row.id)) return;
+  const swap = (list: TrackRow[]) => list.map((t) => (t.id === row.id ? row : t));
+  set({ queue: swap(s.queue), original: s.original ? swap(s.original) : null });
+  await rebuild(s.index, { play: false, position: s.position });
+}
+
+/** A deleted recording leaves the queue. */
+export async function removeQueuedRecording(id: number): Promise<void> {
+  const s = get();
+  if (!s.queue.some((t) => t.id === id)) return;
+  const q = s.queue.filter((t) => t.id !== id);
+  if (!q.length) return clearQueue();
+  const before = s.queue.slice(0, s.index).filter((t) => t.id === id).length;
+  const wasCurrent = s.queue[s.index]?.id === id;
+  set({ queue: q, original: s.original ? s.original.filter((t) => t.id !== id) : null });
+  const index = Math.min(s.index - before, q.length - 1);
+  await rebuild(index, { play: s.playing && !wasCurrent, position: wasCurrent ? 0 : s.position });
 }
 
 // ---------- Public API ----------
@@ -494,6 +519,16 @@ export async function togglePlay(): Promise<void> {
 export async function pause(): Promise<void> {
   cancelFade();
   playlist?.pause();
+}
+
+/** Puts back the player's audio session after Studio used the microphone. */
+export async function restoreAudioMode(): Promise<void> {
+  await setAudioModeAsync({
+    playsInSilentMode: true,
+    shouldPlayInBackground: true,
+    interruptionMode: 'doNotMix',
+    allowsRecording: false,
+  }).catch(() => undefined);
 }
 
 /** Starts or continues playback (no-op when already playing). */
@@ -727,8 +762,13 @@ export async function refreshQueue(): Promise<void> {
   if (!queue.length) return;
   const db = await openDb();
   const fresh = new Map(
-    (await getTracksByIds(db, [...new Set(queue.map((t) => t.id))])).map((t) => [t.id, t]),
+    (await getTracksByIds(db, [...new Set(queue.filter((t) => !isRecording(t)).map((t) => t.id))])).map((t) => [
+      t.id,
+      t,
+    ]),
   );
+  // Studio recordings aren't library rows; they stay as they are.
+  for (const t of queue) if (isRecording(t)) fresh.set(t.id, t);
   const keep = (list: TrackRow[]) =>
     list.filter((t) => fresh.has(t.id)).map((t) => fresh.get(t.id)!);
   const q = keep(queue);

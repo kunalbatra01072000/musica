@@ -1,0 +1,71 @@
+package expo.modules.musicastudio
+
+import android.content.Context
+import android.net.Uri
+import java.io.File
+
+/** Mixes a recorded take with the song offline, with the same key shift and voice effects as live. */
+object StudioRenderer {
+  private const val RATE = 44100
+
+  fun render(
+    context: Context,
+    instrumental: Uri,
+    vocals: Uri,
+    voice: Uri,
+    out: File,
+    mix: StudioMix,
+    songStart: Double,
+    offsetMs: Double,
+  ): Double {
+    val cache = context.cacheDir
+    val music = AudioIO.decodeToPcm(context, instrumental, File(cache, "render-music.pcm"), RATE, 2)
+    val guide = AudioIO.decodeToPcm(context, vocals, File(cache, "render-guide.pcm"), RATE, 2)
+    val take = AudioIO.decodeToPcm(context, voice, File(cache, "render-voice.pcm"), RATE, 1)
+    try {
+      val startFrame = (songStart.coerceAtLeast(0.0) * RATE).toInt()
+      val endFrame = minOf(music.frames, startFrame + take.frames + (1.5 * RATE).toInt())
+      if (endFrame <= startFrame) throw StudioException("Nothing to mix")
+      // Positive offset = the take moves earlier (latency + the user's timing tweak).
+      val shift = (offsetMs / 1000 * RATE).toInt()
+      val key = KeyShifter(RATE).apply { setKey(mix.key) }
+      val fx = VoiceFx(RATE).apply {
+        echo = mix.echo
+        reverb = mix.reverb
+      }
+      val writer = AacWriter(out, RATE, 2, 256_000)
+      try {
+        val block = 2048
+        val buf = ShortArray(block * 2)
+        val frame = FloatArray(2)
+        var voiceFrame = shift
+        var f = startFrame
+        while (f < endFrame) {
+          val count = minOf(block, endFrame - f)
+          for (i in 0 until count) {
+            for (c in 0 until 2) {
+              val v = music.get(f + i, c) * mix.music + guide.get(f + i, c) * mix.guide
+              buf[i * 2 + c] = (v.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+            }
+          }
+          f += count
+          val (outBuf, outN) = key.process(buf, count * 2)
+          for (i in 0 until outN / 2) {
+            val v = fx.process(take.get(voiceFrame, 0)) * mix.voice
+            voiceFrame++
+            for (c in 0 until 2) frame[c] = outBuf[i * 2 + c] / 32768f + v
+            writer.writeFrame(frame)
+          }
+        }
+      } finally {
+        writer.close()
+      }
+      return writer.durationSec
+    } finally {
+      for (p in listOf(music, guide, take)) {
+        p.close()
+        p.file.delete()
+      }
+    }
+  }
+}

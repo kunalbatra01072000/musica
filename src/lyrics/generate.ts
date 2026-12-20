@@ -85,7 +85,13 @@ export function segmentsToLines(segments: { text: string; t0: number; t1: number
 interface WhisperContext {
   transcribe(
     path: string,
-    options: { language?: string; prompt?: string; onProgress?: (percent: number) => void },
+    options: {
+      language?: string;
+      prompt?: string;
+      maxLen?: number;
+      tokenTimestamps?: boolean;
+      onProgress?: (percent: number) => void;
+    },
   ): {
     stop: () => Promise<void>;
     promise: Promise<{ segments: { text: string; t0: number; t1: number }[]; isAborted?: boolean }>;
@@ -149,7 +155,14 @@ export function transcribeTrack(
   return run;
 }
 
-async function transcribeNow(t: TrackRow, onProgress?: (f: number) => void): Promise<number> {
+type Segment = { text: string; t0: number; t1: number };
+
+/** Decodes `audioUri` and runs Whisper on it; segment times are in 10 ms units. */
+async function whisperRun(
+  audioUri: string,
+  options: { maxLen?: number; tokenTimestamps?: boolean },
+  onProgress?: (f: number) => void,
+): Promise<Segment[]> {
   const media = MusicaMedia;
   const kind = installedModel();
   if (!media || !kind) throw new TranscribeError('Speech model not installed');
@@ -157,7 +170,7 @@ async function transcribeNow(t: TrackRow, onProgress?: (f: number) => void): Pro
   try {
     onProgress?.(0.02);
     await step("Couldn't read the song", async () => {
-      const samples = await media.decodePcm(absUri(t.filePath)!, wav.uri, 0, 0, 'wav');
+      const samples = await media.decodePcm(audioUri, wav.uri, 0, 0, 'wav');
       if (!samples) throw new Error('no audio found');
     });
     const context = await step("Couldn't load the speech model", async () => {
@@ -178,6 +191,7 @@ async function transcribeNow(t: TrackRow, onProgress?: (f: number) => void): Pro
         // Without a hint Whisper often hears a whole song as "[MUSIC PLAYING]"; music notes as the
         // prompt make it transcribe the singing (in any language).
         prompt: '♪ ♪ ♪',
+        ...options,
         onProgress: (p: number) => onProgress?.(0.05 + (p / 100) * 0.95),
       });
       current = job;
@@ -194,14 +208,40 @@ async function transcribeNow(t: TrackRow, onProgress?: (f: number) => void): Pro
       if (out.isAborted) throw new TranscribeCancelled('Stopped');
       return out;
     });
-    const lines = segmentsToLines(res.segments);
-    if (lines.length) {
-      await setLyrics(await openDb(), t.id, 'generated', toLrc(lines, { title: t.title, artist: t.artist, album: t.album }));
-      bumpLibrary();
-    }
-    return lines.length;
+    return res.segments;
   } finally {
     current = null;
     if (wav.exists) wav.delete();
   }
+}
+
+async function transcribeNow(t: TrackRow, onProgress?: (f: number) => void): Promise<number> {
+  const segments = await whisperRun(absUri(t.filePath)!, {}, onProgress);
+  const lines = segmentsToLines(segments);
+  if (lines.length) {
+    await setLyrics(await openDb(), t.id, 'generated', toLrc(lines, { title: t.title, artist: t.artist, album: t.album }));
+    bumpLibrary();
+  }
+  return lines.length;
+}
+
+/**
+ * Words with their times (s) heard in a recording, e.g. a song's isolated vocals for karaoke.
+ * Runs in the same one-at-a-time queue as lyrics; stops a background lyrics job.
+ */
+export function transcribeWords(audioUri: string, onProgress?: (f: number) => void): Promise<[number, number, string][]> {
+  if (running === 'auto') cancelGeneration();
+  const run = queue.then(async () => {
+    running = 'manual';
+    try {
+      const segments = await whisperRun(audioUri, { maxLen: 1, tokenTimestamps: true }, onProgress);
+      return segments
+        .map((sg) => [sg.t0 / 100, sg.t1 / 100, sg.text.replace(/[\u266a\u266b]/g, '').trim()] as [number, number, string])
+        .filter(([, , w]) => /[\p{L}\p{N}]/u.test(w) && !/^[[(*{]/.test(w));
+    } finally {
+      running = null;
+    }
+  });
+  queue = run.catch(() => undefined);
+  return run;
 }

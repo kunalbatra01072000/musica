@@ -1,0 +1,242 @@
+import { insertTrack, upsertAlbum, upsertArtist } from '../db/repos/library';
+import {
+  addRecording,
+  deleteStudioAsset,
+  getRecording,
+  getStudioAsset,
+  listRecordings,
+  listStudioAssets,
+  saveStudioAsset,
+  updateRecording,
+} from '../db/repos/studio';
+import type { Db } from '../db/types';
+import { hzToMidi, karaokeLines, lineAt, melodyFromPitch } from '../studio/melody';
+import { noteAt, pitchDistance, ScoreKeeper, stars } from '../studio/scoring';
+import { testDb } from './fixtures/db';
+
+const midiToHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
+const frames = (hz: number, n: number) => Array.from({ length: n }, () => hz);
+
+describe('melody', () => {
+  it('turns a sung pitch track into notes, ignoring glitches and short blips', () => {
+    // 20 ms hop: A4 for 0.5 s (with one octave glitch), a breath, C5 for 0.4 s, a 40 ms blip.
+    const pitch = [
+      ...frames(440, 12),
+      880,
+      ...frames(440, 12),
+      ...frames(0, 10),
+      ...frames(midiToHz(72), 20),
+      ...frames(0, 10),
+      ...frames(300, 2),
+    ];
+    const notes = melodyFromPitch(pitch, 0.02);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]![2]).toBeCloseTo(69, 1);
+    expect(notes[0]![0]).toBe(0);
+    expect(notes[0]![1]).toBeCloseTo(0.5, 1);
+    expect(notes[1]![2]).toBeCloseTo(72, 1);
+    expect(notes[1]![0]).toBeCloseTo(0.7, 1);
+  });
+});
+
+describe('karaoke lyrics', () => {
+  const synced = [
+    { time: 10, text: 'Hello darkness my old friend' },
+    { time: 15, text: "I've come to talk with you again" },
+  ];
+
+  it('borrows word timings from what was heard, spreading words it missed', () => {
+    const heard: [number, number, string][] = [
+      [10.2, 10.6, 'Hello'],
+      [10.7, 11.3, 'darkness,'],
+      // "my" not heard
+      [11.8, 12.1, 'old'],
+      [12.2, 12.9, 'friend'],
+      [15.1, 15.4, 'I'],
+      [15.5, 15.8, 'come'],
+      [16.0, 16.2, 'to'],
+      [16.3, 16.6, 'talk'],
+      [16.7, 16.9, 'with'],
+      [17.0, 17.2, 'you'],
+      [17.3, 18.0, 'again'],
+    ];
+    const lines = karaokeLines(synced, heard, 30);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.start).toBe(10);
+    expect(lines[0]!.words.map((w) => w.text)).toEqual([
+      'Hello',
+      'darkness',
+      'my',
+      'old',
+      'friend',
+    ]);
+    expect(lines[0]!.words[0]!.start).toBeCloseTo(10.2);
+    // "my" sits between "darkness" and "old".
+    expect(lines[0]!.words[2]!.start).toBeGreaterThanOrEqual(11.3);
+    expect(lines[0]!.words[2]!.end).toBeLessThanOrEqual(11.8 + 1e-9);
+    // Lyric text is kept as written ("I've"), timed from the heard "I".
+    expect(lines[1]!.words[0]!.text).toBe("I've");
+    expect(lines[1]!.words[6]!.end).toBeCloseTo(18);
+  });
+
+  it('wipes evenly without heard words, times plain lyrics from them, and builds lines without lyrics', () => {
+    const even = karaokeLines(synced, null, 30);
+    expect(even[0]!.words[0]!.start).toBe(10);
+    expect(even[0]!.words.at(-1)!.end).toBeLessThanOrEqual(15);
+
+    const plain = karaokeLines(
+      [
+        { time: 0, text: 'one two' },
+        { time: 0, text: 'three four' },
+      ],
+      [
+        [5, 5.5, 'one'],
+        [5.6, 6, 'two'],
+        [9, 9.4, 'three'],
+        [9.5, 10, 'four'],
+      ],
+      20,
+    );
+    expect(plain.map((l) => l.start)).toEqual([5, 9]);
+
+    const fromWords = karaokeLines(
+      null,
+      [
+        [1, 1.2, 'a'],
+        [1.3, 1.5, 'b'],
+        [4, 4.2, 'c'],
+      ],
+      10,
+    );
+    expect(fromWords.map((l) => l.words.map((w) => w.text).join(' '))).toEqual(['a b', 'c']);
+    expect(lineAt(fromWords, 0.5)).toBe(-1);
+    expect(lineAt(fromWords, 2)).toBe(0);
+    expect(lineAt(fromWords, 4.1)).toBe(1);
+  });
+});
+
+describe('scoring', () => {
+  const melody: [number, number, number][] = [
+    [0, 1, 60],
+    [1, 2, 64],
+  ];
+  const lines = [
+    { start: 0, end: 1, words: [{ start: 0, end: 1, text: 'la' }] },
+    { start: 1, end: 2, words: [{ start: 1, end: 2, text: 'la' }] },
+  ];
+
+  it('counts pitch ignoring octaves and follows the key', () => {
+    expect(pitchDistance(48, 60)).toBe(0);
+    expect(pitchDistance(61, 60)).toBe(1);
+    expect(pitchDistance(71, 60)).toBe(-1);
+    expect(noteAt(melody, 1.5)![2]).toBe(64);
+    expect(noteAt(melody, 2.5)).toBeNull();
+
+    const k = new ScoreKeeper(melody, lines);
+    for (let t = 0; t < 1; t += 0.05) expect(k.add(t, midiToHz(48), 0)).toBe(true); // an octave lower
+    for (let t = 1; t < 2; t += 0.05) expect(k.add(t, midiToHz(60), 0)).toBe(false); // wrong note
+    expect(k.add(2.5, 440, 0)).toBeNull();
+    expect(k.score).toBe(63); // half the frames on pitch, 80% counts as full marks
+    expect(k.lineScores()).toEqual([100, 0]);
+
+    const shifted = new ScoreKeeper(melody, lines);
+    for (let t = 0; t < 2; t += 0.05) shifted.add(t, midiToHz((t < 1 ? 60 : 64) + 2), 2);
+    expect(shifted.score).toBe(100);
+    expect(stars(shifted.score)).toBe(5);
+    shifted.reset();
+    expect(shifted.score).toBe(0);
+  });
+});
+
+describe('studio store', () => {
+  async function song(db: Db) {
+    const artistId = await upsertArtist(db, 'Sam');
+    const al = await upsertAlbum(db, { title: 'Karaoke', albumArtist: 'Sam', addedAt: 1 });
+    return insertTrack(db, {
+      filePath: 'music/song.mp3',
+      fileHash: 'h',
+      originalName: 'song.mp3',
+      format: 'mp3',
+      size: 1,
+      duration: 200,
+      title: 'Song',
+      artistId,
+      albumId: al.id,
+      addedAt: 1,
+      originalTags: {
+        title: 'Song',
+        artist: 'Sam',
+        album: 'Karaoke',
+        albumArtist: 'Sam',
+        genres: [],
+        trackNo: null,
+        discNo: null,
+        year: null,
+        composer: null,
+      },
+    });
+  }
+
+  it('keeps prepared songs and recordings', async () => {
+    const db = await testDb();
+    const id = await song(db);
+    await saveStudioAsset(db, {
+      trackId: id,
+      model: 'm',
+      instrumentalPath: 'studio/1/instrumental.m4a',
+      vocalsPath: 'studio/1/vocals.m4a',
+      melody: [[0, 1, 60]],
+      words: [[0, 0.5, 'hi']],
+      size: 1000,
+      preparedAt: 5,
+    });
+    expect((await getStudioAsset(db, id))!.melody).toEqual([[0, 1, 60]]);
+    expect((await listStudioAssets(db))[0]).toMatchObject({
+      trackId: id,
+      title: 'Song',
+      artist: 'Sam',
+      size: 1000,
+    });
+
+    const mix = { music: 1, guide: 0.2, voice: 0.8, echo: 0, reverb: 0.3, key: -2 };
+    const rid = await addRecording(db, {
+      trackId: id,
+      title: 'Song',
+      voicePath: 'recordings/v.m4a',
+      mixPath: 'recordings/m.m4a',
+      createdAt: 10,
+      duration: 190,
+      songStart: 0,
+      latencyMs: 120,
+      nudgeMs: 0,
+      mix,
+      score: 77,
+      lineScores: [80, -1],
+    });
+    await updateRecording(db, rid, {
+      title: 'Best take',
+      nudgeMs: 40,
+      mix: { ...mix, reverb: 0.6 },
+    });
+    const r = (await getRecording(db, rid))!;
+    expect(r).toMatchObject({
+      title: 'Best take',
+      nudgeMs: 40,
+      artist: 'Sam',
+      score: 77,
+      lineScores: [80, -1],
+    });
+    expect(r.mix.reverb).toBe(0.6);
+    expect((await listRecordings(db)).map((x) => x.id)).toEqual([rid]);
+
+    // Deleting the song keeps the recording (without the link).
+    await db.run('DELETE FROM tracks WHERE id = ?', [id]);
+    expect(await getStudioAsset(db, id)).toBeNull();
+    expect((await getRecording(db, rid))!.trackId).toBeNull();
+    await deleteStudioAsset(db, id);
+  });
+});
+
+it('converts Hz to MIDI', () => {
+  expect(hzToMidi(440)).toBeCloseTo(69);
+});

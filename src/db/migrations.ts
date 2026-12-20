@@ -245,6 +245,42 @@ export const MIGRATIONS: string[] = [
     acoustic REAL
   );
   `,
+  // v3 Studio: songs prepared for karaoke (separated parts, melody, word timings) and recordings.
+  `
+  CREATE TABLE studio_assets (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    instrumental_path TEXT NOT NULL,
+    vocals_path TEXT NOT NULL,
+    -- Reference melody: JSON [[startSec, endSec, midi], ...].
+    melody TEXT,
+    -- Word timings: JSON [[startSec, endSec, word], ...] (NULL when the speech model wasn't there).
+    words TEXT,
+    size INTEGER NOT NULL DEFAULT 0,
+    prepared_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE recordings (
+    id INTEGER PRIMARY KEY,
+    track_id INTEGER REFERENCES tracks(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    -- The raw take (your voice only) and the rendered mix with the song.
+    voice_path TEXT NOT NULL,
+    mix_path TEXT,
+    created_at INTEGER NOT NULL,
+    duration REAL NOT NULL DEFAULT 0,
+    song_start REAL NOT NULL DEFAULT 0,
+    latency_ms REAL NOT NULL DEFAULT 0,
+    -- Your timing tweak, ms (positive = voice earlier).
+    nudge_ms REAL NOT NULL DEFAULT 0,
+    -- JSON StudioMix (music, guide, voice, echo, reverb, key).
+    mix TEXT NOT NULL,
+    score INTEGER,
+    -- JSON per-line scores (0..100).
+    line_scores TEXT
+  );
+  CREATE INDEX recordings_created ON recordings(created_at);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

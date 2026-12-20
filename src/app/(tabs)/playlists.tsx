@@ -3,7 +3,9 @@ import { router } from 'expo-router';
 import { View } from 'react-native';
 
 import { listPlaylists, type PlaylistSummary } from '@/db/repos/playlists';
+import { listRecordings } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
+import { useStudio } from '@/studio/model';
 import { space } from '@/theme/tokens';
 import { ListRow } from '@/ui/items';
 import { confirmDeletePlaylist, newPlaylistFlow } from '@/ui/playlistActions';
@@ -37,8 +39,31 @@ function playlistActions(p: PlaylistSummary) {
   });
 }
 
+/** Studio mode: your karaoke takes, listed first like a playlist. */
+function RecordingsRow() {
+  const { data: recs } = useQuery((db) => listRecordings(db));
+  return (
+    <ListRow
+      title="My recordings"
+      subtitle={`Studio ? ${plural(recs?.length ?? 0, 'recording')}`}
+      left={
+        <Mosaic
+          covers={[...new Set((recs ?? []).map((r) => r.artwork).filter((a): a is string => !!a))].slice(0, 4)}
+          size={52}
+          seed="My recordings"
+          icon="mic"
+          colors={['#FF416C', '#8E2DE2']}
+          rounded={10}
+        />
+      }
+      onPress={() => router.push('/recordings')}
+    />
+  );
+}
+
 export default function Playlists() {
   const pad = useBottomPad();
+  const studio = useStudio((s) => s.enabled);
   const { data, loading } = useQuery((db) => listPlaylists(db));
   return (
     <View style={{ flex: 1 }}>
@@ -48,7 +73,7 @@ export default function Playlists() {
       />
       {loading ? (
         <RowSkeletons />
-      ) : !data?.length ? (
+      ) : !data?.length && !studio ? (
         <EmptyState
           icon="musical-notes-outline"
           title="No playlists yet"
@@ -57,7 +82,8 @@ export default function Playlists() {
         />
       ) : (
         <FlashList
-          data={data}
+          data={data ?? []}
+          ListHeaderComponent={studio ? <RecordingsRow /> : null}
           keyExtractor={(p) => String(p.id)}
           contentContainerStyle={{ paddingBottom: pad, paddingTop: space.xs }}
           renderItem={({ item }) => (

@@ -3,7 +3,14 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
@@ -25,8 +32,9 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { layout, motion, radius, space } from '../../theme/tokens';
 import { goToArtist, openTrackActions, toggleFavorite } from '../../ui/actions';
 import { useAutoLyrics } from '../../lyrics/auto';
+import { useStudio } from '../../studio/model';
 import { Artwork, Glass, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
-import { cycleRepeat, next, previous, togglePlay, toggleShuffle } from '../engine';
+import { cycleRepeat, isRecording, next, previous, togglePlay, toggleShuffle } from '../engine';
 import { LyricsPanel } from './LyricsPanel';
 import { ChaptersPanel, SkipButton, SpeedButton, useCurrentChapter } from './LongForm';
 import { QueuePanel } from './QueuePanel';
@@ -46,6 +54,8 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   const context = usePlayer((s) => s.context);
   // Lyrics for every song is writing this song's lyrics right now.
   const writingLyrics = useAutoLyrics((s) => s.currentId !== null && s.currentId === track?.id);
+  const studio = useStudio((s) => s.enabled);
+  const recording = !!track && isRecording(track);
   const { height, width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
@@ -112,8 +122,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
       axis.set(0);
     },
     onUpdate: (e) => {
-      if (axis.get() === 0)
-        axis.set(Math.abs(e.translationX) > Math.abs(e.translationY) ? 2 : 1);
+      if (axis.get() === 0) axis.set(Math.abs(e.translationX) > Math.abs(e.translationY) ? 2 : 1);
       if (axis.get() === 2) {
         miniX.set(e.translationX);
         return;
@@ -198,36 +207,41 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
             accessibilityLabel={`Now playing ${track.title}. Open player`}
           >
             <Animated.View style={miniContentStyle}>
-            <Glass intensity={70} style={[styles.mini, { borderColor: colors.separator }]}>
-              <View
-                style={[
-                  StyleSheet.absoluteFill,
-                  { backgroundColor: rgba(tint, isDark ? 0.35 : 0.12) },
-                ]}
-              />
-              <Artwork
-                uri={track.artwork}
-                size={44}
-                seed={track.album ?? track.title}
-                rounded={radius.md}
-              />
-              <View style={{ flex: 1 }}>
-                <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
-                  {track.title}
-                </Txt>
-                <Txt variant="subhead" tone="secondary" numberOfLines={1}>
-                  {track.artist}
-                </Txt>
-              </View>
-              <IconButton
-                name={playing ? 'pause' : 'play'}
-                size={26}
-                label={playing ? 'Pause' : 'Play'}
-                onPress={() => void togglePlay()}
-              />
-              <IconButton name="play-forward" size={24} label="Next" onPress={() => void next()} />
-              <MiniProgress color={palette?.accent ?? colors.accent} />
-            </Glass>
+              <Glass intensity={70} style={[styles.mini, { borderColor: colors.separator }]}>
+                <View
+                  style={[
+                    StyleSheet.absoluteFill,
+                    { backgroundColor: rgba(tint, isDark ? 0.35 : 0.12) },
+                  ]}
+                />
+                <Artwork
+                  uri={track.artwork}
+                  size={44}
+                  seed={track.album ?? track.title}
+                  rounded={radius.md}
+                />
+                <View style={{ flex: 1 }}>
+                  <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
+                    {track.title}
+                  </Txt>
+                  <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+                    {track.artist}
+                  </Txt>
+                </View>
+                <IconButton
+                  name={playing ? 'pause' : 'play'}
+                  size={26}
+                  label={playing ? 'Pause' : 'Play'}
+                  onPress={() => void togglePlay()}
+                />
+                <IconButton
+                  name="play-forward"
+                  size={24}
+                  label="Next"
+                  onPress={() => void next()}
+                />
+                <MiniProgress color={palette?.accent ?? colors.accent} />
+              </Glass>
             </Animated.View>
           </Pressable>
         </GestureDetector>
@@ -329,10 +343,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
         <View style={[styles.controlsArea, { paddingBottom: insets.bottom + space.lg }]}>
           {showArt && (
             <View style={styles.titleRow}>
-              <Pressable
-                style={{ flex: 1 }}
-                onPress={() => void goToArtist(track, close)}
-              >
+              <Pressable style={{ flex: 1 }} onPress={() => void goToArtist(track, close)}>
                 <Txt variant="title" tone="white" numberOfLines={1}>
                   {track.title}
                 </Txt>
@@ -340,31 +351,50 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                   {longForm && chapter.title ? chapter.title : track.artist}
                 </Txt>
               </Pressable>
-              <IconButton
-                name={track.favorite ? 'heart' : 'heart-outline'}
-                label={track.favorite ? 'Unlove' : 'Love'}
-                color={track.favorite ? (palette?.accent ?? '#fff') : '#fff'}
-                onPress={() => void toggleFavorite([track.id], !track.favorite)}
-              />
+              {!recording && (
+                <IconButton
+                  name={track.favorite ? 'heart' : 'heart-outline'}
+                  label={track.favorite ? 'Unlove' : 'Love'}
+                  color={track.favorite ? (palette?.accent ?? '#fff') : '#fff'}
+                  onPress={() => void toggleFavorite([track.id], !track.favorite)}
+                />
+              )}
             </View>
           )}
           <Scrubber color="#fff" />
           <Transport longForm={longForm} />
           <View style={styles.bottomRow}>
             {longForm && <SpeedButton />}
-            <View>
+            {studio && !recording && !longForm && (
               <IconButton
-                name={shown === 'lyrics' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
-                label={writingLyrics ? 'Lyrics, being written' : 'Lyrics'}
+                name="mic-outline"
+                label="Sing"
                 color="#fff"
-                onPress={() => setPanel(shown === 'lyrics' ? 'art' : 'lyrics')}
+                onPress={() => {
+                  close();
+                  router.push(`/sing/${track.id}`);
+                }}
               />
-              {writingLyrics && (
-                <View pointerEvents="none" style={styles.lyricsBadge}>
-                  <ActivityIndicator size="small" color="#fff" style={{ transform: [{ scale: 0.6 }] }} />
-                </View>
-              )}
-            </View>
+            )}
+            {!recording && (
+              <View>
+                <IconButton
+                  name={shown === 'lyrics' ? 'chatbubble-ellipses' : 'chatbubble-ellipses-outline'}
+                  label={writingLyrics ? 'Lyrics, being written' : 'Lyrics'}
+                  color="#fff"
+                  onPress={() => setPanel(shown === 'lyrics' ? 'art' : 'lyrics')}
+                />
+                {writingLyrics && (
+                  <View pointerEvents="none" style={styles.lyricsBadge}>
+                    <ActivityIndicator
+                      size="small"
+                      color="#fff"
+                      style={{ transform: [{ scale: 0.6 }] }}
+                    />
+                  </View>
+                )}
+              </View>
+            )}
             {longForm && chapter.count > 0 && (
               <IconButton
                 name={shown === 'chapters' ? 'bookmarks' : 'bookmarks-outline'}

@@ -17,6 +17,8 @@ import { analyzeNewTracks } from '@/ml/queue';
 import { loadOnline } from '@/online/settings';
 import { restoreQueue } from '@/player/engine';
 import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
+import { loadStudioSettings } from '@/studio/model';
+import { cleanupStudioFiles } from '@/studio/prepare';
 import { AppThemeProvider, useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
 import { AlbumDropLayer } from '@/ui/albumDrag';
@@ -43,6 +45,8 @@ export default function RootLayout() {
         void analyzeNewTracks().catch(() => {});
         void autoLyricsForNewTracks().catch(() => {});
         startSiri();
+        void loadStudioSettings().catch(() => {});
+        void cleanupStudioFiles().catch(() => {});
       } finally {
         setReady(true);
         void SplashScreen.hideAsync();
@@ -66,7 +70,7 @@ function Shell() {
   const segments = useSegments();
   const inTabs = segments[0] === '(tabs)';
   // Editors are full-screen modals; on Android they share the window with the mini player.
-  const inEditor = ['edit', 'smart', 'pick', 'lyrics', 'wrapped'].includes(segments[0] as string);
+  const inEditor = ['edit', 'smart', 'pick', 'lyrics', 'wrapped', 'sing'].includes(segments[0] as string);
   const bottomOffset = insets.bottom + (inTabs ? layout.tabBarHeight : 0) + space.sm;
 
   const navTheme = useMemo(() => {
@@ -134,6 +138,13 @@ function Shell() {
             name="wrapped/[period]"
             options={{ presentation: 'fullScreenModal', animation: 'fade' }}
           />
+          <Stack.Screen
+            name="sing/[id]"
+            options={{ presentation: 'fullScreenModal', animation: 'fade', gestureEnabled: false }}
+          />
+          <Stack.Screen name="recordings" />
+          <Stack.Screen name="recording/[id]" />
+          <Stack.Screen name="studio" />
           <Stack.Screen name="edit/track" options={{ ...modal, title: 'Edit info' }} />
           <Stack.Screen name="edit/album/[id]" options={{ ...modal, title: 'Edit album' }} />
           <Stack.Screen name="lyrics/[id]" options={{ ...modal, title: 'Lyrics' }} />
