@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { exportBackup, pickAndRestore } from '@/backup/backup';
 import { countPendingSuggestions } from '@/db/repos/analysis';
@@ -367,6 +367,11 @@ export default function Settings() {
           PLAYBACK
         </Txt>
         <PlaybackSection />
+        {Platform.OS === 'ios' && (
+          <Card style={{ marginTop: space.md }}>
+            <Row icon="mic" color="#E5484D" title="Siri" onPress={() => router.push('/siri')} />
+          </Card>
+        )}
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
           INSIGHTS

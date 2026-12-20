@@ -127,6 +127,7 @@ function Shell() {
           <Stack.Screen name="stats" />
           <Stack.Screen name="suggestions" />
           <Stack.Screen name="transfer" />
+          <Stack.Screen name="siri" />
           <Stack.Screen name="health/index" />
           <Stack.Screen name="health/[check]" />
           <Stack.Screen

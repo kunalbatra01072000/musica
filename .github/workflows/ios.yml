@@ -28,6 +28,8 @@ jobs:
       APP_VARIANT: ${{ inputs.variant }}
       MUSICA_BUNDLE_ID: ${{ vars.MUSICA_BUNDLE_ID }}
       MUSICA_IOS_WIDGET: ${{ inputs.ios_widget && '1' || '' }}
+      # A new CFBundleVersion per build, so iOS re-registers Siri phrases after each update.
+      MUSICA_BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 

@@ -182,5 +182,13 @@ describe('auto browse tree', () => {
     for (const r of rows.filter((x) => x.kind !== 'Playlist'))
       expect(await resolveSiri(db, { action: 'play', id: r.id })).not.toBeNull();
     expect(rows.find((r) => r.name === 'First')!.id).toBe(`song:${a1.id}`);
+
+    // Names Siri learns for spoken phrases: playlists first, then the most played artists/albums.
+    const spoken = /static let spoken = """\r?\n([\s\S]*?)\r?\n\s*"""/.exec(swift)![1]!;
+    const said = await db.all<{ id: string; name: string; kind: string }>(spoken);
+    expect(said[0]).toMatchObject({ kind: 'Playlist', name: 'Road Trip' });
+    expect(said.map((r) => r.kind).sort()).toEqual(['Album', 'Album', 'Artist', 'Artist', 'Playlist']);
+    for (const r of said.filter((x) => x.kind !== 'Playlist'))
+      expect(await resolveSiri(db, { action: 'play', id: r.id })).not.toBeNull();
   });
 });

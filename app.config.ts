@@ -61,6 +61,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   backgroundColor: '#0B0B0F',
   ios: {
     bundleIdentifier: BUNDLE_ID,
+    // CI passes its run number: iOS re-reads Siri phrases only when the build number changes.
+    buildNumber: process.env.MUSICA_BUILD_NUMBER || '1',
     supportsTablet: false,
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,

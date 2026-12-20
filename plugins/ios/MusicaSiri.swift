@@ -45,8 +45,22 @@ enum MusicaLibrary {
       ORDER BY play_count DESC, added_at DESC LIMIT 1000)
     """
 
+  /// Names Siri learns for "Play <name> in musica". Every name multiplies each parameterized
+  /// phrase and iOS caps an app at 1,000 phrases, so this keeps playlists plus the most played
+  /// artists and albums. Anything else is reachable through "Search musica" and the Shortcuts app.
+  private static let spoken = """
+    SELECT id, name, kind FROM (
+      SELECT 'pl:' || id AS id, name, 'Playlist' AS kind, 1e12 AS score FROM playlists
+      UNION ALL SELECT 'artist:' || a.id, a.name, 'Artist', SUM(t.play_count) + 0.5
+        FROM artists a JOIN track_artists ta ON ta.artist_id = a.id
+        JOIN tracks t ON t.id = ta.track_id GROUP BY a.id
+      UNION ALL SELECT 'album:' || al.id, al.title, 'Album', SUM(t.play_count)
+        FROM albums al JOIN tracks t ON t.album_id = al.id GROUP BY al.id
+    ) ORDER BY score DESC, name COLLATE NOCASE LIMIT 120
+    """
+
   static func suggested() -> [LibraryItem] {
-    query("SELECT id, name, kind FROM (\(all)) ORDER BY rank, name COLLATE NOCASE")
+    query(spoken)
   }
 
   static func matching(_ text: String) -> [LibraryItem] {
@@ -178,6 +192,10 @@ struct SearchMusicaIntent: AppIntent {
 }
 
 // MARK: - Siri phrases
+//
+// iOS caps an app at 1,000 phrases, counting every name a \(\.$item) phrase can take (see
+// MusicaLibrary.spoken). Phrases that don't start with "Play" or "Shuffle" are listed too: Siri may
+// send those verbs to its media handling, which a free Apple ID can't support.
 
 struct MusicaShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
@@ -186,23 +204,29 @@ struct MusicaShortcuts: AppShortcutsProvider {
       phrases: [
         "Play \(\.$item) in \(.applicationName)",
         "Play \(\.$item) on \(.applicationName)",
-        "Listen to \(\.$item) in \(.applicationName)",
+        "Start \(\.$item) in \(.applicationName)",
         "Put on \(\.$item) in \(.applicationName)",
+        "\(.applicationName) play \(\.$item)",
       ])
     AppShortcut(
       intent: ShuffleMusicaIntent(),
       phrases: [
         "Shuffle \(.applicationName)",
+        "Shuffle my \(.applicationName)",
+        "Mix up \(.applicationName)",
+        "Start \(.applicationName)",
         "Play \(.applicationName)",
         "Play music in \(.applicationName)",
-        "Play my music in \(.applicationName)",
+        "\(.applicationName) shuffle",
       ])
     AppShortcut(
       intent: SearchMusicaIntent(),
       phrases: [
         "Search \(.applicationName)",
+        "Search in \(.applicationName)",
         "Find a song in \(.applicationName)",
-        "Play something in \(.applicationName)",
+        "Ask \(.applicationName) for a song",
+        "\(.applicationName) request",
       ])
   }
 }

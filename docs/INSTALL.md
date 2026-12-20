@@ -124,16 +124,20 @@ Free-Apple-ID sideloading can't carry that entitlement, so it isn't built in.
 
 musica adds Siri phrases through **App Shortcuts** (App Intents), which need no entitlement, so they work with a free Apple ID:
 
-- "Hey Siri, **play** *Wildfire* **in musica**": any song, album, artist or playlist by name. A song plays within its album.
-- "Hey Siri, **shuffle musica**" or "**play music in musica**": shuffles everything.
-- "Hey Siri, **search musica**": Siri asks "What should I play?" and plays the best match.
+- "Hey Siri, **play** *Coldplay* **in musica**" (or "**start** *Road Trip* **in musica**"): your playlists and most played artists and albums, by name.
+- "Hey Siri, **shuffle musica**" (or "**mix up musica**"): shuffles everything.
+- "Hey Siri, **search musica**": Siri asks "What should I play?" and plays the best match, any song included.
+
+**First time:** iOS asks once whether musica may be used with Siri. Until you agree, every request gets "musica hasn't added support for that with Siri". Open musica, keep it on screen, say "Hey Siri, shuffle musica" and tap **Turn On**. If that doesn't happen, turn on **Settings ? Apps ? musica ? Siri ? Use with Siri**. **Settings ? Siri** in musica walks through this.
 
 Notes:
 - Open musica once after installing so Siri learns your library's names. They refresh each time musica goes to the background.
+- iOS reads the phrases when an app is installed or updated with a new build number. Each CI build has its own build number, so install the newest IPA after a Siri change.
+- Siri knows only about 100 names (iOS limits an app to 1,000 phrases). For other songs, say "search musica" and then the name.
 - musica comes to the foreground to start playing, so the phone has to be unlocked.
 - Siri's "pause", "next" and "previous" work any time, through Now Playing.
-- The same commands appear in the **Shortcuts** app (search "musica") for automations and the Action button.
-- If Siri doesn't recognise a name, say it as it appears in musica, or use "search musica".
+- The same commands appear in the **Shortcuts** app (search "musica") for automations and the Action button. Running one there is a quick way to check the commands work.
+- If Siri still answers "hasn't added support" after turning it on, it may be treating the "play" phrase as an Apple Music-style request (that path needs a paid developer account). Try "start ?" or "search musica" instead.
 
 ## Wi‑Fi transfer
 
