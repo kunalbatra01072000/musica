@@ -483,7 +483,7 @@ export async function removeQueuedRecording(id: number): Promise<void> {
 export async function playTracks(
   tracks: TrackRow[],
   startIndex = 0,
-  opts: { shuffle?: boolean; context?: string | null } = {},
+  opts: { shuffle?: boolean; context?: string | null; position?: number } = {},
 ): Promise<void> {
   if (!tracks.length) return;
   const shuffle = opts.shuffle ?? get().shuffle;
@@ -497,7 +497,7 @@ export async function playTracks(
     index = 0;
   }
   set({ queue, original: shuffle ? tracks : null, shuffle, index, context: opts.context ?? null });
-  await rebuild(index, { play: true });
+  await rebuild(index, { play: true, position: opts.position });
 }
 
 export async function togglePlay(): Promise<void> {

@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -21,7 +21,12 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { useQuery } from '@/hooks/useQuery';
 import { absUri } from '@/lib/paths';
+import { getRecording } from '@/db/repos/studio';
+import type { TrackRow } from '@/db/repos/library';
+import { moodCondition } from '@/mood/moods';
 import { playTracks } from '@/player/engine';
+import { currentTrack, usePlayer } from '@/player/store';
+import { recordingAsTrack } from '@/studio/recordings';
 import {
   firstSong,
   fmtListening,
@@ -37,6 +42,7 @@ import {
   topDecades,
   topGenres,
   topMoods,
+  topTrackWhere,
   topTracks,
 } from '@/stats/stats';
 import { space } from '@/theme/tokens';
@@ -139,7 +145,57 @@ export default function Wrapped() {
           firstSong(db, range),
           karaokeStats(db, range),
         ]);
-      return { o, tracks, artists, albums, genres, rh, st, moods, decades, repeat, first, karaoke };
+      // A song for each story, played as you go through them when nothing else is playing.
+      const pick = (where: string, params: (string | number)[] = []) =>
+        topTrackWhere(db, range, where, params);
+      const [artistSong, genreSong, moodSong, eraSong, albumSong, bestTake] = await Promise.all([
+        artists[0]
+          ? pick('t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?)', [
+              artists[0].id,
+            ])
+          : null,
+        genres[0]
+          ? pick(
+              `t.id IN (SELECT tg.track_id FROM track_genres tg JOIN genres gg ON gg.id = tg.genre_id
+                WHERE gg.name = ?)`,
+              [genres[0].name],
+            )
+          : null,
+        moods[0] ? pick(moodCondition(moods[0].mood)) : null,
+        decades[0]
+          ? pick('t.year >= ? AND t.year < ?', [decades[0].decade, decades[0].decade + 10])
+          : null,
+        albums[0] ? pick('t.album_id = ?', [albums[0].id]) : null,
+        karaoke.best ? getRecording(db, karaoke.best.id) : null,
+      ]);
+      const soundtrack: Record<string, TrackRow | null> = {
+        intro: tracks[0] ?? null,
+        minutes: tracks[0] ?? null,
+        first,
+        artist: artistSong,
+        songs: tracks[0] ?? null,
+        repeat,
+        genre: genreSong,
+        mood: moodSong,
+        era: eraSong,
+        album: albumSong,
+        karaoke: bestTake?.mixPath ? recordingAsTrack(bestTake) : null,
+      };
+      return {
+        o,
+        tracks,
+        artists,
+        albums,
+        genres,
+        rh,
+        st,
+        moods,
+        decades,
+        repeat,
+        first,
+        karaoke,
+        soundtrack,
+      };
     },
     [period],
   );
@@ -626,6 +682,31 @@ export default function Wrapped() {
   useEffect(() => {
     if (count) run(0);
   }, [index, count, run]);
+
+  // A soundtrack: when nothing was playing, each story plays its song (from its catchy middle),
+  // with your top songs queued after. Pausing it turns the soundtrack off.
+  const [soundtrack] = useState(() => !usePlayer.getState().playing);
+  const soundtrackOff = useRef(false);
+  const startedSoundtrack = useRef(false);
+  useEffect(() => {
+    if (!soundtrack || soundtrackOff.current || !data || !range || !count) return;
+    const key = stories[Math.min(index, count - 1)]?.key;
+    const song = key ? data.soundtrack[key] : null;
+    if (!song) return;
+    const player = usePlayer.getState();
+    if (startedSoundtrack.current && !player.playing) {
+      soundtrackOff.current = true;
+      return;
+    }
+    if (currentTrack(player)?.id === song.id) return;
+    startedSoundtrack.current = true;
+    const highlight = song.id > 0 && song.duration > 60 ? Math.round(song.duration * 0.3) : 0;
+    void playTracks([song, ...data.tracks.filter((t) => t.id !== song.id)], 0, {
+      shuffle: false,
+      context: `Wrapped · ${range.label}`,
+      position: highlight,
+    });
+  }, [index, count, data, range, stories, soundtrack]);
 
   const bar = useAnimatedStyle(() => ({ width: `${progress.get() * 100}%` }));
 

@@ -16,6 +16,7 @@ import {
   topDecades,
   topGenres,
   topMoods,
+  topTrackWhere,
   topTracks,
 } from '../stats/stats';
 import { testDb } from './fixtures/db';
@@ -162,6 +163,12 @@ describe('listening stats', () => {
     ]);
     expect(await onRepeat(db, r)).toMatchObject({ title: 'Calm', plays: 3, day: '2026-04-02' });
     expect((await firstSong(db, r))?.title).toBe('Loud');
+    // The soundtrack picks your most played song matching a story (here: the 2010s).
+    expect((await topTrackWhere(db, r, 't.year >= ? AND t.year < ?', [2010, 2020]))?.title).toBe(
+      'Loud',
+    );
+    expect((await topTrackWhere(db, r, '1 = 1'))?.title).toBe('Calm');
+    expect(await topTrackWhere(db, r, 't.year < ?', [1900])).toBeNull();
   });
 
   it('summarises karaoke takes', async () => {

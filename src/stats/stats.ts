@@ -253,6 +253,21 @@ export async function onRepeat(
   return row && row.plays >= 3 ? row : null;
 }
 
+/** Your most played song in the range that matches `where` (SQL over tracks alias `t`). */
+export function topTrackWhere(
+  db: Db,
+  r: Range,
+  where: string,
+  params: Param[] = [],
+): Promise<TrackRow | null> {
+  return db.get<TrackRow>(
+    `${PLAYS}, agg AS (SELECT track_id, COUNT(*) AS plays, SUM(secs) AS seconds FROM pe GROUP BY track_id)
+     ${TRACK_SELECT} JOIN agg ON agg.track_id = t.id WHERE ${where}
+     ORDER BY agg.plays DESC, agg.seconds DESC LIMIT 1`,
+    [r.from, r.to, ...params],
+  );
+}
+
 /** The first song you played in the range. */
 export function firstSong(db: Db, r: Range): Promise<TrackRow | null> {
   return db.get<TrackRow>(
