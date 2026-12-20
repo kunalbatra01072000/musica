@@ -25,7 +25,7 @@ struct StudioMix {
 /// Shared effect settings so the live engine and the offline renderer sound the same.
 enum StudioFx {
   static func apply(_ mix: StudioMix, pitch: AVAudioUnitTimePitch, delay: AVAudioUnitDelay, reverb: AVAudioUnitReverb) {
-    pitch.pitch = max(-600, min(600, mix.key * 100))
+    pitch.pitch = max(-1200, min(1200, mix.key * 100))
     pitch.rate = 1
     delay.delayTime = 0.28
     delay.feedback = Float(mix.echo * 55)

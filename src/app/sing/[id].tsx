@@ -306,7 +306,7 @@ export default function Sing() {
   };
 
   const changeKey = (delta: number) => {
-    const k = Math.max(-6, Math.min(6, key + delta));
+    const k = Math.max(-12, Math.min(12, key + delta));
     if (k === key) return;
     haptic.tap();
     setKey(k);
