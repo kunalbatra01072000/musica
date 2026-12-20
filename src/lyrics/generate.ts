@@ -90,6 +90,9 @@ interface WhisperContext {
     options: {
       language?: string;
       prompt?: string;
+      temperatureInc?: number;
+      bestOf?: number;
+      duration?: number;
       maxLen?: number;
       tokenTimestamps?: boolean;
       onProgress?: (percent: number) => void;
@@ -300,8 +303,18 @@ async function whisperRun(
           media.decodePcm(audioUri, clip.uri, seconds * at, DETECT_SECONDS, 'wav'),
         );
         checkStop();
+        // Only the language is needed: one greedy pass, no retries at higher temperatures (which
+        // can take minutes on a clip that's mostly music).
         const r = await step('Transcription failed', () =>
-          runJob(context.transcribe(path(clip), { language: 'auto', prompt: '♪ ♪ ♪' })),
+          runJob(
+            context.transcribe(path(clip), {
+              language: 'auto',
+              prompt: '♪ ♪ ♪',
+              temperatureInc: 0,
+              bestOf: 1,
+              duration: 1000,
+            }),
+          ),
         );
         heard.push(r.language ?? '');
         onProgress?.(0.04 + ((i + 1) / DETECT_AT.length) * 0.08);
