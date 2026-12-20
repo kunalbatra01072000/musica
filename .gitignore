@@ -47,3 +47,6 @@ Payload/
 *.apk
 __pycache__/
 
+
+# ONNX Runtime for iOS (fetched by CI)
+modules/musica-studio/ios/vendor/

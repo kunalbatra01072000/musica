@@ -12,12 +12,21 @@ Pod::Spec.new do |s|
   s.swift_version  = '5.9'
 
   s.dependency 'ExpoModulesCore'
-  s.dependency 'onnxruntime-objc', '~> 1.30.0'
+
+  # ONNX Runtime's CocoaPods archives are no longer downloadable, so CI unpacks the iOS
+  # xcframework from the official NuGet package into vendor/ (see .github/workflows/ios.yml).
+  s.vendored_frameworks = 'vendor/onnxruntime.xcframework'
+  s.weak_frameworks = 'CoreML'
+  s.frameworks = 'CoreFoundation', 'Foundation', 'Network', 'Security', 'SystemConfiguration', 'UIKit'
+  s.libraries = 'c++'
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_COMPILATION_MODE' => 'wholemodule'
+    'SWIFT_COMPILATION_MODE' => 'wholemodule',
+    'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
+    'HEADER_SEARCH_PATHS' => '"${PODS_TARGET_SRCROOT}/vendor/Headers"'
   }
 
-  s.source_files = "**/*.{h,m,swift}"
+  s.source_files = "*.{h,m,mm,swift}"
+  s.public_header_files = "MusicaOrt.h"
 end

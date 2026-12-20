@@ -60,6 +60,25 @@ jobs:
             ~/Library/Caches/CocoaPods
           key: pods-${{ runner.os }}-${{ inputs.variant }}-widget${{ inputs.ios_widget }}-${{ hashFiles('package-lock.json') }}
 
+      - name: Fetch ONNX Runtime (Studio vocal separation)
+        env:
+          ORT_VERSION: '1.22.0'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/ort"
+          mkdir -p "$work" && cd "$work"
+          curl -fsSL --retry 3 -o ort.nupkg "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$ORT_VERSION"
+          unzip -q ort.nupkg 'runtimes/ios/*' -d pkg
+          find pkg -maxdepth 4 | head -20
+          zip=$(find pkg -name 'onnxruntime.xcframework.zip' | head -1)
+          dest="$GITHUB_WORKSPACE/modules/musica-studio/ios/vendor"
+          rm -rf "$dest" && mkdir -p "$dest"
+          if [ -n "$zip" ]; then unzip -q "$zip" -d "$dest"; else cp -R "$(find pkg -type d -name 'onnxruntime.xcframework' | head -1)" "$dest/"; fi
+          [ -d "$dest/onnxruntime.xcframework" ] || { echo "onnxruntime.xcframework not found"; exit 1; }
+          headers=$(find "$dest/onnxruntime.xcframework" -type f -name 'onnxruntime_cxx_api.h' | grep ios-arm64 | grep -v simulator | head -1)
+          mkdir -p "$dest/Headers" && cp "$(dirname "$headers")"/*.h "$dest/Headers/"
+          find "$dest" -maxdepth 3 | head -30
+
       - name: Install pods
         run: cd ios && pod install
 

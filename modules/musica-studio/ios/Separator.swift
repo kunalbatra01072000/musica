@@ -1,5 +1,4 @@
 import Foundation
-import onnxruntime_objc
 
 /// Splits a song into vocals and instrumental with the HT-Demucs vocals model (ONNX).
 /// The model takes 7.8 s stereo segments at 44.1 kHz; segments overlap by a quarter and are
@@ -31,11 +30,8 @@ final class Separator {
     let total = mix.frames
     if total == 0 { throw StudioError("No audio found") }
 
-    let env = try ORTEnv(loggingLevel: ORTLoggingLevel.warning)
-    let options = try ORTSessionOptions()
-    try options.setGraphOptimizationLevel(.all)
-    try options.setIntraOpNumThreads(Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount))))
-    let session = try ORTSession(env: env, modelPath: model.path, sessionOptions: options)
+    let threads = Int32(max(2, min(6, ProcessInfo.processInfo.activeProcessorCount)))
+    let session = try MusicaOrt(modelPath: model.path, threads: threads)
 
     let seg = Self.segment
     let transition = seg / 4
@@ -50,9 +46,9 @@ final class Separator {
 
     var vocals = [[Float]](repeating: [Float](repeating: 0, count: total), count: 2)
     var weight = [Float](repeating: 0, count: total)
-    guard let inputData = NSMutableData(length: 2 * seg * MemoryLayout<Float>.size) else {
-      throw StudioError("Out of memory")
-    }
+    var inputData = [Float](repeating: 0, count: 2 * seg)
+    // The model returns all four Demucs stems; only the vocals are used.
+    var stems = [Float](repeating: 0, count: (Self.vocalsStem + 1) * 2 * seg)
     let shape: [NSNumber] = [1, 2, NSNumber(value: seg)]
 
     for i in 0..<chunks {
@@ -60,27 +56,34 @@ final class Separator {
       let start = i * stride
       let end = min(start + seg, total)
       let len = end - start
-      let inPtr = inputData.mutableBytes.assumingMemoryBound(to: Float.self)
-      inPtr.initialize(repeating: 0, count: 2 * seg)
+      for k in 0..<(2 * seg) { inputData[k] = 0 }
       for c in 0..<2 {
         mix.channels[c].withUnsafeBufferPointer { src in
-          (inPtr + c * seg).update(from: src.baseAddress! + start, count: len)
+          inputData.withUnsafeMutableBufferPointer { dst in
+            (dst.baseAddress! + c * seg).update(from: src.baseAddress! + start, count: len)
+          }
         }
       }
-      let tensor = try ORTValue(tensorData: inputData, elementType: .float, shape: shape)
-      let outputs = try autoreleasepool {
-        try session.run(withInputs: ["mix": tensor], outputNames: ["stems"], runOptions: nil)
+      let copied = try autoreleasepool { () -> Int in
+        try inputData.withUnsafeBufferPointer { inBuf in
+          try stems.withUnsafeMutableBufferPointer { outBuf in
+            var err: NSError?
+            let n = session.runInput(
+              inBuf.baseAddress!, inputCount: 2 * seg, shape: shape, inputName: "mix", outputName: "stems",
+              output: outBuf.baseAddress!, outputCount: outBuf.count, error: &err)
+            if n < 0 { throw err ?? StudioError("The model failed") }
+            return n
+          }
+        }
       }
-      guard let stems = outputs["stems"] else { throw StudioError("The model returned nothing") }
-      let data = try stems.tensorData()
-      let needed = (Self.vocalsStem + 1) * 2 * seg * MemoryLayout<Float>.size
-      if data.length < needed { throw StudioError("Unexpected model output") }
-      let outPtr = data.bytes.assumingMemoryBound(to: Float.self)
+      if copied < stems.count { throw StudioError("Unexpected model output") }
       for c in 0..<2 {
         let base = (Self.vocalsStem * 2 + c) * seg
         vocals[c].withUnsafeMutableBufferPointer { v in
           window.withUnsafeBufferPointer { w in
-            for j in 0..<len { v[start + j] += outPtr[base + j] * w[j] }
+            stems.withUnsafeBufferPointer { out in
+              for j in 0..<len { v[start + j] += out[base + j] * w[j] }
+            }
           }
         }
       }
