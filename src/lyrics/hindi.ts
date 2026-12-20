@@ -53,7 +53,7 @@ interface Unit {
   /** Joined to the next consonant with a virama (first half of a conjunct). */
   joined: boolean;
   nasal: boolean;
-  /** Anusvara (?) closes the syllable with a nasal consonant; chandrabindu (?) only nasalises. */
+  /** Anusvara (ं) closes the syllable with a nasal consonant; chandrabindu (ँ) only nasalises. */
   anusvara: boolean;
   visarga: boolean;
   /** Inherent "a" dropped by schwa deletion. */

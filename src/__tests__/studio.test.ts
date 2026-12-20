@@ -41,13 +41,13 @@ describe('melody', () => {
 });
 
 describe('karaoke lyrics', () => {
-  it('times music markers like ? but leaves them out of the lines to sing', () => {
+  it('times music markers like ♪ but leaves them out of the lines to sing', () => {
     const lines = karaokeLines(
       [
-        { time: 0, text: '?' },
+        { time: 0, text: '♪' },
         { time: 4, text: 'Chrome hearts beating' },
         { time: 25, text: 'Nothing here' },
-        { time: 31, text: '?' },
+        { time: 31, text: '♪' },
       ],
       null,
       50,

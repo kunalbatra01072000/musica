@@ -211,7 +211,7 @@ export function karaokeLines(
     }
     return { start, end, words };
   });
-  // Markers like "?" only time the music between lines: nothing to sing or score.
+  // Markers like "♪" only time the music between lines: nothing to sing or score.
   return out.filter((_, li) => sung[li]);
 }
 

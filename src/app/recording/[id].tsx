@@ -267,7 +267,7 @@ export default function RecordingScreen() {
         monitor={null}
         note={
           r.onSpeaker
-            ? 'Sung over the phone speaker: the mic also picked up the song, so some music (and the singer, if the guide vocal was on) is part of your voice and can?t be mixed out. Headphones give a clean take.'
+            ? 'Sung over the phone speaker: the mic also picked up the song, so some music (and the singer, if the guide vocal was on) is part of your voice and can’t be mixed out. Headphones give a clean take.'
             : undefined
         }
       />

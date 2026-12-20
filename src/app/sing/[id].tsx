@@ -396,7 +396,7 @@ export default function Sing() {
             ]
           : []),
         ...(lines.length
-          ? [{ label: 'Choose lines?', icon: 'list-outline' as const, onPress: () => setLinesOpen(true) }]
+          ? [{ label: 'Choose lines…', icon: 'list-outline' as const, onPress: () => setLinesOpen(true) }]
           : []),
       ],
     });
@@ -451,7 +451,7 @@ export default function Sing() {
     if (speaker)
       toast(
         prefs?.guide
-          ? 'On the speaker the guide vocal is muted while recording, so the mic doesn?t catch the singer. Use headphones to hear it.'
+          ? 'On the speaker the guide vocal is muted while recording, so the mic doesn’t catch the singer. Use headphones to hear it.'
           : 'Tip: with headphones only your voice is recorded',
         'headset',
       );
@@ -687,7 +687,7 @@ export default function Sing() {
                   <Txt variant="caption" tone="white" style={{ letterSpacing: 0 }}>
                     {isWholeSong(section, duration)
                       ? 'Records the whole song'
-                      : `Records ${fmtTime(section.start)} ? ${fmtTime(section.end)}`}
+                      : `Records ${fmtTime(section.start)} – ${fmtTime(section.end)}`}
                   </Txt>
                   {!recording && <Ionicons name="chevron-down" size={12} color="#fff" />}
                 </Pressable>
