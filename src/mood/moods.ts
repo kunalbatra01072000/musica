@@ -2,7 +2,7 @@ import type { IconName } from '../ui/primitives';
 
 /**
  * Moods you can play: each combines the per-song mood probabilities from the on-device analysis
- * (track_mood, see src/ml/mood.ts) into one 0–1 score. A song fits a mood when it's in the top half
+ * (track_mood, see src/ml/mood.ts) into one 0–1 score. A song fits a mood when it's in the top 40%
  * of your library for that score and clears a minimum, so every library gets a sensible mix.
  * Songs that haven't been analysed yet are matched by genre instead.
  */
@@ -205,7 +205,7 @@ export const moodById = (id: string): Mood | undefined => MOODS.find((m) => m.id
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`).replace(/'/g, "''");
 
 /** Share of the analysed library (by score) a mood can take, at most. */
-const TOP = 0.5;
+const TOP = 0.4;
 
 /** SQL condition (over tracks alias `t`) for songs that fit the mood. Constants only, no params. */
 export function moodCondition(mood: Mood): string {

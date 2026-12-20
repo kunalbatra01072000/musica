@@ -1,5 +1,5 @@
 import type { Param } from '../db/types';
-import { moodById, moodCondition } from '../mood/moods';
+import { moodById, moodCondition, type MoodId } from '../mood/moods';
 
 export type TextField = 'title' | 'artist' | 'album' | 'albumArtist' | 'genre' | 'format' | 'composer';
 export type NumberField = 'year' | 'duration' | 'playCount' | 'rating' | 'trackNo';
@@ -28,11 +28,22 @@ export interface RuleGroup {
   rules: (Rule | RuleGroup)[];
 }
 
-export type SortField = 'title' | 'artist' | 'album' | 'year' | 'addedAt' | 'lastPlayedAt' | 'playCount' | 'duration' | 'random';
+export type SortField =
+  | 'title'
+  | 'artist'
+  | 'album'
+  | 'year'
+  | 'addedAt'
+  | 'lastPlayedAt'
+  | 'playCount'
+  | 'duration'
+  | 'random'
+  /** Best fit for `sort.mood` first (mood mixes). */
+  | 'mood';
 
 export interface SmartRules {
   root: RuleGroup;
-  sort?: { field: SortField; dir: 'asc' | 'desc' };
+  sort?: { field: SortField; dir: 'asc' | 'desc'; mood?: MoodId };
   limit?: number;
 }
 
@@ -82,7 +93,7 @@ const COLUMN: Record<Exclude<RuleField, 'genre' | 'mood'>, string> = {
   favorite: 't.favorite',
 };
 
-const SORT_SQL: Record<Exclude<SortField, 'random'>, string> = {
+const SORT_SQL: Record<Exclude<SortField, 'random' | 'mood'>, string> = {
   title: 't.title COLLATE NOCASE',
   artist: 'ar.name COLLATE NOCASE',
   album: 'al.title COLLATE NOCASE',
@@ -217,10 +228,15 @@ export function compileRules(rules: SmartRules, now = Date.now(), seed = 0): Com
   const where = compileGroup(rules.root, params, now);
   const sort = rules.sort ?? { field: 'title', dir: 'asc' };
   const dir = sort.dir === 'desc' ? 'DESC' : 'ASC';
+  const mood = sort.field === 'mood' ? moodById(sort.mood ?? '') : undefined;
+  if (sort.field === 'mood' && !mood) throw new Error('Pick a mood to sort by');
   const orderBy =
     sort.field === 'random'
       ? randomOrder(seed)
-      : `${SORT_SQL[sort.field]} ${dir}${sort.field === 'lastPlayedAt' ? ' NULLS LAST' : ''}, t.id ${dir}`;
+      : sort.field === 'mood'
+        ? // Songs matched by genre (no mood scores yet) sit in the middle.
+          `COALESCE((SELECT ${mood!.score} FROM track_mood m WHERE m.track_id = t.id AND m.happy IS NOT NULL), 0.5) DESC, ${randomOrder(seed)}`
+        : `${SORT_SQL[sort.field]} ${dir}${sort.field === 'lastPlayedAt' ? ' NULLS LAST' : ''}, t.id ${dir}`;
   const limit = rules.limit && rules.limit > 0 ? Math.floor(rules.limit) : undefined;
   return { where, params, orderBy, limit };
 }

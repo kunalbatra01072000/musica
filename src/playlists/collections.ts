@@ -110,14 +110,18 @@ export const genreCollection = (name: string): Collection => ({
   daily: true,
 });
 
-/** A mood mix ("Feeling low", "Dance", …): songs that fit the mood, shuffled daily. */
+/** A mood mix ("Feeling low", "Dance", …): the songs that fit the mood best, best first. */
 export const moodCollection = (m: Mood): Collection => ({
   key: `mood-${m.id}`,
   title: m.title,
   subtitle: m.subtitle,
   icon: m.icon,
   colors: m.colors,
-  rules: { root: all([{ field: 'mood', op: 'is', value: m.id }]), sort: { field: 'random', dir: 'asc' }, limit: 80 },
+  rules: {
+    root: all([{ field: 'mood', op: 'is', value: m.id }]),
+    sort: { field: 'mood', dir: 'desc', mood: m.id },
+    limit: 80,
+  },
   daily: true,
 });
 

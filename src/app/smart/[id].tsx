@@ -175,7 +175,11 @@ export default function SmartEditor() {
             Order
           </Txt>
           <Chip
-            label={SORTS.find((s) => s.key === sort?.field)?.label ?? 'Random'}
+            label={
+              sort?.field === 'mood'
+                ? 'Best mood fit'
+                : (SORTS.find((s) => s.key === sort?.field)?.label ?? 'Random')
+            }
             icon="swap-vertical"
             onPress={() =>
               showActions({
@@ -189,7 +193,7 @@ export default function SmartEditor() {
               })
             }
           />
-          {sort?.field !== 'random' && (
+          {sort?.field !== 'random' && sort?.field !== 'mood' && (
             <Chip
               label={sort?.dir === 'desc' ? 'Descending' : 'Ascending'}
               onPress={() =>

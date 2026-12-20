@@ -16,7 +16,9 @@ describe('mood model', () => {
     const bin = readFileSync(join(__dirname, '../../assets/models/mood-heads.bin'));
     const model = parseMoodHeads(bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength));
     expect(model.heads).toHaveLength(MOOD_KEYS.length);
-    const fx = JSON.parse(readFileSync(join(__dirname, 'fixtures/mood-embedding.json'), 'utf8')) as {
+    const fx = JSON.parse(
+      readFileSync(join(__dirname, 'fixtures/mood-embedding.json'), 'utf8'),
+    ) as {
       emb: number[];
       expected: number[];
     };
@@ -66,7 +68,17 @@ async function addSong(db: Db, title: string, scores: MoodScores | null, genres:
     artistId,
     albumId: al.id,
     addedAt: 1,
-    originalTags: { title, artist: 'Mia', album: 'Moods', albumArtist: 'Mia', genres, trackNo: null, discNo: null, year: null, composer: null },
+    originalTags: {
+      title,
+      artist: 'Mia',
+      album: 'Moods',
+      albumArtist: 'Mia',
+      genres,
+      trackNo: null,
+      discNo: null,
+      year: null,
+      composer: null,
+    },
   });
   if (genres.length) await setTrackGenres(db, id, genres);
   if (scores) await saveAnalysis(db, id, { embedding: null, styles: [], mood: scores });
@@ -97,30 +109,71 @@ describe('mood mixes', () => {
   it('picks the best fitting songs for each mood, by genre until a song is analysed', async () => {
     const db = await library();
     // Calm, unhappy songs count as "Feeling low" too; sad ones can also be Chill.
-    expect(await titles(db, 'mood-low')).toEqual(['Lullaby', 'Mystery', 'Old Ballad', 'Rainy Day', 'Tears']);
-    expect(await titles(db, 'mood-dance')).toEqual(['Club Track', 'Floor Filler', 'Smash', 'Sunshine']);
+    expect(await titles(db, 'mood-low')).toEqual([
+      'Lullaby',
+      'Mystery',
+      'Old Ballad',
+      'Rainy Day',
+      'Tears',
+    ]);
+    expect(await titles(db, 'mood-dance')).toEqual([
+      'Club Track',
+      'Floor Filler',
+      'Smash',
+      'Sunshine',
+    ]);
     expect(await titles(db, 'mood-energy')).toEqual(['Floor Filler', 'Smash']);
     expect(await titles(db, 'mood-happy')).toEqual(['Floor Filler', 'Smash', 'Sunshine']);
     expect(await titles(db, 'mood-chill')).toEqual(['Lullaby', 'Mystery', 'Rainy Day', 'Tears']);
 
     const moods = await listMoods(db);
-    expect(moods.map((m) => m.key)).toEqual(['mood-low', 'mood-chill', 'mood-happy', 'mood-dance', 'mood-energy']);
+    expect(moods.map((m) => m.key)).toEqual([
+      'mood-low',
+      'mood-chill',
+      'mood-happy',
+      'mood-dance',
+      'mood-energy',
+    ]);
     expect(moods[0]!.count).toBe(5);
+    // Best fit first; songs matched by genre come after strong matches.
+    const low = await collectionTracks(db, collectionFromKey('mood-low')!);
+    expect(low.slice(0, 3).map((t) => t.title)).toEqual(['Tears', 'Rainy Day', 'Lullaby']);
   });
 
   it('works as a smart playlist rule', async () => {
     const db = await library();
-    const c = compileRules({ root: { match: 'all', rules: [{ field: 'mood', op: 'isNot', value: 'dance' }] } });
-    const rows = await db.all<{ title: string }>(`SELECT t.title FROM tracks t WHERE ${c.where} ORDER BY t.title`, c.params);
-    expect(rows.map((r) => r.title)).toEqual(['Lullaby', 'Mystery', 'Old Ballad', 'Rainy Day', 'Tears']);
-    expect(() => compileRules({ root: { match: 'all', rules: [{ field: 'mood', op: 'is', value: 'angsty' }] } })).toThrow();
+    const c = compileRules({
+      root: { match: 'all', rules: [{ field: 'mood', op: 'isNot', value: 'dance' }] },
+    });
+    const rows = await db.all<{ title: string }>(
+      `SELECT t.title FROM tracks t WHERE ${c.where} ORDER BY t.title`,
+      c.params,
+    );
+    expect(rows.map((r) => r.title)).toEqual([
+      'Lullaby',
+      'Mystery',
+      'Old Ballad',
+      'Rainy Day',
+      'Tears',
+    ]);
+    expect(() =>
+      compileRules({
+        root: { match: 'all', rules: [{ field: 'mood', op: 'is', value: 'angsty' }] },
+      }),
+    ).toThrow();
   });
 
   it('plays a mood for voice requests and Siri, but exact names win', async () => {
     const db = await library();
     const sad = await resolveVoice(db, 'play some sad songs');
     expect(sad).toMatchObject({ context: 'Feeling low', shuffle: true });
-    expect(sad!.tracks.map((t) => t.title).sort()).toEqual(['Lullaby', 'Mystery', 'Old Ballad', 'Rainy Day', 'Tears']);
+    expect(sad!.tracks.map((t) => t.title).sort()).toEqual([
+      'Lullaby',
+      'Mystery',
+      'Old Ballad',
+      'Rainy Day',
+      'Tears',
+    ]);
     const named = (await resolveVoice(db, 'sunshine'))!;
     expect(named.tracks[named.index]!.title).toBe('Sunshine');
     const siri = await resolveSiri(db, { action: 'play', id: 'col:mood-dance' });
