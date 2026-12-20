@@ -30,14 +30,26 @@ import { preparedAsset, setSinging, usePrepare } from '@/studio/prepare';
 import { cancelQueued, queuePrepare } from '@/studio/queue';
 import { newTakePath, saveTake } from '@/studio/recordings';
 import { ScoreKeeper, stars } from '@/studio/scoring';
+import {
+  defaultSection,
+  endAtLine,
+  isWholeSong,
+  LEAD,
+  longIntroEnd,
+  longOutroStart,
+  type Section,
+  startAtLine,
+  wholeSong,
+} from '@/studio/section';
 import { KaraokeLyrics } from '@/studio/ui/KaraokeLyrics';
+import { LinesSheet } from '@/studio/ui/LinesSheet';
 import { MixSheet } from '@/studio/ui/MixSheet';
 import { NotesLane } from '@/studio/ui/NotesLane';
 import { toast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
 import { Button, fmtTime, haptic, IconButton, PressableScale, Txt } from '@/ui/primitives';
-import { confirm } from '@/ui/sheets';
+import { confirm, showActions } from '@/ui/sheets';
 
 type Phase = 'loading' | 'preparing' | 'ready' | 'error';
 
@@ -85,6 +97,15 @@ export default function Sing() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [saving, setSaving] = useState(false);
   const [mixOpen, setMixOpen] = useState(false);
+  const [linesOpen, setLinesOpen] = useState(false);
+  // What Record records (and practice plays up to); long intros/endings are left out by default.
+  const [section, setSectionState] = useState<Section | null>(null);
+  const sectionRef = useRef<Section | null>(null);
+  const lastPos = useRef(0);
+  const setSection = useCallback((sec: Section) => {
+    sectionRef.current = sec;
+    setSectionState(sec);
+  }, []);
   const playing = useLive((s) => s.playing);
   const position = useLive((s) => Math.floor(s.position));
   const score = useLive((s) => s.score);
@@ -125,10 +146,11 @@ export default function Sing() {
         : null;
     const kl = karaokeLines(lyricLines, a.words, r.duration);
     setLines(kl);
+    setSection(defaultSection(kl, r.duration));
     scorer.current = new ScoreKeeper(a.melody, kl);
     useLive.setState({ position: 0, playing: false, pitch: 0, level: 0, onPitch: null, score: 0 });
     setPhase('ready');
-  }, []);
+  }, [setSection]);
 
   useEffect(() => {
     let alive = true;
@@ -202,6 +224,14 @@ export default function Sing() {
         onPitch,
         score: scorer.current?.score ?? 0,
       });
+      // The end of the chosen section: a take finishes there, practice stops.
+      const sec = sectionRef.current;
+      const before = lastPos.current;
+      lastPos.current = e.position;
+      if (sec && e.playing && e.position >= sec.end) {
+        if (recordingRef.current) void finishTake();
+        else if (before < sec.end && sec.end - before < 1) studio.pause();
+      }
     });
     const ended = studio.addListener('onEnded', () => {
       if (recordingRef.current) void finishTake();
@@ -270,8 +300,10 @@ export default function Sing() {
     if (!studio || countIn) return;
     if (playing) studio.pause();
     else {
-      if (duration && useLive.getState().position >= duration - 0.5) {
-        studio.seek(0);
+      const end = Math.min(section?.end ?? duration, duration);
+      const pos = useLive.getState().position;
+      if (duration && (pos >= duration - 0.5 || Math.abs(pos - end) < 0.75)) {
+        studio.seek(section?.start ?? 0);
         scorer.current?.reset();
       }
       studio.play();
@@ -280,9 +312,75 @@ export default function Sing() {
 
   const restart = () => {
     if (recording) return;
-    MusicaStudio?.seek(0);
+    const start = section?.start ?? 0;
+    MusicaStudio?.seek(start);
     scorer.current?.reset();
-    useLive.setState({ position: 0, score: 0 });
+    useLive.setState({ position: start, score: 0 });
+  };
+
+  /** Jump to a point of the song (not while recording: a take is one continuous stretch). */
+  const jump = (seconds: number) => {
+    if (recording || countIn) return;
+    haptic.tap();
+    MusicaStudio?.seek(Math.max(0, seconds));
+    useLive.setState({ position: Math.max(0, seconds) });
+  };
+
+  const lineText = (i: number) => lines[i]?.words.map((w) => w.text).join(' ') ?? '';
+
+  const lineActions = (i: number) => {
+    const line = lines[i];
+    if (!line || !section || recording) return;
+    showActions({
+      title: lineText(i),
+      actions: [
+        { label: 'Sing from here', icon: 'play-outline', onPress: () => jump(line.start - 1) },
+        {
+          label: 'Start recording here',
+          icon: 'enter-outline',
+          onPress: () => {
+            const next = startAtLine(section, line, duration);
+            setSection(next);
+            jump(next.start);
+          },
+        },
+        {
+          label: 'End recording here',
+          icon: 'exit-outline',
+          onPress: () => setSection(endAtLine(section, line, duration)),
+        },
+      ],
+    });
+  };
+
+  const sectionMenu = () => {
+    if (!section || recording) return;
+    const trimmed = defaultSection(lines, duration);
+    showActions({
+      title: 'What to record',
+      subtitle: 'Record counts in, then records this part of the song.',
+      actions: [
+        {
+          label: 'Whole song',
+          icon: 'musical-notes-outline',
+          selected: isWholeSong(section, duration),
+          onPress: () => setSection(wholeSong(duration)),
+        },
+        ...(!isWholeSong(trimmed, duration)
+          ? [
+              {
+                label: 'Skip the intro & ending music',
+                icon: 'cut-outline' as const,
+                selected: section.start === trimmed.start && section.end === trimmed.end,
+                onPress: () => setSection(trimmed),
+              },
+            ]
+          : []),
+        ...(lines.length
+          ? [{ label: 'Choose lines?', icon: 'list-outline' as const, onPress: () => setLinesOpen(true) }]
+          : []),
+      ],
+    });
   };
 
   const seekTo = (fraction: number) => {
@@ -317,7 +415,7 @@ export default function Sing() {
     }
   }
 
-  /** Record always takes the song from the top, after a 3-2-1 count-in. */
+  /** Record takes the chosen section (by default the song without a long intro/ending) after a count-in. */
   const record = async () => {
     const studio = MusicaStudio;
     if (!studio || countIn) return;
@@ -328,10 +426,11 @@ export default function Sing() {
     }
     if (!route?.headphones) toast('Tip: with headphones only your voice is recorded', 'headset');
     haptic.impact();
+    const from = sectionRef.current?.start ?? 0;
     studio.pause();
-    studio.seek(0);
+    studio.seek(from);
     scorer.current?.reset();
-    useLive.setState({ position: 0, score: 0 });
+    useLive.setState({ position: from, score: 0 });
     for (const n of [3, 2, 1]) {
       setCountIn(n);
       await new Promise((r) => setTimeout(r, 700));
@@ -407,6 +506,8 @@ export default function Sing() {
     palette = null;
   }
   const tint = backdrop(palette?.base ?? '#2A2350', true);
+  const intro = longIntroEnd(lines);
+  const outro = longOutroStart(lines, duration);
   const accent = '#FFD54A';
 
   return (
@@ -490,7 +591,12 @@ export default function Sing() {
       {phase === 'ready' && asset && mix && (
         <>
           <View style={styles.lyrics}>
-            <KaraokeLyrics lines={lines} accent={accent} />
+            <KaraokeLyrics
+              lines={lines}
+              accent={accent}
+              onLine={recording ? undefined : (i) => jump((lines[i]?.start ?? 1) - 1)}
+              onLineLongPress={recording ? undefined : lineActions}
+            />
           </View>
           <View style={{ paddingHorizontal: layout.gutter }}>
             <NotesLane
@@ -508,6 +614,17 @@ export default function Sing() {
               accessibilityLabel="Song position"
             >
               <View style={styles.progressTrack}>
+                {section && duration > 0 && !isWholeSong(section, duration) && (
+                  <View
+                    style={[
+                      styles.progressSection,
+                      {
+                        left: `${(section.start / duration) * 100}%`,
+                        width: `${((section.end - section.start) / duration) * 100}%`,
+                      },
+                    ]}
+                  />
+                )}
                 <View
                   style={[
                     styles.progressFill,
@@ -524,6 +641,49 @@ export default function Sing() {
                 -{fmtTime(Math.max(0, duration - position))}
               </Txt>
             </View>
+            <View style={styles.sectionRow}>
+              {section && (
+                <Pressable
+                  style={styles.sectionChip}
+                  onPress={sectionMenu}
+                  disabled={!!recording}
+                  accessibilityRole="button"
+                  accessibilityHint="Choose which part of the song to record"
+                >
+                  <Ionicons name="cut-outline" size={14} color="#fff" />
+                  <Txt variant="caption" tone="white" style={{ letterSpacing: 0 }}>
+                    {isWholeSong(section, duration)
+                      ? 'Records the whole song'
+                      : `Records ${fmtTime(section.start)} ? ${fmtTime(section.end)}`}
+                  </Txt>
+                  {!recording && <Ionicons name="chevron-down" size={12} color="#fff" />}
+                </Pressable>
+              )}
+              {!recording && intro !== null && position < intro - LEAD - 1 && (
+                <Pressable
+                  style={styles.skipPill}
+                  onPress={() => jump(intro - LEAD)}
+                  accessibilityRole="button"
+                >
+                  <Txt variant="caption" tone="white" style={{ letterSpacing: 0 }}>
+                    Skip intro
+                  </Txt>
+                  <Ionicons name="play-skip-forward" size={12} color="#fff" />
+                </Pressable>
+              )}
+              {recording && outro !== null && position > outro + 1 && (
+                <Pressable
+                  style={styles.skipPill}
+                  onPress={() => void finishTake()}
+                  accessibilityRole="button"
+                >
+                  <Txt variant="caption" tone="white" style={{ letterSpacing: 0 }}>
+                    Finish now
+                  </Txt>
+                  <Ionicons name="checkmark" size={12} color="#fff" />
+                </Pressable>
+              )}
+            </View>
             <View style={styles.transport}>
               <TransportButton
                 icon="refresh"
@@ -535,7 +695,7 @@ export default function Sing() {
                 <PressableScale
                   style={[styles.rec, recording ? styles.recOn : null]}
                   onPress={() => void record()}
-                  accessibilityLabel={recording ? 'Stop recording' : 'Record from the start'}
+                  accessibilityLabel={recording ? 'Stop recording' : 'Record'}
                 >
                   {recording ? (
                     <View style={styles.recStop} />
@@ -582,6 +742,18 @@ export default function Sing() {
                   Mix
                 </Txt>
               </Pressable>
+              {lines.length > 0 && (
+                <Pressable
+                  style={styles.toolBtn}
+                  onPress={() => setLinesOpen(true)}
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="list" size={18} color="#fff" />
+                  <Txt variant="callout" tone="white">
+                    Lines
+                  </Txt>
+                </Pressable>
+              )}
               {route && (
                 <Ionicons
                   name={
@@ -608,6 +780,18 @@ export default function Sing() {
             }}
             headphones={!!route?.headphones}
           />
+          {section && (
+            <LinesSheet
+              visible={linesOpen}
+              onClose={() => setLinesOpen(false)}
+              lines={lines}
+              section={section}
+              duration={duration}
+              canJump={!recording}
+              onJump={jump}
+              onSection={setSection}
+            />
+          )}
         </>
       )}
 
@@ -759,6 +943,38 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,59,48,0.9)',
   },
   recPillDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#fff' },
+  progressSection: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+  },
+  sectionRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: space.sm,
+    marginTop: space.xs,
+    minHeight: 30,
+  },
+  sectionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  skipPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,213,74,0.35)',
+  },
   tools: {
     flexDirection: 'row',
     alignItems: 'center',

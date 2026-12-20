@@ -42,7 +42,7 @@ const TIPS: { icon: IconName; text: string }[] = [
   },
   {
     icon: 'radio-button-on',
-    text: 'Practice plays along without recording. Record starts from the top after a 3-2-1; saved takes are in My recordings, ready to re-mix or share.',
+    text: 'Practice plays along without recording; tap a lyric line to jump there. Record counts 3-2-1, then records the chosen part: long intros and endings are skipped, and the chip above Record (or a long-press on a line) picks where to start and stop. Saved takes are in My recordings, ready to re-mix or share.',
   },
 ];
 

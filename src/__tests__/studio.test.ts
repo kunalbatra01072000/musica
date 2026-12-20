@@ -12,6 +12,7 @@ import {
 import type { Db } from '../db/types';
 import { hzToMidi, karaokeLines, lineAt, melodyFromPitch } from '../studio/melody';
 import { noteAt, pitchCredit, pitchDistance, ScoreKeeper, stars } from '../studio/scoring';
+import { defaultSection, endAtLine, startAtLine } from '../studio/section';
 import { testDb } from './fixtures/db';
 
 const midiToHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
@@ -157,6 +158,24 @@ describe('scoring', () => {
     expect(k.add(0.5, midiToHz(62), 0)).toBe(true); // two semitones sharp: partial credit
     expect(k.add(1.2, midiToHz(60), 0)).toBe(true); // still on the previous note, just after it ended
     expect(k.add(1.6, midiToHz(60), 0)).toBe(false); // too late now
+  });
+});
+
+describe('karaoke sections', () => {
+  const line = (start: number, end: number) => ({ start, end, words: [{ start, end, text: 'la' }] });
+
+  it('leaves out long instrumental intros and endings only', () => {
+    expect(defaultSection([line(35, 40), line(150, 160)], 200)).toEqual({ start: 32, end: 163 });
+    expect(defaultSection([line(5, 8), line(190, 195)], 200)).toEqual({ start: 0, end: 200 });
+    expect(defaultSection([], 200)).toEqual({ start: 0, end: 200 });
+  });
+
+  it('starts or ends at a line, widening the other side when the part would be too short', () => {
+    const sec = { start: 32, end: 163 };
+    expect(startAtLine(sec, line(60, 64), 200)).toEqual({ start: 59, end: 163 });
+    expect(startAtLine(sec, line(170, 175), 200)).toEqual({ start: 169, end: 200 });
+    expect(endAtLine(sec, line(90, 95), 200)).toEqual({ start: 32, end: 96.5 });
+    expect(endAtLine(sec, line(20, 25), 200)).toEqual({ start: 0, end: 26.5 });
   });
 });
 
