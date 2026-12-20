@@ -7,7 +7,12 @@ import { getRecording } from '../../db/repos/studio';
 import { useQuery } from '../../hooks/useQuery';
 import { attachLyrics } from '../../import/sources';
 import { useAutoLyrics } from '../../lyrics/auto';
-import { generateLyricsFlow } from '../../lyrics/generateFlow';
+import {
+  generateLyricsFlow,
+  stopLyricsJob,
+  useLyricsJob,
+  useLyricsWriting,
+} from '../../lyrics/generateFlow';
 import { activeLineIndex, type LyricLine, parseLyrics } from '../../lyrics/lrc';
 import { radius, space } from '../../theme/tokens';
 import { Button, IconButton, Txt } from '../../ui/primitives';
@@ -38,7 +43,8 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
     return { ...p, lines };
   }, [data]);
   // Lyrics for every song: this song is being written now, or will be soon.
-  const writing = useAutoLyrics((s) => (s.currentId === trackId ? s.progress : null));
+  const writing = useLyricsWriting(trackId);
+  const askedFor = useLyricsJob((s) => s.trackId === trackId);
   const autoOn = useAutoLyrics((s) => s.enabled);
   const { data: waiting } = useQuery(
     (db) => (autoOn ? awaitingAutoLyrics(db, trackId, LONG_FORM_SECONDS) : Promise.resolve(false)),
@@ -69,6 +75,7 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
           <Txt variant="subhead" tone="white" style={styles.note}>
             musica is listening to this song · {Math.round(writing * 100)}%
           </Txt>
+          {askedFor && <Button title="Stop" icon="stop" kind="ghost" onPress={stopLyricsJob} />}
         </View>
       );
     return (

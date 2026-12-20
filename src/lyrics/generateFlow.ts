@@ -1,9 +1,12 @@
 import { router } from 'expo-router';
 import { AppState } from 'react-native';
+import { create } from 'zustand';
 
 import type { TrackRow } from '../db/repos/library';
+import { currentTrack, usePlayer } from '../player/store';
 import { toast, useToast } from '../store/toast';
 import { showActions } from '../ui/sheets';
+import { useAutoLyrics } from './auto';
 import {
   cancelGeneration,
   downloadModel,
@@ -18,7 +21,30 @@ import {
 
 let busy = false;
 
-async function withProgress<T>(message: string, icon: string, run: (p: (f: number) => void) => Promise<T>, onStop?: () => void) {
+/** The song you asked lyrics for, and how far along it is (0..1). */
+export const useLyricsJob = create<{ trackId: number | null; progress: number }>(() => ({
+  trackId: null,
+  progress: 0,
+}));
+
+/** How far lyrics for this song are (asked for or written in the background), or null. */
+export function useLyricsWriting(trackId: number | null | undefined): number | null {
+  const mine = useLyricsJob((s) => (trackId != null && s.trackId === trackId ? s.progress : null));
+  const auto = useAutoLyrics((s) =>
+    trackId != null && s.currentId === trackId ? s.progress : null,
+  );
+  return mine ?? auto;
+}
+
+/** Stops the lyrics you asked for. */
+export const stopLyricsJob = () => cancelGeneration();
+
+async function withProgress<T>(
+  message: string,
+  icon: string,
+  run: (p: (f: number) => void) => Promise<T>,
+  onStop?: () => void,
+) {
   const id = useToast.getState().show({
     message,
     icon,
@@ -34,9 +60,39 @@ async function withProgress<T>(message: string, icon: string, run: (p: (f: numbe
 }
 
 async function transcribe(t: TrackRow) {
-  const lines = await withProgress('Listening for lyrics…', 'mic', (p) => transcribeTrack(t, p), cancelGeneration);
+  // The playing song shows its progress in the player (spinner on the lyrics button and in the
+  // lyrics view); any other song gets a progress toast.
+  const inPlayer = currentTrack(usePlayer.getState())?.id === t.id;
+  let shown = 0;
+  const report = (f: number) => {
+    if (f - shown >= 0.02 || f >= 1) {
+      shown = f;
+      useLyricsJob.setState({ progress: f });
+    }
+  };
+  useLyricsJob.setState({ trackId: t.id, progress: 0 });
+  let lines: Awaited<ReturnType<typeof transcribeTrack>>;
+  try {
+    lines = inPlayer
+      ? await transcribeTrack(t, report)
+      : await withProgress(
+          'Listening for lyrics…',
+          'mic',
+          (p) => transcribeTrack(t, p),
+          cancelGeneration,
+        );
+  } finally {
+    useLyricsJob.setState({ trackId: null, progress: 0 });
+  }
   if (!lines) {
     toast('No words heard in this song', 'help-circle');
+    return;
+  }
+  if (inPlayer) {
+    toast('Lyrics ready', 'document-text', {
+      label: 'Check timing',
+      onPress: () => router.push(`/lyrics/${t.id}`),
+    });
     return;
   }
   toast('Lyrics ready · check the timing', 'document-text');
@@ -91,8 +147,10 @@ export function withSpeechModel(then: () => Promise<void> | void): void {
       onPress: () =>
         void exclusive(async () => {
           try {
-            await withProgress(`Downloading speech model (${WHISPER_MODELS[k].mb} MB)…`, 'cloud-download', (p) =>
-              downloadModel(k, p),
+            await withProgress(
+              `Downloading speech model (${WHISPER_MODELS[k].mb} MB)…`,
+              'cloud-download',
+              (p) => downloadModel(k, p),
             );
           } catch {
             toast('Download failed · check your connection', 'cloud-offline');

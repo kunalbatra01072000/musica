@@ -31,7 +31,7 @@ import { absUri } from '../../lib/paths';
 import { useTheme } from '../../theme/ThemeProvider';
 import { layout, motion, radius, space } from '../../theme/tokens';
 import { goToArtist, openTrackActions, toggleFavorite } from '../../ui/actions';
-import { useAutoLyrics } from '../../lyrics/auto';
+import { useLyricsWriting } from '../../lyrics/generateFlow';
 import { useStudio } from '../../studio/model';
 import { sing } from '../../studio/sing';
 import { PrepRing } from '../../studio/ui/PrepRing';
@@ -55,7 +55,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   const playing = usePlayer((s) => s.playing);
   const context = usePlayer((s) => s.context);
   // Lyrics for every song is writing this song's lyrics right now.
-  const writingLyrics = useAutoLyrics((s) => s.currentId !== null && s.currentId === track?.id);
+  const writingLyrics = useLyricsWriting(track?.id) !== null;
   const studio = useStudio((s) => s.enabled);
   const recording = !!track && isRecording(track);
   const { height, width } = useWindowDimensions();
@@ -94,7 +94,8 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
     if (expanded) setExpanded(false);
   }
   useEffect(() => {
-    if (!expanded) p.set(reduced ? withTiming(0, { duration: 150 }) : withSpring(0, motion.softSpring));
+    if (!expanded)
+      p.set(reduced ? withTiming(0, { duration: 150 }) : withSpring(0, motion.softSpring));
   }, [expanded, p, reduced]);
 
   useEffect(() => {
