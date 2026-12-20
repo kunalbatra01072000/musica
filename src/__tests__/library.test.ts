@@ -451,16 +451,23 @@ describe('import destinations', () => {
     const lost = outcomes[6] as { status: 'added'; trackId: number };
     const [, second] = await listAlbums(db);
 
-    // Album: the song joins it; an album without a cover adopts the song's.
+    // Album: the song joins it and is credited to the album's artist too; an album without a cover
+    // adopts the song's.
     expect(await placeImported(db, lost.trackId, { kind: 'album', albumId: second!.id, name: 'Second' })).toBe(true);
-    expect((await getTrack(db, lost.trackId))!.album).toBe('Second');
+    expect((await getTrack(db, lost.trackId))!).toMatchObject({ album: 'Second', artist: 'Mystery Artist, Band B' });
     await placeImported(db, (outcomes[0] as { trackId: number }).trackId, { kind: 'album', albumId: second!.id, name: 'Second' });
     expect((await getAlbum(db, second!.id))!.artwork).toBe('artwork/0.jpg');
+    // A song with no artist takes the album's.
+    const gamma = (outcomes[2] as { trackId: number }).trackId;
+    await updateTracks(db, [gamma], { artist: '' });
+    const [first] = await listAlbums(db);
+    await placeImported(db, gamma, { kind: 'album', albumId: first!.id, name: 'First' });
+    expect((await getTrack(db, gamma))!.artist).toBe('Band A');
 
     // Artist: the song takes the artist.
-    const bandB = (await listArtists(db)).find((a) => a.name === 'Band B')!;
-    await placeImported(db, lost.trackId, { kind: 'artist', artistId: bandB.id, name: 'Band B' });
-    expect((await getTrack(db, lost.trackId))!.artist).toBe('Band B');
+    const bandA = (await listArtists(db)).find((a) => a.name === 'Band A')!;
+    await placeImported(db, lost.trackId, { kind: 'artist', artistId: bandA.id, name: 'Band A' });
+    expect((await getTrack(db, lost.trackId))!.artist).toBe('Band A');
 
     // Playlist: a re-imported duplicate is added once.
     const pid = await createPlaylist(db, 'Mix', 'manual');

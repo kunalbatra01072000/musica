@@ -1,9 +1,10 @@
-import { trackArtists } from '../db/repos/artists';
+import { splitArtists, trackArtists } from '../db/repos/artists';
 import {
   getAlbum,
   getArtist,
   getTrack,
   moveTracksToAlbum,
+  UNKNOWN_ARTIST,
   updateTracks,
 } from '../db/repos/library';
 import { addToPlaylist, getPlaylist } from '../db/repos/playlists';
@@ -54,6 +55,7 @@ export async function placeImported(
     case 'album': {
       const album = await getAlbum(db, dest.albumId);
       if (!album) return false;
+      await creditAlbumArtist(db, trackId, track.artist, album.albumArtist);
       if (track.albumId === album.id) return true;
       const from = track.albumId ? await getAlbum(db, track.albumId) : null;
       await moveTracksToAlbum(db, [trackId], { albumId: album.id });
@@ -83,4 +85,25 @@ export async function placeImported(
       return true;
     }
   }
+}
+
+const NO_ARTIST = new Set([UNKNOWN_ARTIST.toLowerCase(), 'various artists', 'various']);
+
+/**
+ * A song imported into an album is credited to the album's artist too: it takes the artist when
+ * it had none, and the album artist is added alongside anyone else ("Singer, Album Artist").
+ */
+async function creditAlbumArtist(
+  db: Db,
+  trackId: number,
+  credit: string | null,
+  albumArtist: string | null,
+): Promise<void> {
+  const artist = albumArtist?.trim();
+  if (!artist || NO_ARTIST.has(artist.toLowerCase())) return;
+  const names = splitArtists(credit).filter((n) => !NO_ARTIST.has(n.toLowerCase()));
+  if (names.some((n) => n.toLowerCase() === artist.toLowerCase())) return;
+  if ((await trackArtists(db, trackId)).some((a) => a.name.toLowerCase() === artist.toLowerCase()))
+    return;
+  await updateTracks(db, [trackId], { artist: [...names, artist].join(', ') });
 }
