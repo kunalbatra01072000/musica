@@ -149,14 +149,14 @@ export async function autoLyricsForNewTracks(announce = false): Promise<void> {
   if (!s.enabled || !generatorAvailable() || !installedModel()) return;
   if (announce && s.left) {
     announced ??= { added: 0 };
-    // After the import's own "Added …" toast.
-    setTimeout(() => {
-      if (useToast.getState().toast) return;
-      toast(
-        `Writing lyrics for ${s.left} song${s.left > 1 ? 's' : ''} in the background`,
-        'sparkles-outline',
-      );
-    }, 3000);
+    const message = `Writing lyrics for ${s.left} song${s.left > 1 ? 's' : ''} in the background`;
+    // After the import's own "… added" toast has gone.
+    let tries = 0;
+    const show = () => {
+      if (useToast.getState().toast && ++tries < 20) setTimeout(show, 500);
+      else toast(message, 'sparkles-outline');
+    };
+    setTimeout(show, 1500);
   }
   startAutoLyrics();
 }
