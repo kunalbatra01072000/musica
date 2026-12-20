@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Modal, Pressable, StyleSheet, Switch, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { StudioMixSettings } from '../../db/repos/studio';
@@ -55,71 +56,74 @@ export function MixSheet({
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
-      <View
-        style={[
-          styles.sheet,
-          { backgroundColor: colors.elevated, paddingBottom: insets.bottom + space.lg },
-        ]}
-      >
-        <View style={[styles.grabber, { backgroundColor: colors.separator }]} />
-        <Txt variant="headline" style={{ marginBottom: space.sm }}>
-          Mix
-        </Txt>
-        {note && (
-          <View style={[styles.note, { backgroundColor: colors.fill }]}>
-            <Ionicons name="information-circle" size={16} color={colors.textSecondary} />
-            <Txt variant="caption" tone="secondary" style={{ flex: 1, letterSpacing: 0 }}>
-              {note}
-            </Txt>
-          </View>
-        )}
-        {LEVELS.map((l) => (
-          <View key={l.key} style={styles.row}>
-            <View style={styles.label}>
-              <Ionicons name={l.icon} size={16} color={colors.textSecondary} />
-              <Txt variant="callout" style={{ flex: 1 }}>
-                {l.label}
-              </Txt>
-              <Txt variant="subhead" tone="tertiary">
-                {Math.round(mix[l.key] * 100)}%
+      {/* Modals are separate native windows on Android: the sliders' gestures need their own root. */}
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
+        <View
+          style={[
+            styles.sheet,
+            { backgroundColor: colors.elevated, paddingBottom: insets.bottom + space.lg },
+          ]}
+        >
+          <View style={[styles.grabber, { backgroundColor: colors.separator }]} />
+          <Txt variant="headline" style={{ marginBottom: space.sm }}>
+            Mix
+          </Txt>
+          {note && (
+            <View style={[styles.note, { backgroundColor: colors.fill }]}>
+              <Ionicons name="information-circle" size={16} color={colors.textSecondary} />
+              <Txt variant="caption" tone="secondary" style={{ flex: 1, letterSpacing: 0 }}>
+                {note}
               </Txt>
             </View>
-            {l.hint && (
-              <Txt variant="caption" tone="tertiary" style={{ letterSpacing: 0 }}>
-                {l.hint}
-              </Txt>
-            )}
-            <Slider
-              value={mix[l.key]}
-              onChange={(v) => onChange({ ...mix, [l.key]: v })}
-              accessibilityLabel={l.label}
-            />
-          </View>
-        ))}
-        {monitor !== null && (
-          <View style={[styles.monitor, { borderTopColor: colors.separator }]}>
-            <View style={{ flex: 1 }}>
-              <Txt variant="callout" style={{ fontWeight: '600' }}>
-                Hear yourself
-              </Txt>
-              <Txt variant="subhead" tone="secondary">
-                {headphones
-                  ? 'Your voice with echo and reverb in your headphones'
-                  : 'Plug in wired headphones to hear yourself live'}
-              </Txt>
+          )}
+          {LEVELS.map((l) => (
+            <View key={l.key} style={styles.row}>
+              <View style={styles.label}>
+                <Ionicons name={l.icon} size={16} color={colors.textSecondary} />
+                <Txt variant="callout" style={{ flex: 1 }}>
+                  {l.label}
+                </Txt>
+                <Txt variant="subhead" tone="tertiary">
+                  {Math.round(mix[l.key] * 100)}%
+                </Txt>
+              </View>
+              {l.hint && (
+                <Txt variant="caption" tone="tertiary" style={{ letterSpacing: 0 }}>
+                  {l.hint}
+                </Txt>
+              )}
+              <Slider
+                value={mix[l.key]}
+                onChange={(v) => onChange({ ...mix, [l.key]: v })}
+                accessibilityLabel={l.label}
+              />
             </View>
-            <Switch
-              value={monitor && !!headphones}
-              disabled={!headphones}
-              onValueChange={(v) => onMonitor?.(v)}
-              trackColor={{ true: colors.accent }}
-              thumbColor="#FFFFFF"
-              accessibilityLabel="Hear yourself"
-            />
-          </View>
-        )}
-      </View>
+          ))}
+          {monitor !== null && (
+            <View style={[styles.monitor, { borderTopColor: colors.separator }]}>
+              <View style={{ flex: 1 }}>
+                <Txt variant="callout" style={{ fontWeight: '600' }}>
+                  Hear yourself
+                </Txt>
+                <Txt variant="subhead" tone="secondary">
+                  {headphones
+                    ? 'Your voice with echo and reverb in your headphones'
+                    : 'Plug in wired headphones to hear yourself live'}
+                </Txt>
+              </View>
+              <Switch
+                value={monitor && !!headphones}
+                disabled={!headphones}
+                onValueChange={(v) => onMonitor?.(v)}
+                trackColor={{ true: colors.accent }}
+                thumbColor="#FFFFFF"
+                accessibilityLabel="Hear yourself"
+              />
+            </View>
+          )}
+        </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
