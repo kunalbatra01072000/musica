@@ -57,6 +57,7 @@ interface Pending {
   path: string;
   songStart: number;
   latencyMs: number;
+  onSpeaker: boolean;
   score: number;
   lineScores: (number | null)[];
 }
@@ -112,10 +113,20 @@ export default function Sing() {
   const scorer = useRef<ScoreKeeper | null>(null);
   const keyRef = useRef(0);
   const recordingRef = useRef<string | null>(null);
+  // Recording over the phone speaker: the mic hears the song, so the guide singer is kept out.
+  const speakerTake = useRef(false);
+  const mixRef = useRef<StudioMixSettings | null>(null);
   const loaded = useRef(false);
   const mounted = useRef(true);
 
   const mix: StudioMixSettings | null = prefs ? { ...prefs, key } : null;
+  useEffect(() => {
+    mixRef.current = mix;
+  });
+
+  /** What the phone plays: no guide vocal while a take is recorded on the speaker. */
+  const engineMix = (m: StudioMixSettings): StudioMixSettings =>
+    recordingRef.current && speakerTake.current ? { ...m, guide: 0 } : m;
 
   // ---------- Load / prepare ----------
 
@@ -253,7 +264,15 @@ export default function Sing() {
   // Headphones plugged in / out.
   useEffect(() => {
     if (phase !== 'ready') return;
-    const timer = setInterval(() => setRoute(MusicaStudio?.route() ?? null), 2000);
+    const timer = setInterval(() => {
+      const r = MusicaStudio?.route() ?? null;
+      setRoute(r);
+      // Headphones unplugged mid-take: from now on the mic hears the speaker.
+      if (recordingRef.current && !speakerTake.current && onSpeaker(r)) {
+        speakerTake.current = true;
+        if (mixRef.current) MusicaStudio?.setMix(engineMix(mixRef.current));
+      }
+    }, 2000);
     return () => clearInterval(timer);
   }, [phase]);
 
@@ -283,7 +302,7 @@ export default function Sing() {
     const { key: _k, ...levels } = next;
     const p: SingPrefs = { ...(prefs as SingPrefs), ...levels };
     setPrefs(p);
-    MusicaStudio?.setMix(next);
+    MusicaStudio?.setMix(engineMix(next));
   };
 
   const changeKey = (delta: number) => {
@@ -292,7 +311,7 @@ export default function Sing() {
     haptic.tap();
     setKey(k);
     keyRef.current = k;
-    if (prefs) MusicaStudio?.setMix({ ...prefs, key: k });
+    if (prefs) MusicaStudio?.setMix(engineMix({ ...prefs, key: k }));
   };
 
   const togglePlay = () => {
@@ -393,8 +412,11 @@ export default function Sing() {
     const path = recordingRef.current;
     if (!studio || !path) return;
     recordingRef.current = null;
+    const wasOnSpeaker = speakerTake.current;
+    speakerTake.current = false;
     setRecording(null);
     studio.pause();
+    if (wasOnSpeaker && mixRef.current) studio.setMix(mixRef.current);
     try {
       const r = await studio.stopRecording();
       if (r.duration < 2) {
@@ -406,6 +428,7 @@ export default function Sing() {
         path,
         songStart: r.songStart,
         latencyMs: r.latencyMs,
+        onSpeaker: wasOnSpeaker,
         score: scorer.current?.score ?? 0,
         lineScores: scorer.current?.lineScores() ?? [],
       });
@@ -424,7 +447,14 @@ export default function Sing() {
       toast('Allow microphone access for musica in Settings to record', 'mic-off');
       return;
     }
-    if (!route?.headphones) toast('Tip: with headphones only your voice is recorded', 'headset');
+    const speaker = onSpeaker(studio.route());
+    if (speaker)
+      toast(
+        prefs?.guide
+          ? 'On the speaker the guide vocal is muted while recording, so the mic doesn?t catch the singer. Use headphones to hear it.'
+          : 'Tip: with headphones only your voice is recorded',
+        'headset',
+      );
     haptic.impact();
     const from = sectionRef.current?.start ?? 0;
     studio.pause();
@@ -444,6 +474,8 @@ export default function Sing() {
       return;
     }
     recordingRef.current = path;
+    speakerTake.current = speaker;
+    if (speaker && mixRef.current) studio.setMix(engineMix(mixRef.current));
     setRecording(path);
     studio.play();
   };
@@ -476,6 +508,7 @@ export default function Sing() {
         voiceUri: pending.path,
         songStart: pending.songStart,
         latencyMs: pending.latencyMs,
+        onSpeaker: pending.onSpeaker,
         mix,
         score: pending.score,
         lineScores: pending.lineScores,
@@ -1047,4 +1080,9 @@ function TransportButton({
       </Txt>
     </View>
   );
+}
+
+/** Playing out of the phone's own speaker, which the mic hears (Bluetooth and wired don't leak). */
+function onSpeaker(route: StudioRoute | null): boolean {
+  return !!route && !route.headphones && !route.bluetooth;
 }

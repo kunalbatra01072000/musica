@@ -69,6 +69,7 @@ export interface Take {
   mix: StudioMixSettings;
   score: number | null;
   lineScores: (number | null)[] | null;
+  onSpeaker: boolean;
 }
 
 /** Keeps a take: moves the voice into the library, mixes it with the song and lists it. */
@@ -97,6 +98,7 @@ export async function saveTake(take: Take): Promise<number> {
     mix: take.mix,
     score: take.score,
     lineScores: take.lineScores?.map((s) => s ?? -1) ?? null,
+    onSpeaker: take.onSpeaker,
   });
   bumpLibrary();
   return id;

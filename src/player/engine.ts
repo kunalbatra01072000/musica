@@ -461,7 +461,8 @@ export async function replaceQueuedRecording(row: TrackRow): Promise<void> {
   if (!s.queue.some((t) => t.id === row.id)) return;
   const swap = (list: TrackRow[]) => list.map((t) => (t.id === row.id ? row : t));
   set({ queue: swap(s.queue), original: s.original ? swap(s.original) : null });
-  await rebuild(s.index, { play: false, position: s.position });
+  // A re-mix keeps playing from the same spot, so the change is heard right away.
+  await rebuild(s.index, { play: s.playing, position: s.position });
 }
 
 /** A deleted recording leaves the queue. */

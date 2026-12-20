@@ -39,6 +39,8 @@ export interface Recording {
   mix: StudioMixSettings;
   score: number | null;
   lineScores: number[] | null;
+  /** Sung over the phone speaker: the mic also caught the music, so it's in the voice track. */
+  onSpeaker: boolean;
   /** From the song, when it's still in the library. */
   artist: string | null;
   /** Its own cover if set, else the song's. */
@@ -167,6 +169,7 @@ interface RecordingRow {
   mix: string;
   score: number | null;
   line_scores: string | null;
+  on_speaker: number;
   artist: string | null;
   artwork: string | null;
   artwork_path: string | null;
@@ -193,6 +196,7 @@ const toRecording = (r: RecordingRow): Recording => ({
   }),
   score: r.score,
   lineScores: parse<number[] | null>(r.line_scores, null),
+  onSpeaker: !!r.on_speaker,
   artist: r.artist,
   artwork: r.artwork,
   ownArtwork: r.artwork_path,
@@ -215,8 +219,8 @@ export async function addRecording(
 ): Promise<number> {
   const res = await db.run(
     `INSERT INTO recordings (track_id, title, voice_path, mix_path, created_at, duration, song_start, latency_ms,
-       nudge_ms, mix, score, line_scores)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       nudge_ms, mix, score, line_scores, on_speaker)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       r.trackId,
       r.title,
@@ -230,6 +234,7 @@ export async function addRecording(
       JSON.stringify(r.mix),
       r.score,
       r.lineScores ? JSON.stringify(r.lineScores) : null,
+      r.onSpeaker ? 1 : 0,
     ],
   );
   return res.lastInsertRowId;

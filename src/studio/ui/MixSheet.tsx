@@ -32,6 +32,7 @@ export function MixSheet({
   monitor,
   onMonitor,
   headphones,
+  note,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -41,6 +42,8 @@ export function MixSheet({
   monitor: boolean | null;
   onMonitor?: (on: boolean) => void;
   headphones?: boolean;
+  /** Shown under the title (e.g. why some of the song can't be mixed out). */
+  note?: string;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -63,6 +66,14 @@ export function MixSheet({
         <Txt variant="headline" style={{ marginBottom: space.sm }}>
           Mix
         </Txt>
+        {note && (
+          <View style={[styles.note, { backgroundColor: colors.fill }]}>
+            <Ionicons name="information-circle" size={16} color={colors.textSecondary} />
+            <Txt variant="caption" tone="secondary" style={{ flex: 1, letterSpacing: 0 }}>
+              {note}
+            </Txt>
+          </View>
+        )}
         {LEVELS.map((l) => (
           <View key={l.key} style={styles.row}>
             <View style={styles.label}>
@@ -124,6 +135,13 @@ const styles = StyleSheet.create({
   },
   grabber: { alignSelf: 'center', width: 36, height: 5, borderRadius: 3, marginBottom: space.sm },
   row: { gap: 2 },
+  note: {
+    flexDirection: 'row',
+    gap: space.sm,
+    padding: space.sm,
+    borderRadius: radius.md,
+    marginBottom: space.xs,
+  },
   label: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   monitor: {
     flexDirection: 'row',

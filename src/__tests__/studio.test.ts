@@ -243,6 +243,7 @@ describe('studio store', () => {
       mix,
       score: 77,
       lineScores: [80, -1],
+      onSpeaker: true,
     });
     await updateRecording(db, rid, {
       title: 'Best take',
@@ -256,6 +257,7 @@ describe('studio store', () => {
       artist: 'Sam',
       score: 77,
       lineScores: [80, -1],
+      onSpeaker: true,
     });
     expect(r.mix.reverb).toBe(0.6);
     expect((await listRecordings(db)).map((x) => x.id)).toEqual([rid]);

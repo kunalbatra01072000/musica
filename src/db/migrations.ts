@@ -283,6 +283,8 @@ export const MIGRATIONS: string[] = [
   `,
   // 10: recordings can have their own cover.
   `ALTER TABLE recordings ADD COLUMN artwork_path TEXT;`,
+  // 11: takes sung over the phone speaker have the song leaked into the voice (can't be re-mixed out).
+  `ALTER TABLE recordings ADD COLUMN on_speaker INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

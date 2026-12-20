@@ -74,11 +74,16 @@ export default function RecordingScreen() {
   const isCurrent = current?.id === -r.id;
   const changed = JSON.stringify(mix) !== JSON.stringify(r.mix) || nudge !== r.nudgeMs;
 
+  /** Re-mixes, then plays it (or keeps playing from the same spot) so the change is heard. */
   const apply = async () => {
     setBusy(true);
     try {
       await remixRecording(r.id, mix, nudge);
       toast('Re-mixed', 'checkmark-circle');
+      if (!isCurrent) {
+        const fresh = await getRecording(await openDb(), r.id);
+        if (fresh) await playTracks([recordingAsTrack(fresh)], 0, { context: 'My recordings' });
+      }
     } catch (e) {
       toast(String((e as Error)?.message ?? e), 'alert-circle');
     } finally {
@@ -253,10 +258,18 @@ export default function RecordingScreen() {
       </View>
       <MixSheet
         visible={mixOpen}
-        onClose={() => setMixOpen(false)}
+        onClose={() => {
+          setMixOpen(false);
+          if (changed && !busy) void apply();
+        }}
         mix={mix}
         onChange={setMix}
         monitor={null}
+        note={
+          r.onSpeaker
+            ? 'Sung over the phone speaker: the mic also picked up the song, so some music (and the singer, if the guide vocal was on) is part of your voice and can?t be mixed out. Headphones give a clean take.'
+            : undefined
+        }
       />
     </ScrollView>
   );
