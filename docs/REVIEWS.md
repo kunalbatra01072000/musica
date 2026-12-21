@@ -4,12 +4,14 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Status:** ✅ fixed and checked on a device · 🔧 fixed in code, not yet on the device (waiting for a build) · 🧪 fixed and built, needs a retest on the iPhone · ❌ dropped / won't do · ⏳ open
 
-**Waiting for the next iOS build:** `50c1574` (Here All Night), `b42595e` (key ±12), take alignment (R4.4), and R4.5–R4.9. The GitHub Actions minutes ran out on 2026-12-21; they come back with the next billing month.
+**Waiting for the next iOS build:** `50c1574` (Here All Night), `b42595e` (key ±12), take alignment (R4.4), and R4.5–R4.11. The GitHub Actions minutes ran out on 2026-12-21; they come back with the next billing month.
 
 ## 2026-12-21 · Round 4 (iPhone build from `295f130`)
 
 | # | Review | Status | What changed |
 |---|---|---|---|
+| R4.11 | On the karaoke page, let me scroll through the lyrics and pick a line to start from, not just drag the slider | 🔧 | The lyrics are now a scrollable list of the whole song that follows the singing. Scroll freely (it returns to the current line ~3.5 s after you stop), tap a line to jump there, long-press for Sing from here / Start recording here / End recording here. Lines outside the part being recorded are dimmed. Checked on the emulator. |
+| R4.10 | Tapping the "Records 0:27 – 3:39" pill on the karaoke page does nothing (the menu seems to open behind the page) | 🔧 | Right: on iOS the karaoke page is a full-screen layer, and its menus (what to record, line actions, discard take) and its toasts were shown behind it. It now has its own menu and toast layer, like the editors. |
 | R4.1 | Key can only be lowered/raised by 6 semitones; should be 12 | 🔧 | Range is now −12…+12 on both platforms; iOS's native pitch shifter had its own ±6 cap (`b42595e`). |
 | R4.2 | "Here All Night" shows an error toast on Sing ("The operation couldn't be completed. (Foundation…"); other songs work | 🔧 | The MP3's last frame is cut short (common in downloaded files). iOS's reader fails on that frame without an error, and prep discarded the whole song. Both iOS decoders now treat it as the end of the song once ≥90% is read; a truly broken file says it may be damaged (`50c1574`). |
 | R4.9 | If nothing is playing when Wrapped opens, play something relevant as I go through it | 🔧 | A Wrapped soundtrack: each story plays its song from about 30% in (the catchy middle): top song, first song, top artist's song, the song on repeat, top genre/mood/era/album songs, and your best karaoke take on the karaoke story; your top songs are queued after. Only when nothing was playing; pausing turns it off; music keeps going after closing. Checked on the emulator. |
