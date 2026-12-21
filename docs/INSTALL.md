@@ -4,10 +4,10 @@ No Apple Developer account, no EAS, no paid services. Builds run on **GitHub Act
 
 There are two app variants. They can be installed side by side.
 
-| Variant | Bundle ID | What it is |
-| --- | --- | --- |
+| Variant       | Bundle ID  | What it is                                                                    |
+| ------------- | ---------- | ----------------------------------------------------------------------------- |
 | `development` | `<id>.dev` | Dev client. It loads JS from Metro on your PC, so UI changes need no rebuild. |
-| `release` | `<id>` | Standalone app with the JS bundled in. Use it day to day. |
+| `release`     | `<id>`     | Standalone app with the JS bundled in. Use it day to day.                     |
 
 ---
 
@@ -39,16 +39,19 @@ Download the artifact zip from the run page and unzip it.
 ## 3. Install
 
 ### iPhone (Sideloadly)
+
 1. Plug in the iPhone, unlock it, and tap **Trust This Computer**.
 2. Open Sideloadly, drag in the `.ipa`, enter your Apple ID, and click **Start**. Enter the 2FA code if asked.
 3. On the iPhone, go to **Settings → General → VPN & Device Management**, tap your Apple ID, then tap **Trust**.
 
 **Free Apple ID limits**
+
 - Apps stop launching after **7 days**. Re-run Sideloadly with the same `.ipa` to refresh. Your library and data stay intact because the bundle ID is the same.
 - Max **3** sideloaded apps at once (musica dev + musica use 2) and 10 new app IDs per week.
 - A share-sheet extension isn't possible (it needs paid App Groups). Instead, use **Files → Share → Open in musica**, or import from inside the app.
 
 ### Android
+
 Open the `.apk` on the phone and tap **Install**. Updates install over the top. CI signs every build with the same template key.
 
 ## 4. Daily development loop
@@ -70,7 +73,7 @@ musica is a full Android Auto media app. On the car screen you get:
 
 - **Home:** Shuffle all, your moods (Feeling low, Chill, Happy, Dance, Energy), your special albums (On Repeat, Fresh, daily mixes, decades…), and recently added albums.
 - **Playlists, Albums, Artists:** tap to browse, or play the whole list.
-- **Search and voice:** "Hey Google, play *Blue* on musica", or a mood: "Hey Google, play sad songs on musica".
+- **Search and voice:** "Hey Google, play _Blue_ on musica", or a mood: "Hey Google, play sad songs on musica".
 - **Now Playing:** artwork, seek bar, next/previous, shuffle, repeat, and the queue.
 
 **One-time setup.** Android Auto hides apps that weren't installed from the Play Store until you allow them:
@@ -82,7 +85,7 @@ musica is a full Android Auto media app. On the car screen you get:
 
 This works even when musica isn't open: Android Auto starts it in the background.
 
-> **No car handy?** Install **Android Auto Desktop Head Unit** (Android SDK → SDK Tools → *Android Auto Desktop Head Unit Emulator*) to test on your PC over USB.
+> **No car handy?** Install **Android Auto Desktop Head Unit** (Android SDK → SDK Tools → _Android Auto Desktop Head Unit Emulator_) to test on your PC over USB.
 
 ## 5. Test on your PC (Android emulator, optional)
 
@@ -100,7 +103,7 @@ You can build and run musica on a free Android emulator on Windows without GitHu
    powershell -ExecutionPolicy Bypass -File scripts\android-local.ps1
    ```
    This regenerates `android/`, builds a release APK for the emulator (x86_64), installs it and launches it. Use `-Abi arm64-v8a` for a USB-connected phone. The first build takes 15–30 minutes; later builds take about 5.
-3. **Music:** drag audio files onto the emulator window (they land in *Downloads*), or run `adb push <files> /sdcard/Music/`. Then use **Import → Folder** in musica.
+3. **Music:** drag audio files onto the emulator window (they land in _Downloads_), or run `adb push <files> /sdcard/Music/`. Then use **Import → Folder** in musica.
 
 > Windows limits file paths to 260 characters unless "long paths" is enabled, which needs admin rights, and React Native's C++ build exceeds that. `scripts/android-local.ps1` works around this with CMake 4 and short object file names (`scripts/shorten-objects.cmake`). CI builds on Linux/macOS don't need it.
 
@@ -113,25 +116,37 @@ You can build and run musica on a free Android emulator on Windows without GitHu
 
 Leave musica running in the background. A force-quit app can't be resumed from the car.
 
+**Picking music in the car:** use Siri (see [Siri](#siri)). For example, "Hey Siri, play _Road Trip_ in musica", "Hey Siri, play something chill in musica" or "Hey Siri, shuffle musica".
+
 **What needs a paid account:** a musica icon on the CarPlay home screen with library browsing (playlists, albums, search on the car display). For that, Apple requires:
+
 - the paid Apple Developer Program ($99/yr)
 - a CarPlay **audio** entitlement request, which Apple reviews
 - a CarPlay scene in the app
 
-Free-Apple-ID sideloading can't carry that entitlement, so it isn't built in.
+Free-Apple-ID sideloading can't carry that entitlement, so musica doesn't appear on the CarPlay home screen. iOS ignores a CarPlay app that isn't signed with it, however it's coded.
+
+To get the CarPlay app:
+
+1. Join the Apple Developer Program.
+2. Request the **CarPlay audio** entitlement at [CarPlay Contact Us](https://developer.apple.com/contact/carplay/).
+3. Once Apple adds it to the account, the CarPlay screens get built and the iOS build is switched to sign with the paid account's provisioning profile.
+
+The CarPlay screens are planned as Home (Recently played, Most played, Favorites, Recently added, mixes), Playlists, Library (Albums, Artists, Songs, Genres) and Search, reusing Android Auto's browse tree (`src/auto/tree.ts`). Studio, karaoke and smart features stay on the phone.
 
 ## Siri
 
 musica adds Siri phrases through **App Shortcuts** (App Intents), which need no entitlement, so they work with a free Apple ID:
 
-- "Hey Siri, **play** *Coldplay* **in musica**" (or "**start** *Road Trip* **in musica**"): your playlists and most played artists and albums, by name.
+- "Hey Siri, **play** _Coldplay_ **in musica**" (or "**start** _Road Trip_ **in musica**"): your playlists and most played artists and albums, by name.
 - "Hey Siri, **shuffle musica**" (or "**mix up musica**"): shuffles everything.
 - "Hey Siri, **search musica**": Siri asks "What should I play?" and plays the best match, any song included.
-- "Hey Siri, **play something happy in musica**" (also *sad*, *chill*, *dance*/*party*, *energetic*/*workout*), or "**musica I'm feeling** *chill*": shuffles that mood's mix.
+- "Hey Siri, **play something happy in musica**" (also _sad_, _chill_, _dance_/_party_, _energetic_/_workout_), or "**musica I'm feeling** _chill_": shuffles that mood's mix.
 
 **First time:** iOS asks once whether musica may be used with Siri. Until you agree, every request gets "musica hasn't added support for that with Siri". Open musica, keep it on screen, say "Hey Siri, shuffle musica" and tap **Turn On**. If that doesn't happen, turn on **Settings → Apps → musica → Siri → Use with Siri**. **Settings → Siri** in musica walks through this.
 
 Notes:
+
 - Open musica once after installing so Siri learns your library's names. They refresh each time musica goes to the background.
 - iOS reads the phrases when an app is installed or updated with a new build number. Each CI build has its own build number, so install the newest IPA after a Siri change.
 - Siri knows only about 100 names (iOS limits an app to 1,000 phrases). For other songs, say "search musica" and then the name.
@@ -159,7 +174,7 @@ Keep musica open while transferring; the screen stays on until you leave the pag
 ## On-device models
 
 - **Genre and mood detection** uses the Discogs-EffNet model bundled with the app (9 MB) plus Essentia's mood heads (0.9 MB), both in `assets/models/`. Analysis runs only while the app is open; check its progress in **Settings → Genres & moods**. Songs analysed before moods existed are listened to once more for their mood. Audiobooks and long tracks are skipped.
-- **Lyrics transcription** uses Whisper models you download on first use: *Standard* (142 MB, faster) or *Accurate* (466 MB). Delete them in **Settings → Lyrics transcription**. A 4-minute song takes about 1–3 minutes on a recent phone. Expect rough timing, so check it in the sync editor afterwards. Songs in other languages work too. The language is detected from two clips in the middle of the song. For Hindi and Hinglish, the *Accurate* model is much better, and it writes the lyrics in Roman script directly. *Standard* output is rougher. Pick Devanagari in **Settings → Hindi lyrics** if you prefer it.
+- **Lyrics transcription** uses Whisper models you download on first use: _Standard_ (142 MB, faster) or _Accurate_ (466 MB). Delete them in **Settings → Lyrics transcription**. A 4-minute song takes about 1–3 minutes on a recent phone. Expect rough timing, so check it in the sync editor afterwards. Songs in other languages work too. The language is detected from two clips in the middle of the song. For Hindi and Hinglish, the _Accurate_ model is much better, and it writes the lyrics in Roman script directly. _Standard_ output is rougher. Pick Devanagari in **Settings → Hindi lyrics** if you prefer it.
 - **Studio (karaoke)** downloads the HT-Demucs vocal model (166 MB, from Hugging Face) when you turn on **Settings → Studio mode**. Each song is prepared once, in the background, when you first tap **Sing**: musica queues it, you keep listening, and a notification says when it's ready (allow notifications when asked). On iOS the work pauses while musica is suspended (in the background and not playing) and the words are timed once musica is back in front. musica separates the singer, finds the melody, and with a Whisper model installed, times every word. That takes several minutes of heavy CPU (about 1 GB of memory; Android uses half the cores at background priority so music and the UI stay smooth), so keep musica open. Background lyrics pause meanwhile. Delete the model or prepared songs in **Settings → Studio**. Recordings live in the app and aren't part of backups yet. The iOS build gets ONNX Runtime from Microsoft's `Microsoft.ML.OnnxRuntime` NuGet package in CI, because its CocoaPods downloads are broken.
 - **Online lookups** are off until you turn on **Settings → Internet lookups**. They only fetch album artwork from iTunes and the Cover Art Archive. Nothing else is sent; lyrics are never looked up online.
 
