@@ -50,7 +50,8 @@ import { toast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
 import { Button, fmtTime, haptic, IconButton, PressableScale, Txt } from '@/ui/primitives';
-import { confirm, showActions } from '@/ui/sheets';
+import { confirm, SheetHost, showActions } from '@/ui/sheets';
+import { ToastHost } from '@/ui/ToastHost';
 
 type Phase = 'loading' | 'preparing' | 'ready' | 'error';
 
@@ -651,6 +652,7 @@ export default function Sing() {
             <KaraokeLyrics
               lines={lines}
               accent={accent}
+              section={section}
               onLine={recording ? undefined : (i) => jump((lines[i]?.start ?? 1) - 1)}
               onLineLongPress={recording ? undefined : lineActions}
             />
@@ -920,6 +922,9 @@ export default function Sing() {
           </View>
         </View>
       </Modal>
+      {/* A full-screen modal on iOS: menus and toasts must be presented from here to be seen. */}
+      <SheetHost />
+      <ToastHost bottomOffset={insets.bottom + 300} />
     </View>
   );
 }
@@ -955,7 +960,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   barFill: { height: 6, borderRadius: 3, backgroundColor: '#fff' },
-  lyrics: { flex: 1, justifyContent: 'center' },
+  lyrics: { flex: 1 },
   controls: { paddingHorizontal: layout.gutter, paddingTop: space.lg, gap: space.sm },
   progressHit: { height: 24, justifyContent: 'center' },
   progressTrack: {
