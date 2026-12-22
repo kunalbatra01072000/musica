@@ -37,6 +37,13 @@ public class MusicaMediaModule: Module {
       return cmd
     }
 
+    AsyncFunction("remixFeatures") { (pcmPath: String, outPath: String) throws -> Double in
+      do {
+        return Double(try Features.extract(pcm: pathURL(pcmPath), out: pathURL(outPath)))
+      } catch {
+        throw DecodeException(PcmDecoder.message(for: error))
+      }
+    }
     AsyncFunction("decodePcm") { (uri: String, outPath: String, start: Double, duration: Double, format: String) throws -> Double in
       do {
         let count = try PcmDecoder.decode(url: pathURL(uri), out: pathURL(outPath), start: start, duration: duration, format: format)

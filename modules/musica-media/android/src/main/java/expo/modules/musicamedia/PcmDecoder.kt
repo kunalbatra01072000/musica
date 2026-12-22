@@ -67,6 +67,20 @@ private class Resampler(inRate: Int, private val outRate: Int, private val emit:
   private var len = 0
   private var nextOut = 0L
 
+  /**
+   * The kernel precomputed for PHASES fractional offsets (row p, tap j: distance d = p/PHASES +
+   * radius − 1 − j): whole songs need millions of output samples × 2·radius taps.
+   */
+  private val table: Array<FloatArray> = if (passthrough) emptyArray() else Array(PHASES + 1) { p ->
+    FloatArray(2 * radius) { j ->
+      val d = p.toDouble() / PHASES + radius - 1 - j
+      val x = d * cutoff
+      val sinc = if (x == 0.0) 1.0 else sin(PI * x) / (PI * x)
+      val w = 0.5 + 0.5 * cos(PI * d / radius)
+      (cutoff * sinc * w).toFloat()
+    }
+  }
+
   fun push(x: Float) {
     if (passthrough) return emit(x)
     if (len == buf.size) compact()
@@ -84,19 +98,21 @@ private class Resampler(inRate: Int, private val outRate: Int, private val emit:
       val center = nextOut * ratio
       val c = floor(center).toLong()
       if (c + radius >= bufStart + len) return
+      val k = table[((center - c) * PHASES + 0.5).toInt()]
       var acc = 0.0
-      for (i in (c - radius + 1)..(c + radius)) {
-        val k = (i - bufStart).toInt()
-        if (k < 0) continue
-        val d = center - i
-        val x = d * cutoff
-        val sinc = if (x == 0.0) 1.0 else sin(PI * x) / (PI * x)
-        val w = 0.5 + 0.5 * cos(PI * d / radius)
-        acc += buf[k] * cutoff * sinc * w
+      val first = c - radius + 1
+      for (j in 0 until 2 * radius) {
+        val idx = (first + j - bufStart).toInt()
+        if (idx < 0) continue
+        acc += buf[idx] * k[j]
       }
       emit(acc.toFloat())
       nextOut++
     }
+  }
+
+  companion object {
+    private const val PHASES = 256
   }
 
   private fun compact() {

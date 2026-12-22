@@ -27,6 +27,9 @@ class MusicaStudioModule : Module() {
   private val work = Executors.newSingleThreadExecutor()
   /** Separation takes minutes; it gets its own thread so loading and mixing aren't held up. */
   private val separating = Executors.newSingleThreadExecutor()
+  /** Remixes render on their own thread too (they can take a while for long mixes). */
+  private val remixing = Executors.newSingleThreadExecutor()
+  @Volatile private var remixCancelled = false
   private val main = Handler(Looper.getMainLooper())
   private var separator: Separator? = null
   @Volatile private var engine: StudioEngine? = null
@@ -50,7 +53,39 @@ class MusicaStudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MusicaStudio")
 
-    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress")
+
+    AsyncFunction("renderMix") { planJson: String, outPath: String, promise: Promise ->
+      val ctx = context
+      remixCancelled = false
+      remixing.execute {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        try {
+          val out = fileOf(outPath)
+          val duration = RemixRenderer.render(ctx, planJson, out, { remixCancelled }) { p ->
+            sendEvent("onRemixProgress", mapOf("progress" to p))
+          }
+          promise.resolve(mapOf("path" to Uri.fromFile(out).toString(), "duration" to duration))
+        } catch (e: Throwable) {
+          promise.reject(CodedException(e.message ?: e.toString(), e))
+        }
+      }
+    }
+
+    Function("cancelRemix") {
+      remixCancelled = true
+    }
+
+    AsyncFunction("collage") { paths: List<String>, outPath: String, promise: Promise ->
+      remixing.execute {
+        try {
+          RemixRenderer.collage(paths, fileOf(outPath))
+          promise.resolve(Uri.fromFile(fileOf(outPath)).toString())
+        } catch (e: Throwable) {
+          promise.reject(CodedException(e.message ?: e.toString(), e))
+        }
+      }
+    }
 
     AsyncFunction("separate") { input: String, outDir: String, modelPath: String, promise: Promise ->
       val ctx = context
@@ -225,6 +260,7 @@ class MusicaStudioModule : Module() {
       engine = null
       work.shutdown()
       separating.shutdown()
+      remixing.shutdown()
     }
   }
 

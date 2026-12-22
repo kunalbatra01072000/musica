@@ -26,6 +26,10 @@ class MusicaMediaModule : Module() {
       PcmDecoder.decode(ctx, parsed, File(pathOf(outPath)), start, duration, format).toDouble()
     }
 
+    AsyncFunction("remixFeatures") { pcmPath: String, outPath: String ->
+      Features.extract(File(pathOf(pcmPath)), File(pathOf(outPath))).toDouble()
+    }
+
     Function("lanAddress") {
       TransferServer.lanAddress()
     }

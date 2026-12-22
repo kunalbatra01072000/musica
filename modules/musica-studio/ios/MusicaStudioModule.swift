@@ -20,6 +20,9 @@ public class MusicaStudioModule: Module {
   private let work = DispatchQueue(label: "musica.studio.work", qos: .userInitiated)
   /// Separation takes minutes; it gets its own queue so loading and mixing aren't held up.
   private let separating = DispatchQueue(label: "musica.studio.separate", qos: .userInitiated)
+  /// Remixes render on their own queue (long mixes take a while).
+  private let remixing = DispatchQueue(label: "musica.studio.remix", qos: .utility)
+  private var remixCancelled = false
 
   private var lifecycleObservers: [NSObjectProtocol] = []
 
@@ -41,7 +44,37 @@ public class MusicaStudioModule: Module {
       }
     }
 
-    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress")
+
+    AsyncFunction("renderMix") { (planJson: String, outPath: String, promise: Promise) in
+      self.remixCancelled = false
+      self.remixing.async {
+        do {
+          let out = fileURL(outPath)
+          let duration = try RemixRenderer.render(
+            planJson: planJson, out: out, cancelled: { self.remixCancelled }
+          ) { p in self.sendEvent("onRemixProgress", ["progress": p]) }
+          promise.resolve(["path": out.absoluteString, "duration": duration])
+        } catch {
+          promise.reject(StudioException(StudioError.message(error)))
+        }
+      }
+    }
+
+    Function("cancelRemix") {
+      self.remixCancelled = true
+    }
+
+    AsyncFunction("collage") { (paths: [String], outPath: String, promise: Promise) in
+      self.remixing.async {
+        do {
+          try RemixRenderer.collage(paths: paths, out: fileURL(outPath))
+          promise.resolve(fileURL(outPath).absoluteString)
+        } catch {
+          promise.reject(StudioException(StudioError.message(error)))
+        }
+      }
+    }
 
     AsyncFunction("separate") { (input: String, outDir: String, modelPath: String, promise: Promise) in
       let sep = Separator()
