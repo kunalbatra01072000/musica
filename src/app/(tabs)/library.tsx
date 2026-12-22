@@ -27,6 +27,7 @@ import { useQuery } from '@/hooks/useQuery';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import { shufflePlay } from '@/radio/start';
+import { remixSongs } from '@/remix/start';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
 import {
@@ -327,6 +328,14 @@ function SelectionBar({
       onPress: () => void queueNext(chosen).then(onDone),
     },
     { icon: 'add-circle-outline', label: 'Playlist', onPress: () => void addTracksToPlaylist(ids) },
+    {
+      icon: 'color-wand-outline',
+      label: 'Remix',
+      onPress: () => {
+        remixSongs(ids);
+        onDone();
+      },
+    },
     {
       icon: allLoved ? 'heart-dislike-outline' : 'heart-outline',
       label: allLoved ? 'Unlove' : 'Love',

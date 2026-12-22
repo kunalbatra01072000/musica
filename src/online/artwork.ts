@@ -1,5 +1,5 @@
 import { normKey } from '../db/repos/library';
-import { getJson, sleep } from './settings';
+import { getJson, musicBrainzTurn } from './settings';
 
 export interface ArtCandidate {
   /** Full-size image URL. */
@@ -46,7 +46,10 @@ interface ItunesResult {
   artworkUrl100?: string;
 }
 
-export async function searchItunes(q: AlbumQuery, fetchImpl?: typeof fetch): Promise<ArtCandidate[]> {
+export async function searchItunes(
+  q: AlbumQuery,
+  fetchImpl?: typeof fetch,
+): Promise<ArtCandidate[]> {
   const term = encodeURIComponent([q.artist, q.title].filter(Boolean).join(' '));
   const res = await getJson<{ results: ItunesResult[] }>(
     `https://itunes.apple.com/search?term=${term}&entity=album&limit=10`,
@@ -71,14 +74,16 @@ interface MbRelease {
   'artist-credit'?: { name: string }[];
 }
 
-let lastMb = 0;
-
 /** MusicBrainz asks for at most one request per second. */
-export async function searchCoverArtArchive(q: AlbumQuery, fetchImpl?: typeof fetch): Promise<ArtCandidate[]> {
-  const wait = lastMb + 1100 - Date.now();
-  if (wait > 0) await sleep(wait);
-  lastMb = Date.now();
-  const query = [`release:"${q.title.replace(/"/g, '')}"`, q.artist ? `artist:"${q.artist.replace(/"/g, '')}"` : '']
+export async function searchCoverArtArchive(
+  q: AlbumQuery,
+  fetchImpl?: typeof fetch,
+): Promise<ArtCandidate[]> {
+  await musicBrainzTurn();
+  const query = [
+    `release:"${q.title.replace(/"/g, '')}"`,
+    q.artist ? `artist:"${q.artist.replace(/"/g, '')}"` : '',
+  ]
     .filter(Boolean)
     .join(' AND ');
   const res = await getJson<{ releases: MbRelease[] }>(
@@ -100,7 +105,10 @@ export async function searchCoverArtArchive(q: AlbumQuery, fetchImpl?: typeof fe
 }
 
 /** Candidates from iTunes, falling back to Cover Art Archive; best match first. */
-export async function findArtwork(q: AlbumQuery, fetchImpl?: typeof fetch): Promise<ArtCandidate[]> {
+export async function findArtwork(
+  q: AlbumQuery,
+  fetchImpl?: typeof fetch,
+): Promise<ArtCandidate[]> {
   let out: ArtCandidate[] = [];
   try {
     out = await searchItunes(q, fetchImpl);

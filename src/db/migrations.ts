@@ -285,6 +285,34 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE recordings ADD COLUMN artwork_path TEXT;`,
   // 11: takes sung over the phone speaker have the song leaked into the voice (can't be re-mixed out).
   `ALTER TABLE recordings ADD COLUMN on_speaker INTEGER NOT NULL DEFAULT 0;`,
+  // 12: remixes. Song analysis for mixing (tempo, beats, key, sections; src/remix/analyze.ts) and
+  // the remixes themselves, which are ordinary songs in the library plus their plan / tracklist.
+  `
+  CREATE TABLE track_rhythm (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    -- JSON Rhythm.
+    data TEXT NOT NULL,
+    analyzed_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE remixes (
+    id INTEGER PRIMARY KEY,
+    track_id INTEGER NOT NULL UNIQUE REFERENCES tracks(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('mix', 'evolution', 'album')),
+    artist_id INTEGER REFERENCES artists(id) ON DELETE SET NULL,
+    album_id INTEGER REFERENCES albums(id) ON DELETE SET NULL,
+    -- JSON track ids as picked (the plan has the played order).
+    sources TEXT NOT NULL,
+    keep_order INTEGER NOT NULL DEFAULT 0,
+    -- JSON RemixPlan (clips, chapters...).
+    plan TEXT NOT NULL,
+    seed INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX remixes_artist ON remixes(artist_id);
+  CREATE INDEX remixes_album ON remixes(album_id);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

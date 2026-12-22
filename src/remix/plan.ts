@@ -1,0 +1,959 @@
+import type { Rhythm, Segment } from './analyze';
+
+/**
+ * Turns analysed songs into a remix plan: running order, which part of each song plays, tempo
+ * rides and key shifts so neighbours lock together, and DJ transitions (bass-swap blends, filter
+ * sweeps, echo-outs, mashup bridges with separated parts, risers). Pure and deterministic for a
+ * seed; the native renderer (MusicaStudio.renderMix) plays the plan.
+ */
+export const PLAN_VERSION = 1;
+/** Most a song is sped up / slowed down for a beat-matched transition (each side). */
+export const MAX_STRETCH = 0.08;
+/** Most a song's key is moved to fit its neighbour (semitones). */
+export const MAX_SHIFT = 2;
+
+export interface RemixSong {
+  id: number;
+  title: string;
+  artist: string | null;
+  /** Library-relative audio file. */
+  path: string;
+  rhythm: Rhythm;
+  /** Separated parts (relative paths) when the song is prepared for karaoke. */
+  stems?: { vocals: string; instrumental: string } | null;
+  /** Singing per bar (0..1), from the vocals part or timed lyrics. */
+  vocal?: number[] | null;
+  /** Chorus spans from synced lyrics (s). */
+  lyricChorus?: [number, number][];
+  /** "Sounds like" embedding. */
+  embedding?: ArrayLike<number> | null;
+  plays: number;
+  favorite: boolean;
+  /** Shown while the song plays in the mix (evolution: "2012 · Red"). */
+  caption?: string;
+}
+
+export interface PlanOptions {
+  seed: number;
+  /** Play the songs in the given order (always for evolution). */
+  keepOrder: boolean;
+  kind: 'mix' | 'evolution' | 'album';
+}
+
+/** [timeline seconds, value] breakpoints, linear in between (cutoffs: in log frequency). */
+export type Lane = [number, number][];
+
+export type Part = 'mix' | 'vocals' | 'instrumental';
+
+export interface Clip {
+  /** Index into plan.songs. */
+  song: number;
+  part: Part;
+  /** Library-relative file for this part. */
+  path: string;
+  /** Source span (s). */
+  from: number;
+  to: number;
+  /** Timeline start (s). */
+  at: number;
+  /** Playback speed by source position: [source s, rate], linear in between. */
+  rate: [number, number][];
+  semitones: number;
+  /** Loudness match (linear). */
+  gain: number;
+  vol: Lane;
+  /** High-pass cutoff Hz (20 = open). */
+  hp: Lane;
+  /** Low-pass cutoff Hz (20000 = open). */
+  lp: Lane;
+  /** Low-shelf gain dB at 200 Hz (0 = flat, -30 = bass gone). */
+  bass: Lane;
+  /** Echo send 0..1. */
+  echo: Lane;
+  /** Echo delay (s): 3/4 of a beat at this point of the mix. */
+  echoDelay: number;
+}
+
+export interface Fx {
+  type: 'riser' | 'impact';
+  at: number;
+  length: number;
+  gain: number;
+}
+
+export type TransitionKind = 'blend' | 'filter' | 'echo' | 'mashup' | 'acapella' | 'fade';
+
+export interface Chapter {
+  song: number;
+  trackId: number;
+  title: string;
+  artist: string | null;
+  caption?: string;
+  at: number;
+  /** How this song came in. */
+  transition: TransitionKind | 'start';
+}
+
+export interface RemixPlan {
+  version: number;
+  kind: PlanOptions['kind'];
+  seed: number;
+  duration: number;
+  /** Track ids in play order. */
+  order: number[];
+  clips: Clip[];
+  fx: Fx[];
+  chapters: Chapter[];
+}
+
+// ---------- Small helpers ----------
+
+export function rng(seed: number): () => number {
+  let a = seed >>> 0 || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
+
+/** Camelot wheel position (1..12) of a key. */
+export function camelot(key: number, minor: boolean): number {
+  const major = minor ? (key + 3) % 12 : key;
+  return ((((major * 7) % 12) + 7) % 12) + 1;
+}
+
+/** Harmonic distance on the Camelot wheel: 0 same key, 1 neighbour/relative, ≥2 clashes more. */
+export function keyDistance(k1: number, m1: boolean, k2: number, m2: boolean): number {
+  const a = camelot(k1, m1);
+  const b = camelot(k2, m2);
+  const d = Math.min((a - b + 12) % 12, (b - a + 12) % 12);
+  return d + (m1 === m2 ? 0 : 1);
+}
+
+/** Beat ratio k (B's beat = k of A's beats) that best matches B's tempo to A's, and the gap. */
+export function tempoMatch(bpmA: number, bpmB: number): { k: number; gap: number } {
+  let best = { k: 1, gap: Infinity };
+  for (const k of [0.5, 1, 2]) {
+    const gap = Math.abs(Math.log((k * bpmB) / bpmA));
+    if (gap < best.gap) best = { k, gap };
+  }
+  return best;
+}
+
+/** Each side stretches up to MAX_STRETCH, so the pair can bridge about twice that. */
+export const beatMatchable = (gap: number) => gap <= Math.log(1 + 2 * MAX_STRETCH);
+
+/** Timeline seconds to play source [s0, s1] with the rate breakpoints (exact for linear ramps). */
+export function playTime(rate: [number, number][], s0: number, s1: number): number {
+  if (s1 <= s0) return 0;
+  if (!rate.length) return s1 - s0;
+  const at = (s: number) => {
+    if (s <= rate[0]![0]) return rate[0]![1];
+    for (let i = 1; i < rate.length; i++) {
+      const [x1, y1] = rate[i]!;
+      if (s <= x1) {
+        const [x0, y0] = rate[i - 1]!;
+        return x1 > x0 ? y0 + ((y1 - y0) * (s - x0)) / (x1 - x0) : y1;
+      }
+    }
+    return rate[rate.length - 1]![1];
+  };
+  const cuts = [s0, ...rate.map(([x]) => x).filter((x) => x > s0 && x < s1), s1];
+  let t = 0;
+  for (let i = 1; i < cuts.length; i++) {
+    const a = cuts[i - 1]!;
+    const b = cuts[i]!;
+    const ra = at(a);
+    const rb = at(b);
+    t += Math.abs(rb - ra) < 1e-9 ? (b - a) / ra : ((b - a) / (rb - ra)) * Math.log(rb / ra);
+  }
+  return t;
+}
+
+// ---------- Per-song preparation ----------
+
+interface Prep {
+  i: number;
+  song: RemixSong;
+  bpm: number;
+  bars: number[];
+  nBars: number;
+  /** Usable beat grid (beat-matched transitions possible). */
+  grid: boolean;
+  steady: boolean;
+  hook: Segment;
+  hookScore: number;
+  /** How much of the mix this song deserves (≈0.7..1.4). */
+  weight: number;
+  /** Loudness + tempo + hook energy, 0..1 within the set. */
+  intensity: number;
+  key: number;
+  minor: boolean;
+  keyConf: number;
+  gain: number;
+}
+
+function barStart(p: Prep, k: number): number {
+  if (k <= 0) return p.bars[0] ?? 0;
+  if (k < p.nBars) return p.bars[k]!;
+  const len = 240 / p.bpm;
+  return Math.min(p.song.rhythm.duration, p.bars[p.nBars - 1]! + (k - p.nBars + 1) * len);
+}
+
+const barsSeconds = (p: Prep, a: number, b: number) => barStart(p, b) - barStart(p, a);
+
+function lyricCover(p: Prep, s: Segment): number {
+  const spans = p.song.lyricChorus ?? [];
+  if (!spans.length) return 0;
+  const a = barStart(p, s.start);
+  const b = barStart(p, s.end);
+  let covered = 0;
+  for (const [x, y] of spans) covered += Math.max(0, Math.min(b, y) - Math.max(a, x));
+  return b > a ? clamp(covered / (b - a), 0, 1) : 0;
+}
+
+const vocalIn = (p: Prep, a: number, b: number) => {
+  const v = p.song.vocal;
+  if (!v?.length) return null;
+  return mean(v.slice(a, b));
+};
+
+function prepare(songs: RemixSong[]): Prep[] {
+  const loud = songs.map((s) => s.rhythm.loudness);
+  const target = [...loud].sort((a, b) => a - b)[Math.floor(loud.length / 2)]! - 1;
+  const maxPlays = Math.max(1, ...songs.map((s) => s.plays));
+  const preps = songs.map((song, i): Prep => {
+    const r = song.rhythm;
+    let bars = r.bars;
+    const grid = bars.length >= 8 && r.bpm > 40;
+    const bpm = grid ? r.bpm : 120;
+    if (!grid) {
+      // No usable grid (ambient, spoken): 2-second pseudo bars for placement only.
+      bars = Array.from({ length: Math.floor(r.duration / 2) }, (_, k) => k * 2);
+    }
+    const p: Prep = {
+      i,
+      song,
+      bpm,
+      bars,
+      nBars: bars.length,
+      grid,
+      steady: grid && r.steady,
+      hook: {
+        start: 0,
+        end: Math.min(bars.length, 8),
+        label: 'chorus',
+        energy: 0.5,
+        repeat: 0.5,
+        hook: 0.5,
+      },
+      hookScore: 0,
+      weight: 1,
+      intensity: 0.5,
+      key: r.key,
+      minor: r.minor,
+      keyConf: r.keyConfidence,
+      gain: Math.pow(10, clamp(target - r.loudness, -9, 9) / 20),
+    };
+    const segs = grid ? r.segments.filter((s) => s.end - s.start >= 4) : [];
+    let best: Segment | null = null;
+    let bestScore = -Infinity;
+    for (const s of segs) {
+      const v = vocalIn(p, s.start, s.end);
+      const score =
+        s.hook + 0.4 * lyricCover(p, s) + (v === null ? 0 : 0.15 * v) - (s.start < 4 ? 0.2 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
+      }
+    }
+    if (best) {
+      p.hook = best;
+      p.hookScore = clamp(bestScore, 0, 1.5);
+    } else {
+      const mid = Math.floor(bars.length / 2);
+      p.hook = { ...p.hook, start: Math.max(0, mid - 4), end: Math.min(bars.length, mid + 4) };
+    }
+    p.weight = clamp(
+      0.7 + 0.35 * (song.plays / maxPlays) + (song.favorite ? 0.2 : 0) + 0.25 * p.hookScore,
+      0.7,
+      1.4,
+    );
+    return p;
+  });
+  // Intensity: loudness, tempo and how hard the hook hits, relative to the set.
+  const norm = (xs: number[]) => {
+    const lo = Math.min(...xs);
+    const hi = Math.max(...xs);
+    return xs.map((x) => (hi - lo > 1e-6 ? (x - lo) / (hi - lo) : 0.5));
+  };
+  const l = norm(preps.map((p) => p.song.rhythm.loudness));
+  const t = norm(preps.map((p) => Math.log(p.bpm < 90 ? p.bpm * 2 : p.bpm)));
+  const h = norm(preps.map((p) => p.hook.energy));
+  preps.forEach((p, i) => (p.intensity = 0.4 * l[i]! + 0.3 * t[i]! + 0.3 * h[i]!));
+  return preps;
+}
+
+// ---------- Ordering ----------
+
+function keyFit(a: Prep, b: Prep, shiftA = 0): { shift: number; dist: number } {
+  if (a.keyConf < 0.15 || b.keyConf < 0.15) return { shift: 0, dist: 1 };
+  const plain = keyDistance((a.key + shiftA + 12) % 12, a.minor, b.key, b.minor);
+  // Moving a key changes how the singer sounds: only when they clash and the key is a sure read.
+  if (plain <= 1 || b.keyConf < 0.3) return { shift: 0, dist: plain };
+  let best = { shift: 0, dist: plain, cost: plain };
+  for (let s = -MAX_SHIFT; s <= MAX_SHIFT; s++) {
+    const dist = keyDistance((a.key + shiftA + 12) % 12, a.minor, (b.key + s + 12) % 12, b.minor);
+    const cost = dist + 0.6 * Math.abs(s);
+    if (cost < best.cost) best = { shift: s, dist, cost };
+  }
+  return { shift: best.shift, dist: best.dist };
+}
+
+function similarity(a: Prep, b: Prep): number | null {
+  const x = a.song.embedding;
+  const y = b.song.embedding;
+  if (!x || !y || x.length !== y.length) return null;
+  let ab = 0;
+  let aa = 0;
+  let bb = 0;
+  for (let i = 0; i < x.length; i++) {
+    ab += x[i]! * y[i]!;
+    aa += x[i]! * x[i]!;
+    bb += y[i]! * y[i]!;
+  }
+  return aa && bb ? ab / Math.sqrt(aa * bb) : null;
+}
+
+function pairCost(a: Prep, b: Prep): number {
+  const { gap } = tempoMatch(a.bpm, b.bpm);
+  const tempo =
+    a.grid && b.grid ? (beatMatchable(gap) ? gap / Math.log(1 + 2 * MAX_STRETCH) : 2 + gap) : 1;
+  const key = keyFit(a, b).dist * 0.35;
+  const energy = Math.abs(a.intensity - b.intensity) * 0.5;
+  const sim = similarity(a, b);
+  return tempo + key + energy + (sim === null ? 0.3 : (1 - sim) * 0.6);
+}
+
+/** Energy arc: warm up, peak around three quarters in, ease off at the end. */
+export const arc = (pos: number) =>
+  pos < 0.75 ? 0.3 + 0.7 * (pos / 0.75) : 1 - 0.4 * ((pos - 0.75) / 0.25);
+
+export function orderSongs(preps: Prep[], random: () => number): number[] {
+  const n = preps.length;
+  if (n <= 2)
+    return preps.map((p) => p.i).sort((a, b) => preps[a]!.intensity - preps[b]!.intensity);
+  // A little seeded noise so "Remix again" explores other good orders.
+  const cost = preps.map((a) =>
+    preps.map((b) => (a === b ? 0 : pairCost(a, b) * (0.92 + 0.16 * random()))),
+  );
+  const total = (o: number[]) => {
+    let c = 0;
+    for (let k = 0; k < n; k++) {
+      if (k) c += cost[o[k - 1]!]![o[k]!]!;
+      c += 1.2 * Math.abs(preps[o[k]!]!.intensity - arc(k / (n - 1)));
+    }
+    return c;
+  };
+  let best: number[] = [];
+  let bestCost = Infinity;
+  for (let start = 0; start < n; start++) {
+    const order = [start];
+    const left = new Set(preps.map((p) => p.i).filter((i) => i !== start));
+    while (left.size) {
+      const last = order[order.length - 1]!;
+      const pos = order.length / (n - 1);
+      let pick = -1;
+      let pc = Infinity;
+      for (const j of left) {
+        const c = cost[last]![j]! + 1.2 * Math.abs(preps[j]!.intensity - arc(pos));
+        if (c < pc) {
+          pc = c;
+          pick = j;
+        }
+      }
+      order.push(pick);
+      left.delete(pick);
+    }
+    const c = total(order);
+    if (c < bestCost) {
+      bestCost = c;
+      best = order;
+    }
+  }
+  // 2-opt / swap refinement.
+  for (let iter = 0, stale = 0; iter < 4000 && stale < 600; iter++) {
+    const i = Math.floor(random() * n);
+    const j = Math.floor(random() * n);
+    if (i === j) continue;
+    const cand = best.slice();
+    if (random() < 0.5) {
+      const [a, b] = i < j ? [i, j] : [j, i];
+      cand.splice(a, b - a + 1, ...cand.slice(a, b + 1).reverse());
+    } else {
+      [cand[i], cand[j]] = [cand[j]!, cand[i]!];
+    }
+    const c = total(cand);
+    if (c < bestCost - 1e-9) {
+      best = cand;
+      bestCost = c;
+      stale = 0;
+    } else stale++;
+  }
+  return best;
+}
+
+// ---------- Transitions ----------
+
+interface Transition {
+  kind: TransitionKind;
+  /** Beat ratio (B beat = k A beats); 1 when not beat-matched. */
+  k: number;
+  /** Overlap length in A's bars and in B's bars. */
+  barsA: number;
+  barsB: number;
+  /** Mix tempo during the overlap relative to each song's own tempo. */
+  rateA: number;
+  rateB: number;
+  riser: boolean;
+}
+
+function chooseTransition(
+  a: Prep,
+  b: Prep,
+  keyDist: number,
+  recent: TransitionKind[],
+  random: () => number,
+): Transition {
+  const base: Transition = {
+    kind: 'echo',
+    k: 1,
+    barsA: 0,
+    barsB: 0,
+    rateA: 1,
+    rateB: 1,
+    riser: false,
+  };
+  const riser = b.hook.energy - a.hook.energy > 0.25 || (b.intensity > 0.75 && random() < 0.5);
+  if (!a.grid || !b.grid) return { ...base, kind: 'fade', riser: false };
+  const { k, gap } = tempoMatch(a.bpm, b.bpm);
+  if (!beatMatchable(gap)) return { ...base, riser };
+  const mid = Math.sqrt(a.bpm * b.bpm * k);
+  const rateA = mid / a.bpm;
+  const rateB = mid / (b.bpm * k);
+  const both = a.steady && b.steady;
+  const stems = !!a.song.stems && !!b.song.stems;
+  const used = (t: TransitionKind) => recent.slice(-2).includes(t);
+  const pick = (kind: TransitionKind, barsA: number, maxSec: number): Transition => {
+    // Long blends only where bars are short; keep whole bars on both sides (B's bar = k of A's).
+    const barSec = 240 / a.bpm;
+    let bA = barsA;
+    while (bA > 4 && bA * barSec > maxSec) bA /= 2;
+    while (bA > 2 && (bA / k) % 1 !== 0) bA -= 1;
+    return {
+      kind,
+      k,
+      barsA: bA,
+      barsB: Math.max(1, Math.round(bA / k)),
+      rateA,
+      rateB,
+      riser: riser && kind !== 'blend',
+    };
+  };
+  if (stems && keyDist <= 1) {
+    if (!used('mashup') && random() < 0.75) return pick('mashup', 8, 20);
+    if (!used('acapella') && random() < 0.6) return pick('acapella', 8, 20);
+  }
+  if (
+    keyDist <= 1 &&
+    !(used('blend') && recent.slice(-2).every((t) => t === 'blend') && random() < 0.5)
+  )
+    return pick('blend', both ? 16 : 8, 24);
+  if (keyDist <= 2) return pick('filter', both ? 8 : 4, 16);
+  return random() < 0.5 ? pick('filter', 4, 12) : { ...base, riser };
+}
+
+// ---------- Windows (which part of each song plays) ----------
+
+interface Window {
+  in: number;
+  out: number;
+  /** Bars at the start overlapping the previous song, and at the end overlapping the next. */
+  entry: number;
+  exit: number;
+  /** For acapella entries the hook starts at `in`. */
+}
+
+function budgetSeconds(n: number, p: Prep): number {
+  const base = n <= 2 ? 110 : n === 3 ? 85 : n <= 6 ? 62 : n <= 12 ? 46 : 34;
+  return base * p.weight;
+}
+
+function chooseWindow(
+  p: Prep,
+  entry: number,
+  exit: number,
+  entryKind: TransitionKind | 'start',
+  budget: number,
+): Window {
+  const { start: hs, end: he } = p.hook;
+  let lo: number;
+  if (entryKind === 'acapella') lo = hs;
+  else if (entryKind === 'echo' || entryKind === 'fade' || entryKind === 'start') lo = hs;
+  else lo = Math.max(0, hs - entry);
+  let hi = Math.min(p.nBars, he + exit);
+  // Grow toward the budget: earlier (the build into the hook) or later (more of the song),
+  // whichever adds the more energetic, hook-like music. Acapella entries can't start earlier.
+  const added = (a: number, b: number) => {
+    const e = mean(p.song.rhythm.energy.slice(a, b));
+    const chorus = p.song.rhythm.segments.some(
+      (s) => s.label === 'chorus' && s.start < b && s.end > a,
+    )
+      ? 0.3
+      : 0;
+    return e + chorus;
+  };
+  for (let guard = 0; guard < 16; guard++) {
+    const have = barsSeconds(p, lo, hi);
+    if (have >= budget) break;
+    const step = 8;
+    const canBefore = entryKind !== 'acapella' && lo > 0;
+    const canAfter = hi < p.nBars;
+    if (!canBefore && !canAfter) break;
+    const before = canBefore
+      ? added(Math.max(0, lo - step), lo) + (entryKind === 'start' ? 0.2 : 0)
+      : -1;
+    const after = canAfter ? added(hi, Math.min(p.nBars, hi + step)) : -1;
+    const next =
+      before >= after
+        ? { lo: Math.max(0, lo - step), hi }
+        : { lo, hi: Math.min(p.nBars, hi + step) };
+    if (barsSeconds(p, next.lo, next.hi) > budget * 1.35 && have >= budget * 0.6) break;
+    lo = next.lo;
+    hi = next.hi;
+  }
+  // A short intro before the chosen start is worth playing when the mix starts here.
+  if (entryKind === 'start' && lo > 0 && lo <= 4) lo = 0;
+  // Entry and exit zones must not overlap.
+  const room = hi - lo;
+  let en =
+    entryKind === 'acapella'
+      ? entry
+      : entryKind === 'echo' || entryKind === 'fade' || entryKind === 'start'
+        ? 0
+        : entry;
+  let ex = exit;
+  while (en + ex > room && (en > 2 || ex > 2)) {
+    if (ex >= en) ex = Math.max(2, ex - 2);
+    else en = Math.max(2, en - 2);
+  }
+  return { in: lo, out: hi, entry: en, exit: ex };
+}
+
+// ---------- Plan ----------
+
+interface Placed {
+  p: Prep;
+  w: Window;
+  shift: number;
+  /** Rate breakpoints by source time. */
+  rate: [number, number][];
+  /** Timeline time of source position `barStart(w.in)`. */
+  anchor: number;
+}
+
+const OPEN_HP = 20;
+const OPEN_LP = 20000;
+const BASS_CUT = -30;
+
+function emptyClip(pl: Placed, part: Part, from: number, to: number): Clip {
+  const path =
+    part === 'mix'
+      ? pl.p.song.path
+      : part === 'vocals'
+        ? pl.p.song.stems!.vocals
+        : pl.p.song.stems!.instrumental;
+  return {
+    song: pl.p.i,
+    part,
+    path,
+    from: r3(from),
+    to: r3(to),
+    at: r3(timeAt(pl, from)),
+    rate: pl.rate,
+    semitones: pl.shift,
+    gain: r3(pl.p.gain),
+    vol: [],
+    hp: [],
+    lp: [],
+    bass: [],
+    echo: [],
+    echoDelay: 0.375,
+  };
+}
+
+/** Timeline time of a source position of a placed song. */
+function timeAt(pl: Placed, s: number): number {
+  const s0 = barStart(pl.p, pl.w.in);
+  return s >= s0 ? pl.anchor + playTime(pl.rate, s0, s) : pl.anchor - playTime(pl.rate, s, s0);
+}
+
+function rateCurve(p: Prep, w: Window, rIn: number, rOut: number): [number, number][] {
+  const s = (k: number) => barStart(p, k);
+  const a = w.in;
+  const b = w.in + w.entry;
+  const c = w.out - w.exit;
+  const d = w.out;
+  if (Math.abs(rIn - 1) < 1e-6 && Math.abs(rOut - 1) < 1e-6) return [[r3(s(a)), 1]];
+  const ramp = 4;
+  const pts: [number, number][] = [
+    [s(a), rIn],
+    [s(b), rIn],
+  ];
+  if (c - b >= 2 * ramp) {
+    pts.push([s(b + ramp), 1], [s(c - ramp), 1]);
+  }
+  pts.push([s(c), rOut], [s(d), rOut]);
+  return pts.map(([x, y]) => [r3(x), Math.round(y * 10000) / 10000]);
+}
+
+export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
+  if (!songs.length) throw new Error('No songs to remix');
+  const random = rng(opts.seed);
+  const preps = prepare(songs);
+  const order =
+    opts.kind === 'evolution' || opts.keepOrder ? preps.map((p) => p.i) : orderSongs(preps, random);
+  const seq = order.map((i) => preps[i]!);
+  const n = seq.length;
+
+  // Keys and transitions along the order.
+  const shifts: number[] = [0];
+  const transitions: Transition[] = [];
+  const kinds: TransitionKind[] = [];
+  for (let i = 1; i < n; i++) {
+    const a = seq[i - 1]!;
+    const b = seq[i]!;
+    const fit = keyFit(a, b, shifts[i - 1]!);
+    const t = chooseTransition(a, b, fit.dist, kinds, random);
+    // Only shift keys where the songs actually overlap.
+    shifts.push(t.barsA > 0 && t.kind !== 'fade' ? fit.shift : 0);
+    transitions.push(t);
+    kinds.push(t.kind);
+  }
+
+  // Windows and rates.
+  const placed: Placed[] = seq.map((p, i) => {
+    const tin = transitions[i - 1];
+    const tout = transitions[i];
+    const entryKind = tin ? tin.kind : 'start';
+    const w = chooseWindow(
+      p,
+      tin?.barsB ?? 0,
+      tout ? tout.barsA : Math.min(8, p.nBars),
+      entryKind,
+      budgetSeconds(n, p),
+    );
+    const rIn = tin && tin.barsB > 0 ? tin.rateB : 1;
+    const rOut = tout && tout.barsA > 0 ? tout.rateA : 1;
+    return { p, w, shift: shifts[i]!, rate: rateCurve(p, w, rIn, rOut), anchor: 0 };
+  });
+
+  // Timeline anchors.
+  for (let i = 1; i < n; i++) {
+    const A = placed[i - 1]!;
+    const B = placed[i]!;
+    const t = transitions[i - 1]!;
+    const exitStart = barStart(A.p, A.w.out - A.w.exit);
+    const end = barStart(A.p, A.w.out);
+    if (t.kind === 'echo') B.anchor = timeAt(A, end);
+    else if (t.kind === 'fade')
+      B.anchor = timeAt(A, end) - Math.min(4, timeAt(A, end) - timeAt(A, exitStart));
+    else B.anchor = timeAt(A, exitStart);
+  }
+
+  const clips: Clip[] = [];
+  const fx: Fx[] = [];
+  const chapters: Chapter[] = [];
+  const beatT = (pl: Placed, s: number) => 60 / pl.p.bpm / Math.max(0.5, rateAtSource(pl.rate, s));
+
+  placed.forEach((pl, i) => {
+    const { p, w } = pl;
+    const tin = transitions[i - 1];
+    const tout = transitions[i];
+    const sIn = barStart(p, w.in);
+    const sEntryEnd = barStart(p, w.in + w.entry);
+    const sExit = barStart(p, w.out - w.exit);
+    const sOut = barStart(p, w.out);
+    const tIn = timeAt(pl, sIn);
+    const tEntryEnd = timeAt(pl, sEntryEnd);
+    const tExit = timeAt(pl, sExit);
+    const tOut = timeAt(pl, sOut);
+    const beat = beatT(pl, sExit);
+
+    // The main (full mix) clip, possibly shortened by part-based transitions.
+    let mixFrom = sIn;
+    let mixTo = sOut;
+    if (tin?.kind === 'mashup') mixFrom = sEntryEnd; // its instrumental plays first
+    if (tin?.kind === 'acapella') mixFrom = sEntryEnd; // its vocals play first
+    if (tout?.kind === 'mashup') mixTo = sExit; // its vocals carry on alone
+    if (tout?.kind === 'acapella') mixTo = sExit; // its instrumental carries on
+    const main = emptyClip(
+      pl,
+      'mix',
+      mixFrom,
+      Math.min(
+        p.song.rhythm.duration,
+        mixTo + (tout?.kind === 'mashup' || tout?.kind === 'acapella' ? beat / 4 : 0),
+      ),
+    );
+    const tMainStart = timeAt(pl, mixFrom);
+    const tMainEnd = timeAt(pl, mixTo);
+
+    // ----- Entry -----
+    if (!tin) {
+      main.vol =
+        sIn > 1
+          ? [
+              [r3(tIn), 0],
+              [r3(tIn + Math.min(beat, 0.6)), 1],
+            ]
+          : [[0, 1]];
+    } else if (tin.kind === 'blend') {
+      const mid = timeAt(pl, barStart(p, w.in + Math.floor(w.entry / 2)));
+      main.vol = [
+        [r3(tIn), 0],
+        [r3(tIn + (tEntryEnd - tIn) * 0.3), 0.85],
+        [r3(mid), 1],
+      ];
+      main.bass = [
+        [r3(mid - 0.02), BASS_CUT],
+        [r3(mid), 0],
+      ];
+    } else if (tin.kind === 'filter') {
+      main.vol = [
+        [r3(tIn), 0],
+        [r3(tIn + (tEntryEnd - tIn) * 0.25), 1],
+      ];
+      main.lp = [
+        [r3(tIn), 350],
+        [r3(tEntryEnd), OPEN_LP],
+      ];
+      main.bass = [
+        [r3(tEntryEnd - 0.02), BASS_CUT],
+        [r3(tEntryEnd), 0],
+      ];
+    } else if (tin.kind === 'echo') {
+      main.vol = [[r3(tIn), 1]];
+    } else if (tin.kind === 'fade') {
+      const t0 = tIn;
+      main.vol = [
+        [r3(t0), 0],
+        [r3(t0 + 4), 1],
+      ];
+    } else if (tin.kind === 'mashup') {
+      // Its instrumental comes in under the previous song's vocals, then the full song takes over.
+      const inst = emptyClip(
+        pl,
+        'instrumental',
+        sIn,
+        Math.min(p.song.rhythm.duration, sEntryEnd + 0.03),
+      );
+      inst.vol = [
+        [r3(tIn), 0],
+        [r3(tIn + beatT(pl, sIn)), 1],
+        [r3(tEntryEnd), 1],
+        [r3(tEntryEnd + 0.03), 0],
+      ];
+      inst.hp = [
+        [r3(tIn), 300],
+        [r3(tIn + (tEntryEnd - tIn) * 0.25), OPEN_HP],
+      ];
+      clips.push(inst);
+      main.vol = [
+        [r3(tMainStart), 0],
+        [r3(tMainStart + 0.03), 1],
+      ];
+    } else if (tin.kind === 'acapella') {
+      // Its vocals ride over the previous song's beat, then its own music drops in.
+      const voc = emptyClip(pl, 'vocals', sIn, Math.min(p.song.rhythm.duration, sEntryEnd + 0.03));
+      voc.vol = [
+        [r3(tIn), 0],
+        [r3(tIn + 0.05), 1],
+        [r3(tEntryEnd), 1],
+        [r3(tEntryEnd + 0.03), 0],
+      ];
+      voc.hp = [[r3(tIn), 120]];
+      clips.push(voc);
+      main.vol = [
+        [r3(tMainStart), 0],
+        [r3(tMainStart + 0.03), 1],
+      ];
+      if (tin.riser) fx.push({ type: 'impact', at: r3(tMainStart), length: 1.5, gain: 0.5 });
+    }
+
+    // ----- Exit -----
+    const vol = main.vol;
+    if (!tout) {
+      // Finale: ride out the last phrase and echo away.
+      const fadeFrom = timeAt(pl, barStart(p, Math.max(w.in, w.out - 2)));
+      vol.push([r3(fadeFrom), 1], [r3(tOut), 0]);
+      main.echo = [
+        [r3(fadeFrom), 0],
+        [r3(tOut), 0.6],
+      ];
+      main.hp = [...main.hp, [r3(fadeFrom), OPEN_HP], [r3(tOut), 600]];
+      main.echoDelay = r3(clamp(0.75 * beat, 0.12, 0.9));
+    } else if (tout.kind === 'blend') {
+      const mid = timeAt(pl, barStart(p, w.out - w.exit + Math.floor(w.exit / 2)));
+      main.bass = [...main.bass, [r3(mid - 0.02), 0], [r3(mid), BASS_CUT]];
+      vol.push([r3(mid), 1], [r3(tOut - (tOut - tExit) * 0.2), 0.75], [r3(tOut), 0]);
+      main.hp = [...main.hp, [r3(mid), OPEN_HP], [r3(tOut), 500]];
+    } else if (tout.kind === 'filter') {
+      vol.push([r3(tOut - beat * 4), 1], [r3(tOut), 0]);
+      main.hp = [...main.hp, [r3(tExit), OPEN_HP], [r3(tOut), 2500]];
+      main.echo = [
+        [r3(tOut - beat * 4), 0],
+        [r3(tOut), 0.45],
+      ];
+      main.echoDelay = r3(clamp(0.75 * beat, 0.12, 0.9));
+    } else if (tout.kind === 'echo') {
+      // Throw the last beats into the echo and cut: the next song drops on the downbeat.
+      const throwAt = tOut - beat * 2;
+      vol.push([r3(throwAt), 1], [r3(tOut - 0.01), 1], [r3(tOut + 0.03), 0]);
+      main.echo = [
+        [r3(throwAt), 0],
+        [r3(tOut), 0.85],
+      ];
+      main.hp = [...main.hp, [r3(throwAt), OPEN_HP], [r3(tOut + 2), 1200]];
+      main.echoDelay = r3(clamp(0.75 * beat, 0.12, 0.9));
+      main.to = r3(Math.min(p.song.rhythm.duration, sOut + 0.05));
+    } else if (tout.kind === 'fade') {
+      vol.push([r3(tOut - 4), 1], [r3(tOut), 0]);
+    } else if (tout.kind === 'mashup') {
+      // Music drops away under its own vocals, which carry on over the next song's beat.
+      vol.push([r3(tMainEnd - 0.01), 1], [r3(tMainEnd + beat / 4), 0]);
+      main.bass = [...main.bass, [r3(tMainEnd - beat * 4), 0], [r3(tMainEnd), BASS_CUT]];
+      const voc = emptyClip(
+        pl,
+        'vocals',
+        sExit - beat / 4,
+        Math.min(p.song.rhythm.duration, sOut + beat),
+      );
+      voc.vol = [
+        [r3(tExit - beat / 4), 0],
+        [r3(tExit), 1],
+        [r3(tOut - beat / 2), 1],
+        [r3(tOut + beat), 0],
+      ];
+      voc.hp = [[r3(tExit), 150]];
+      voc.echo = [
+        [r3(tOut - beat), 0],
+        [r3(tOut), 0.6],
+      ];
+      voc.echoDelay = r3(clamp(0.75 * beat, 0.12, 0.9));
+      clips.push(voc);
+    } else if (tout.kind === 'acapella') {
+      // Its vocals drop out; its beat carries on under the next song's vocals.
+      vol.push([r3(tMainEnd - 0.01), 1], [r3(tMainEnd + beat / 4), 0]);
+      const inst = emptyClip(
+        pl,
+        'instrumental',
+        sExit - beat / 4,
+        Math.min(p.song.rhythm.duration, sOut + beat / 2),
+      );
+      inst.vol = [
+        [r3(tExit - beat / 4), 0],
+        [r3(tExit), 1],
+        [r3(tOut - beat), 1],
+        [r3(tOut + beat / 2), 0],
+      ];
+      inst.hp = [
+        [r3(tOut - beat * 2), OPEN_HP],
+        [r3(tOut), 400],
+      ];
+      clips.push(inst);
+    }
+    main.vol = sortLane(vol);
+    main.hp = sortLane(main.hp);
+    main.bass = sortLane(main.bass);
+    clips.push(main);
+
+    // Riser into the next song's hook.
+    if (tout?.riser) {
+      const next = placed[i + 1]!;
+      const hookAt = timeAt(next, barStart(next.p, next.p.hook.start));
+      const len = clamp(4 * 4 * beat, 3, 9);
+      fx.push({ type: 'riser', at: r3(hookAt - len), length: r3(len), gain: 0.45 });
+      if (tout.kind !== 'acapella')
+        fx.push({ type: 'impact', at: r3(hookAt), length: 1.5, gain: 0.5 });
+    }
+
+    chapters.push({
+      song: p.i,
+      trackId: p.song.id,
+      title: p.song.title,
+      artist: p.song.artist,
+      caption: p.song.caption,
+      at: r3(Math.max(0, tin && tin.barsA > 0 ? (tIn + tEntryEnd) / 2 : tIn)),
+      transition: tin?.kind ?? 'start',
+    });
+  });
+
+  // Shift everything so the mix starts at 0.
+  const t0 = Math.min(...clips.map((c) => c.at), ...fx.map((f) => f.at));
+  if (Math.abs(t0) > 1e-6) {
+    const sh = (l: Lane): Lane => l.map(([t, v]) => [r3(t - t0), v]);
+    for (const c of clips) {
+      c.at = r3(c.at - t0);
+      c.vol = sh(c.vol);
+      c.hp = sh(c.hp);
+      c.lp = sh(c.lp);
+      c.bass = sh(c.bass);
+      c.echo = sh(c.echo);
+    }
+    for (const f of fx) f.at = r3(f.at - t0);
+    for (const c of chapters) c.at = r3(Math.max(0, c.at - t0));
+  }
+  const ends = clips.map(
+    (c) => c.at + playTime(c.rate, c.from, c.to) + (c.echo.some(([, v]) => v > 0) ? 3 : 0),
+  );
+  return {
+    version: PLAN_VERSION,
+    kind: opts.kind,
+    seed: opts.seed,
+    duration: r3(Math.max(...ends, ...fx.map((f) => f.at + f.length))),
+    order: seq.map((p) => p.song.id),
+    clips: clips.sort((a, b) => a.at - b.at),
+    fx: fx.sort((a, b) => a.at - b.at),
+    chapters,
+  };
+}
+
+const sortLane = (l: Lane): Lane => [...l].sort((a, b) => a[0] - b[0]);
+
+function rateAtSource(rate: [number, number][], s: number): number {
+  if (!rate.length) return 1;
+  if (s <= rate[0]![0]) return rate[0]![1];
+  for (let i = 1; i < rate.length; i++) {
+    const [x1, y1] = rate[i]!;
+    if (s <= x1) {
+      const [x0, y0] = rate[i - 1]!;
+      return x1 > x0 ? y0 + ((y1 - y0) * (s - x0)) / (x1 - x0) : y1;
+    }
+  }
+  return rate[rate.length - 1]![1];
+}
+
+/** The chapter playing at a position of the remix. */
+export function chapterAt(chapters: Chapter[], position: number): Chapter | null {
+  let cur: Chapter | null = null;
+  for (const c of chapters) if (c.at <= position + 0.25) cur = c;
+  return cur ?? chapters[0] ?? null;
+}

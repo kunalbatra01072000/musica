@@ -19,7 +19,16 @@ declare class MusicaMediaModule extends NativeModule<Events> {
     format: 'f32' | 'wav',
   ): Promise<number>;
   lanAddress(): string | null;
-  startServer(port: number, dir: string, page: string): Promise<{ ip?: string | null; port: number }>;
+  /**
+   * Remix analysis features of a 16 kHz mono f32 file (see Features.kt / analyze.ts
+   * parseFeatures) written to `outPath`. Missing in builds made before remixes.
+   */
+  remixFeatures?(pcmPath: string, outPath: string): Promise<number>;
+  startServer(
+    port: number,
+    dir: string,
+    page: string,
+  ): Promise<{ ip?: string | null; port: number }>;
   stopServer(): void;
   setKeepAwake(on: boolean): void;
   /** iOS only: the pending Siri command (and clears it), or null. */

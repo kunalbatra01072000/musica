@@ -34,6 +34,7 @@ export interface StudioRoute {
 
 type Events = {
   onSeparateProgress(e: { progress: number }): void;
+  onRemixProgress(e: { progress: number }): void;
   onTick(e: StudioTick): void;
   /** The song reached its end. */
   onEnded(): void;
@@ -92,6 +93,15 @@ declare class MusicaStudioModule extends NativeModule<Events> {
   requestNotifications(): Promise<boolean>;
   /** Shows a local notification now. */
   notify(title: string, body: string): void;
+
+  /**
+   * Renders a remix plan (src/remix/plan.ts, with absolute file URIs) to an .m4a. Progress arrives
+   * as onRemixProgress events. Missing in builds made before remixes.
+   */
+  renderMix?(planJson: string, outPath: string): Promise<{ path: string; duration: number }>;
+  cancelRemix?(): void;
+  /** A square JPEG cover from up to four artworks. */
+  collage?(paths: string[], outPath: string): Promise<string>;
 }
 
 /** modules/musica-studio. Null in Jest and in builds without it. */

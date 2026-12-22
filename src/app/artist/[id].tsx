@@ -4,12 +4,14 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { openDb } from '@/db/client';
 import { artistAlbums, artistTracks, getArtist, setArtistArtwork } from '@/db/repos/library';
+import { artistSongsByYear, latestEvolution, undatedArtistSongs } from '@/db/repos/remix';
 import { useQuery } from '@/hooks/useQuery';
 import type { Palette } from '@/lib/color';
 import { gcArtwork } from '@/lib/maintenance';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import { shufflePlay, startRadio } from '@/radio/start';
+import { pickEras } from '@/remix/select';
 import { bumpLibrary } from '@/store/library';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
@@ -45,6 +47,21 @@ export default function ArtistScreen() {
   const { data: artist, loading } = useQuery((db) => getArtist(db, artistId), [artistId]);
   const { data: tracks } = useQuery((db) => artistTracks(db, artistId), [artistId]);
   const { data: albums } = useQuery((db) => artistAlbums(db, artistId), [artistId]);
+  const { data: evolution } = useQuery(
+    async (db) => {
+      const [songs, remix, undated] = await Promise.all([
+        artistSongsByYear(db, artistId),
+        latestEvolution(db, artistId),
+        undatedArtistSongs(db, artistId),
+      ]);
+      return {
+        eras: pickEras(songs).length,
+        undated: undated.length,
+        remixTrackId: remix?.trackId ?? null,
+      };
+    },
+    [artistId],
+  );
 
   if (!loading && !artist)
     return <EmptyState icon="person-outline" title="Artist not found" style={{ flex: 1 }} />;
@@ -113,6 +130,24 @@ export default function ArtistScreen() {
               kind="ghost"
               onPress={() =>
                 void startRadio({ title: name, seedTracks: all.slice(0, 12), artistId, lead: 1 })
+              }
+            />
+          )}
+          {!!evolution && (evolution.eras >= 2 || (evolution.undated > 0 && all.length >= 3)) && (
+            <Button
+              title={
+                evolution.remixTrackId
+                  ? 'Evolution remix'
+                  : evolution.eras >= 2
+                    ? `Evolution remix · ${evolution.eras} eras`
+                    : 'Evolution remix · find years'
+              }
+              icon="color-wand-outline"
+              kind="ghost"
+              onPress={() =>
+                evolution.remixTrackId
+                  ? router.push(`/remix/${evolution.remixTrackId}`)
+                  : router.push({ pathname: '/remix/new', params: { artist: String(artistId) } })
               }
             />
           )}

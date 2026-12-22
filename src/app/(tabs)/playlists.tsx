@@ -5,6 +5,7 @@ import { View } from 'react-native';
 import { listPlaylists, type PlaylistSummary } from '@/db/repos/playlists';
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
+import { remixAvailable } from '@/remix/job';
 import { useStudio } from '@/studio/model';
 import { space } from '@/theme/tokens';
 import { ListRow } from '@/ui/items';
@@ -105,7 +106,21 @@ export default function Playlists() {
       ) : (
         <FlashList
           data={data ?? []}
-          ListHeaderComponent={studio ? <RecordingsRow /> : null}
+          ListHeaderComponent={
+            <>
+              {remixAvailable() && (
+                <ListRow
+                  title="Remixes"
+                  subtitle="Pick songs and musica mixes them into one"
+                  left={
+                    <Mosaic covers={[]} size={52} seed="Remixes" icon="color-wand" colors={['#7F5AF0', '#2CB67D']} rounded={10} />
+                  }
+                  onPress={() => router.push('/remix/new')}
+                />
+              )}
+              {studio ? <RecordingsRow /> : null}
+            </>
+          }
           keyExtractor={(p) => String(p.id)}
           contentContainerStyle={{ paddingBottom: pad, paddingTop: space.xs }}
           renderItem={({ item }) => (

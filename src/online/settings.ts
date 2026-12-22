@@ -22,10 +22,15 @@ export async function setOnline(enabled: boolean): Promise<void> {
   await setSetting(await openDb(), 'online.enabled', enabled);
 }
 
-export const USER_AGENT = 'musica/2.0 (personal offline music player; https://github.com/kunalbatra01072000/musica)';
+export const USER_AGENT =
+  'musica/2.0 (personal offline music player; https://github.com/kunalbatra01072000/musica)';
 
 /** fetch with a timeout and the app's User-Agent; throws on HTTP errors except 404 (→ null). */
-export async function getJson<T>(url: string, timeoutMs = 12_000, fetchImpl: typeof fetch = fetch): Promise<T | null> {
+export async function getJson<T>(
+  url: string,
+  timeoutMs = 12_000,
+  fetchImpl: typeof fetch = fetch,
+): Promise<T | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -42,3 +47,12 @@ export async function getJson<T>(url: string, timeoutMs = 12_000, fetchImpl: typ
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let lastMb = 0;
+
+/** MusicBrainz asks for at most one request per second (shared by every lookup). */
+export async function musicBrainzTurn(): Promise<void> {
+  const wait = lastMb + 1100 - Date.now();
+  lastMb = Math.max(Date.now(), lastMb + 1100);
+  if (wait > 0) await sleep(wait);
+}

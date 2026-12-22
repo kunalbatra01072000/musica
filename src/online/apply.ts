@@ -17,7 +17,10 @@ export async function applyArtwork(albumId: number, c: ArtCandidate): Promise<vo
   const dest = new File(stagingDir(), `${uuid()}.img`);
   dest.parentDirectory.create({ idempotent: true, intermediates: true });
   try {
-    await File.downloadFileAsync(c.url, dest, { headers: { 'User-Agent': USER_AGENT }, idempotent: true });
+    await File.downloadFileAsync(c.url, dest, {
+      headers: { 'User-Agent': USER_AGENT },
+      idempotent: true,
+    });
     const art = await storeArtwork({ uri: dest.uri });
     const db = await openDb();
     await setAlbumArtwork(db, albumId, art.path, art.palette);
@@ -38,7 +41,7 @@ export async function ensureOnline(): Promise<boolean> {
     confirm({
       title: 'Look this up online?',
       message:
-        'Internet lookups are off. Turn them on to find album covers (iTunes, MusicBrainz). Only album and artist names are sent, never your music. You can turn this off in Settings.',
+        'Internet lookups are off. Turn them on to find album covers and release years (iTunes, MusicBrainz). Only song, album and artist names are sent, never your music. You can turn this off in Settings.',
       confirm: 'Turn on',
       onConfirm: () => void setOnline(true).then(() => resolve(true)),
     }),
@@ -87,7 +90,12 @@ export async function runBulk<T>(
         // one failure shouldn't stop the batch
       }
       done++;
-      useToast.getState().update(id, { progress: done / items.length, message: `${label} · ${done}/${items.length}` });
+      useToast
+        .getState()
+        .update(id, {
+          progress: done / items.length,
+          message: `${label} · ${done}/${items.length}`,
+        });
       if (done % 5 === 0) bumpLibrary();
       if (opts.delayMs) await sleep(opts.delayMs);
     }

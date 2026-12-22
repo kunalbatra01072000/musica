@@ -52,7 +52,9 @@ export async function tracksWithoutLyrics(db: Db): Promise<number[]> {
 
 // ---------- Background lyrics generation ----------
 
+// Remixes get their lyrics from their songs' lyrics, not by listening.
 const AUTO_WHERE = `t.id NOT IN (SELECT DISTINCT track_id FROM lyrics)
+  AND t.id NOT IN (SELECT track_id FROM remixes)
   AND COALESCE(t.long_form, CASE WHEN t.duration >= ? THEN 1 ELSE 0 END) = 0`;
 
 /**

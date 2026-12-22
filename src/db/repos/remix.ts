@@ -1,0 +1,229 @@
+import type { Rhythm } from '../../remix/analyze';
+import type { RemixPlan } from '../../remix/plan';
+import type { Db } from '../types';
+import { TRACK_SELECT, type TrackRow } from './library';
+
+export type RemixKind = 'mix' | 'evolution' | 'album';
+
+export interface Remix {
+  id: number;
+  trackId: number;
+  kind: RemixKind;
+  artistId: number | null;
+  albumId: number | null;
+  sources: number[];
+  keepOrder: boolean;
+  plan: RemixPlan;
+  seed: number;
+  createdAt: number;
+}
+
+interface RemixDbRow {
+  id: number;
+  track_id: number;
+  kind: RemixKind;
+  artist_id: number | null;
+  album_id: number | null;
+  sources: string;
+  keep_order: number;
+  plan: string;
+  seed: number;
+  created_at: number;
+}
+
+const toRemix = (r: RemixDbRow): Remix => ({
+  id: r.id,
+  trackId: r.track_id,
+  kind: r.kind,
+  artistId: r.artist_id,
+  albumId: r.album_id,
+  sources: JSON.parse(r.sources) as number[],
+  keepOrder: !!r.keep_order,
+  plan: JSON.parse(r.plan) as RemixPlan,
+  seed: r.seed,
+  createdAt: r.created_at,
+});
+
+export async function getRhythm(db: Db, trackId: number, version: number): Promise<Rhythm | null> {
+  const r = await db.get<{ data: string; version: number }>(
+    'SELECT data, version FROM track_rhythm WHERE track_id = ?',
+    [trackId],
+  );
+  if (!r || r.version !== version) return null;
+  try {
+    return JSON.parse(r.data) as Rhythm;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveRhythm(
+  db: Db,
+  trackId: number,
+  r: Rhythm,
+  now = Date.now(),
+): Promise<void> {
+  await db.run(
+    `INSERT INTO track_rhythm (track_id, version, data, analyzed_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(track_id) DO UPDATE SET version = excluded.version, data = excluded.data,
+       analyzed_at = excluded.analyzed_at`,
+    [trackId, r.version, JSON.stringify(r), now],
+  );
+}
+
+export async function addRemix(db: Db, r: Omit<Remix, 'id'>): Promise<number> {
+  const res = await db.run(
+    `INSERT INTO remixes (track_id, kind, artist_id, album_id, sources, keep_order, plan, seed, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      r.trackId,
+      r.kind,
+      r.artistId,
+      r.albumId,
+      JSON.stringify(r.sources),
+      r.keepOrder ? 1 : 0,
+      JSON.stringify(r.plan),
+      r.seed,
+      r.createdAt,
+    ],
+  );
+  return res.lastInsertRowId;
+}
+
+export async function getRemixByTrack(db: Db, trackId: number): Promise<Remix | null> {
+  const r = await db.get<RemixDbRow>('SELECT * FROM remixes WHERE track_id = ?', [trackId]);
+  return r ? toRemix(r) : null;
+}
+
+/** Track ids that are remixes (they can't be remixed again). */
+export async function remixTrackIds(db: Db): Promise<Set<number>> {
+  return new Set(
+    (await db.all<{ id: number }>('SELECT track_id AS id FROM remixes')).map((r) => r.id),
+  );
+}
+
+/** Remix songs, newest first. */
+export function listRemixTracks(db: Db, limit = 20): Promise<(TrackRow & { kind: RemixKind })[]> {
+  return db.all(
+    `${TRACK_SELECT.replace('SELECT', 'SELECT r.kind,')} JOIN remixes r ON r.track_id = t.id
+     ORDER BY r.created_at DESC LIMIT ?`,
+    [limit],
+  );
+}
+
+export async function latestEvolution(db: Db, artistId: number): Promise<Remix | null> {
+  const r = await db.get<RemixDbRow>(
+    "SELECT * FROM remixes WHERE kind = 'evolution' AND artist_id = ? ORDER BY created_at DESC LIMIT 1",
+    [artistId],
+  );
+  return r ? toRemix(r) : null;
+}
+
+export async function latestAlbumRemix(db: Db, albumId: number): Promise<Remix | null> {
+  const r = await db.get<RemixDbRow>(
+    "SELECT * FROM remixes WHERE kind = 'album' AND album_id = ? ORDER BY created_at DESC LIMIT 1",
+    [albumId],
+  );
+  return r ? toRemix(r) : null;
+}
+
+export interface EraSong {
+  id: number;
+  title: string;
+  year: number;
+  album: string | null;
+  albumId: number | null;
+  playCount: number;
+  favorite: number;
+  duration: number;
+}
+
+/** An artist's songs with a release year (song year, else album year), oldest first. */
+export async function artistSongsByYear(db: Db, artistId: number): Promise<EraSong[]> {
+  return db.all<EraSong>(
+    `SELECT t.id, t.title, COALESCE(t.year, al.year) AS year, al.title AS album, t.album_id AS albumId,
+       t.play_count AS playCount, t.favorite, t.duration
+     FROM tracks t
+     LEFT JOIN albums al ON al.id = t.album_id
+     WHERE COALESCE(t.year, al.year) IS NOT NULL
+       AND t.id NOT IN (SELECT track_id FROM remixes)
+       AND t.duration >= 60 AND t.duration < 1200
+       AND (t.artist_id = ? OR EXISTS (SELECT 1 FROM track_artists ta WHERE ta.track_id = t.id AND ta.artist_id = ?))
+     ORDER BY year, al.title, t.track_no`,
+    [artistId, artistId],
+  );
+}
+
+export interface EvolutionArtist {
+  id: number;
+  name: string;
+  artwork: string | null;
+  songs: number;
+  years: number;
+  first: number;
+  last: number;
+  plays: number;
+  /** Their latest evolution remix, if made. */
+  remixTrackId: number | null;
+}
+
+/** Artists with enough dated songs for an evolution remix, most played first. */
+export async function evolutionArtists(db: Db, limit = 12): Promise<EvolutionArtist[]> {
+  return db.all<EvolutionArtist>(
+    `WITH dated AS (
+       SELECT ta.artist_id AS aid, t.id, COALESCE(t.year, al.year) AS year, t.play_count AS plays
+       FROM track_artists ta
+       JOIN tracks t ON t.id = ta.track_id
+       LEFT JOIN albums al ON al.id = t.album_id
+       WHERE COALESCE(t.year, al.year) IS NOT NULL AND t.duration >= 60 AND t.duration < 1200
+         AND t.id NOT IN (SELECT track_id FROM remixes)
+     )
+     SELECT ar.id, ar.name,
+       COALESCE(ar.artwork_path, (SELECT al2.artwork_path FROM albums al2 WHERE al2.album_artist_id = ar.id
+         AND al2.artwork_path IS NOT NULL ORDER BY al2.year DESC LIMIT 1)) AS artwork,
+       COUNT(*) AS songs, COUNT(DISTINCT d.year) AS years, MIN(d.year) AS first, MAX(d.year) AS last,
+       SUM(d.plays) AS plays,
+       (SELECT r.track_id FROM remixes r WHERE r.kind = 'evolution' AND r.artist_id = ar.id
+         ORDER BY r.created_at DESC LIMIT 1) AS remixTrackId
+     FROM dated d JOIN artists ar ON ar.id = d.aid
+     GROUP BY ar.id
+     HAVING COUNT(*) >= 3 AND COUNT(DISTINCT d.year) >= 2
+     ORDER BY plays DESC, songs DESC
+     LIMIT ?`,
+    [limit],
+  );
+}
+
+export interface UndatedSong {
+  id: number;
+  title: string;
+  artist: string | null;
+  albumId: number | null;
+  album: string | null;
+  albumArtist: string | null;
+}
+
+/** An artist's songs with no year (song or album), for looking release years up. */
+export function undatedArtistSongs(db: Db, artistId: number): Promise<UndatedSong[]> {
+  return db.all<UndatedSong>(
+    `SELECT t.id, t.title, ar.name AS artist, t.album_id AS albumId, al.title AS album, aa.name AS albumArtist
+     FROM tracks t
+     LEFT JOIN artists ar ON ar.id = t.artist_id
+     LEFT JOIN albums al ON al.id = t.album_id
+     LEFT JOIN artists aa ON aa.id = al.album_artist_id
+     WHERE COALESCE(t.year, al.year) IS NULL
+       AND t.id NOT IN (SELECT track_id FROM remixes)
+       AND (t.artist_id = ? OR EXISTS (SELECT 1 FROM track_artists ta WHERE ta.track_id = t.id AND ta.artist_id = ?))
+     ORDER BY al.title, t.track_no`,
+    [artistId, artistId],
+  );
+}
+
+/** Dates an album found online (its songs inherit it; songs' own years are kept). */
+export async function setAlbumYearIfMissing(db: Db, albumId: number, year: number): Promise<void> {
+  await db.run('UPDATE albums SET year = ? WHERE id = ? AND year IS NULL', [year, albumId]);
+}
+
+export async function setTrackYearIfMissing(db: Db, trackId: number, year: number): Promise<void> {
+  await db.run('UPDATE tracks SET year = ? WHERE id = ? AND year IS NULL', [year, trackId]);
+}

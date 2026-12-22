@@ -2,12 +2,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
 
 import { albumTracks, getAlbum } from '@/db/repos/library';
+import { latestAlbumRemix } from '@/db/repos/remix';
 import { useQuery } from '@/hooks/useQuery';
 import { backdrop, type Palette } from '@/lib/color';
+import { REMIX_ALBUM, remixAvailable } from '@/remix/job';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius } from '@/theme/tokens';
 import { openAlbumActions, openImportSheet } from '@/ui/actions';
-import { Artwork, EmptyState, fmtDuration, IconButton, plural } from '@/ui/primitives';
+import { Artwork, Button, EmptyState, fmtDuration, IconButton, plural } from '@/ui/primitives';
 import { CollectionScreen } from '@/ui/Screen';
 
 export default function AlbumScreen() {
@@ -16,6 +18,7 @@ export default function AlbumScreen() {
   const { isDark } = useTheme();
   const { data: album, loading } = useQuery((db) => getAlbum(db, albumId), [albumId]);
   const { data: tracks } = useQuery((db) => albumTracks(db, albumId), [albumId]);
+  const { data: albumRemix } = useQuery((db) => latestAlbumRemix(db, albumId), [albumId]);
 
   let tint: string | undefined;
   try {
@@ -52,6 +55,20 @@ export default function AlbumScreen() {
       tracks={tracks ?? []}
       loading={!tracks}
       numbered={!multiDisc}
+      headerExtra={
+        album && album.title !== REMIX_ALBUM && remixAvailable() && (tracks?.length ?? 0) >= 2 ? (
+          <Button
+            title={albumRemix ? 'Album remix' : 'Make an album remix'}
+            icon="color-wand-outline"
+            kind="ghost"
+            onPress={() =>
+              albumRemix
+                ? router.push(`/remix/${albumRemix.trackId}`)
+                : router.push({ pathname: '/remix/new', params: { album: String(album.id) } })
+            }
+          />
+        ) : null
+      }
       cover={
         <Artwork
           uri={album?.artwork}

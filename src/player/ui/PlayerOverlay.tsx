@@ -35,6 +35,7 @@ import { useLyricsWriting } from '../../lyrics/generateFlow';
 import { useStudio } from '../../studio/model';
 import { sing } from '../../studio/sing';
 import { PrepRing } from '../../studio/ui/PrepRing';
+import { isRemixTrack, useMixNow } from '../../remix/useRemix';
 import { Artwork, Glass, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
 import { cycleRepeat, isRecording, next, previous, togglePlay, toggleShuffle } from '../engine';
 import { LyricsPanel } from './LyricsPanel';
@@ -66,6 +67,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   const [expanded, setExpanded] = useState(false);
   const [panel, setPanel] = useState<Panel>('art');
   const chapter = useCurrentChapter();
+  const mixNow = useMixNow();
   const longForm = !!track?.longForm;
 
   let palette: Palette | null = null;
@@ -240,7 +242,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                     {track.title}
                   </Txt>
                   <Txt variant="subhead" tone="secondary" numberOfLines={1}>
-                    {track.artist}
+                    {mixNow ? `♫ ${mixNow.chapter.title}` : track.artist}
                   </Txt>
                 </View>
                 <IconButton
@@ -358,12 +360,30 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
         <View style={[styles.controlsArea, { paddingBottom: insets.bottom + space.lg }]}>
           {showArt && (
             <View style={styles.titleRow}>
-              <Pressable style={{ flex: 1 }} onPress={() => void goToArtist(track, close)}>
+              <Pressable
+                style={{ flex: 1 }}
+                onPress={() => {
+                  if (mixNow) {
+                    close();
+                    router.push(`/remix/${track.id}`);
+                  } else void goToArtist(track, close);
+                }}
+              >
                 <Txt variant="title" tone="white" numberOfLines={1}>
                   {track.title}
                 </Txt>
                 <Txt variant="callout" tone="white" numberOfLines={1} style={{ opacity: 0.7 }}>
-                  {longForm && chapter.title ? chapter.title : track.artist}
+                  {mixNow
+                    ? `In the mix: ${mixNow.chapter.title}${
+                        mixNow.chapter.caption
+                          ? ` · ${mixNow.chapter.caption}`
+                          : mixNow.chapter.artist
+                            ? ` · ${mixNow.chapter.artist}`
+                            : ''
+                      }`
+                    : longForm && chapter.title
+                      ? chapter.title
+                      : track.artist}
                 </Txt>
               </Pressable>
               {!recording && (
@@ -380,7 +400,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
           <Transport longForm={longForm} />
           <View style={styles.bottomRow}>
             {longForm && <SpeedButton />}
-            {studio && !recording && !longForm && (
+            {studio && !recording && !longForm && !isRemixTrack(track) && (
               <View>
                 <IconButton
                   name="mic-outline"

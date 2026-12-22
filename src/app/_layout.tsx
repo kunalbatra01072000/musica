@@ -17,6 +17,8 @@ import { analyzeNewTracks } from '@/ml/queue';
 import { loadOnline } from '@/online/settings';
 import { restoreQueue } from '@/player/engine';
 import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
+import { usePlayer } from '@/player/store';
+import { RemixPill } from '@/remix/ui/RemixProgress';
 import { loadStudioSettings } from '@/studio/model';
 import { cleanupStudioFiles } from '@/studio/prepare';
 import { resumePrepareQueue } from '@/studio/queue';
@@ -75,8 +77,11 @@ function Shell() {
   const segments = useSegments();
   const inTabs = segments[0] === '(tabs)';
   // Editors are full-screen modals; on Android they share the window with the mini player.
-  const inEditor = ['edit', 'smart', 'pick', 'lyrics', 'wrapped', 'sing'].includes(segments[0] as string);
+  const inEditor =
+    ['edit', 'smart', 'pick', 'lyrics', 'wrapped', 'sing'].includes(segments[0] as string) ||
+    (segments[0] === 'remix' && (segments as string[])[1] === 'new');
   const bottomOffset = insets.bottom + (inTabs ? layout.tabBarHeight : 0) + space.sm;
+  const hasQueue = usePlayer((s) => s.queue.length > 0);
 
   const navTheme = useMemo(() => {
     const base = isDark ? DarkTheme : DefaultTheme;
@@ -156,7 +161,15 @@ function Shell() {
           <Stack.Screen name="lyrics/[id]" options={{ ...modal, title: 'Lyrics' }} />
           <Stack.Screen name="smart/[id]" options={{ ...modal, title: 'Smart playlist' }} />
           <Stack.Screen name="pick/[id]" options={{ ...modal, title: 'Add songs' }} />
+          <Stack.Screen name="remix/new" options={{ ...modal, title: 'New remix' }} />
+          <Stack.Screen name="remix/[id]" />
         </Stack>
+        {/* Under the player, so the full-screen player covers it. */}
+        {!inEditor && (
+          <RemixPill
+            bottom={bottomOffset + (hasQueue ? layout.miniPlayerHeight + space.sm : 0)}
+          />
+        )}
         {!inEditor && <PlayerOverlay bottomOffset={bottomOffset} />}
         <AlbumDropLayer />
         <ToastHost bottomOffset={bottomOffset} aboveMiniPlayer={!inEditor} />

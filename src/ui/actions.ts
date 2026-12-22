@@ -20,6 +20,7 @@ import { deleteQuietly } from '../lib/paths';
 import { generateLyricsFlow } from '../lyrics/generateFlow';
 import { addToQueue, isRecording, playNext, refreshQueue } from '../player/engine';
 import { startRadio } from '../radio/start';
+import { isRemixTrack } from '../remix/useRemix';
 import { useStudio } from '../studio/model';
 import { sing } from '../studio/sing';
 import { bumpLibrary } from '../store/library';
@@ -150,7 +151,16 @@ export function openTrackActions(
     return;
   }
   const actions: SheetAction[] = [
-    ...(useStudio.getState().enabled
+    ...(isRemixTrack(t)
+      ? [
+          {
+            label: 'Tracklist & remix again',
+            icon: 'color-wand-outline' as const,
+            onPress: () => go(`/remix/${t.id}`),
+          },
+        ]
+      : []),
+    ...(useStudio.getState().enabled && !isRemixTrack(t)
       ? [
           {
             label: 'Sing',
@@ -353,6 +363,16 @@ export async function openAlbumActions(album: {
         icon: 'add-circle-outline',
         onPress: () => void addTracksToPlaylist(tracks.map((t) => t.id)),
       },
+      ...(tracks.length >= 2
+        ? [
+            {
+              label: 'Album remix',
+              icon: 'color-wand-outline' as const,
+              onPress: () =>
+                router.push({ pathname: '/remix/new', params: { album: String(album.id) } }),
+            },
+          ]
+        : []),
       {
         label: 'Edit album',
         icon: 'create-outline',

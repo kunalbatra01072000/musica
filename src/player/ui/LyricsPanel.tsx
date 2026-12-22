@@ -14,6 +14,8 @@ import {
   useLyricsWriting,
 } from '../../lyrics/generateFlow';
 import { activeLineIndex, type LyricLine, parseLyrics } from '../../lyrics/lrc';
+import { syncRemixLyrics } from '../../remix/lyrics';
+import { isRemixTrack } from '../../remix/useRemix';
 import { radius, space } from '../../theme/tokens';
 import { Button, IconButton, Txt } from '../../ui/primitives';
 import { isRecording, seek } from '../engine';
@@ -22,16 +24,18 @@ import { usePlayer } from '../store';
 export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => void }) {
   const trackId = track.id;
   const recording = isRecording(track);
+  const remix = isRemixTrack(track);
   // A recording shows its song's lyrics, moved to where the take starts in the song.
   const { data, loading } = useQuery(
     async (db) => {
+      if (remix) return { row: await syncRemixLyrics(db, trackId), offset: 0 };
       if (!recording) return { row: await getLyrics(db, trackId), offset: 0 };
       const r = await getRecording(db, -trackId);
       return r?.trackId != null
         ? { row: await getLyrics(db, r.trackId), offset: r.songStart }
         : { row: null, offset: 0 };
     },
-    [trackId, recording],
+    [trackId, recording, remix],
   );
   const parsed = useMemo(() => {
     const p = data?.row ? parseLyrics(data.row.content) : null;
@@ -51,14 +55,16 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
     [trackId, autoOn],
   );
   if (loading) return <View style={{ flex: 1 }} />;
-  if (recording && (!parsed || (!parsed.synced && !parsed.text)))
+  if ((recording || remix) && (!parsed || (!parsed.synced && !parsed.text)))
     return (
       <View style={styles.empty}>
         <Txt variant="headline" tone="white">
           No lyrics
         </Txt>
         <Txt variant="subhead" tone="white" style={styles.note}>
-          Add lyrics to the song and they show here too
+          {remix
+            ? 'When its songs have synced lyrics, they show here in time with the mix'
+            : 'Add lyrics to the song and they show here too'}
         </Txt>
       </View>
     );
