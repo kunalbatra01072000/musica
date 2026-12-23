@@ -16,9 +16,9 @@ There are two app variants. They can be installed side by side.
 1. **Create a GitHub repo** and push this folder:
    ```powershell
    cd C:\musica
-   gh repo create musica --private --source . --push
+   gh repo create musica --public --source . --push
    ```
-   > Public repos get unlimited Actions minutes. Private repos get 2,000 min/month, and macOS minutes count ×10 (about 8–10 iOS builds a month). Both are free.
+   > Public repos get unlimited Actions minutes, so iOS builds never run out. Private repos get 2,000 min/month, and macOS minutes count ×10 (about 8–10 iOS builds a month). Both are free. Before making a repo public, check the commit history doesn't carry an email you'd rather keep private (`git log --format='%ae' | sort -u`).
 2. **Pick a unique bundle ID.** Free Apple IDs can't reuse IDs owned by others. In the repo, go to **Settings → Secrets and variables → Actions → Variables** and add:
    `MUSICA_BUNDLE_ID = com.<yourname>.musica`
 3. **Windows tools (iPhone only):**
