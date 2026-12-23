@@ -157,6 +157,41 @@ describe('online enrichment', () => {
     expect(calls['musicbrainz.org']).toBe(2);
   }, 20_000);
 
+  it('keeps what it found when MusicBrainz is busy, and skips it for the next songs', async () => {
+    const db = await testDb();
+    await addSong(db, 'Cool for the Summer');
+    await addSong(db, 'Confident', 'Confident', 205);
+    const pending = await pendingLookups(db);
+    const calls: Record<string, number> = {};
+    const real = fakeServices(calls);
+    const fetchImpl = (async (url: string) => {
+      if (url.includes('musicbrainz.org')) {
+        calls['musicbrainz.org'] = (calls['musicbrainz.org'] ?? 0) + 1;
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
+      if (url.includes('itunes.apple.com'))
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            results: ['Cool for the Summer', 'Confident'].map((trackName) => ({
+              trackName,
+              artistName: 'Demi Lovato',
+              primaryGenreName: 'Pop',
+            })),
+          }),
+        };
+      return real(url);
+    }) as unknown as typeof fetch;
+    const caches = { albums: new Map(), artists: new Map() };
+    const first = await lookUpSong(pending[0]!, caches, fetchImpl);
+    expect(first.facts.status).toBe('found');
+    expect(first.facts.genres).toEqual(['Pop']);
+    const asked = calls['musicbrainz.org'];
+    await lookUpSong(pending[1]!, caches, fetchImpl);
+    expect(calls['musicbrainz.org']).toBe(asked);
+  }, 30_000);
+
   it('only fills genres that are missing, and online moods win over the device', async () => {
     const db = await testDb();
     const trackId = await addSong(db, 'Cool for the Summer');

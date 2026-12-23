@@ -139,7 +139,12 @@ export function startEnrich(): void {
 interface Caches {
   albums: Map<string, Promise<{ genres: string[]; year: number | null }>>;
   artists: Map<string, Promise<string[]>>;
+  /** MusicBrainz answered "busy": it's skipped until then (genres come from iTunes meanwhile). */
+  mbBusyUntil?: number;
 }
+
+const MB_PAUSE = 10 * 60 * 1000;
+const busy = (e: unknown) => /HTTP 50[23]/.test((e as Error)?.message ?? '');
 
 const known = (s: string | null | undefined, unknown: string) => (s && s !== unknown ? s : null);
 
@@ -183,7 +188,8 @@ export async function lookUpSong(
   }
 
   let albumYear: number | null = null;
-  const needAlbum = !!album && (!c.hasGenre || c.year === null);
+  const mbUp = Date.now() >= (caches.mbBusyUntil ?? 0);
+  const needAlbum = mbUp && !!album && (!c.hasGenre || c.year === null);
   try {
     if (needAlbum) {
       const key = `${normKey(album!)}\u0001${normKey(c.albumArtist ?? artist)}`;
@@ -201,7 +207,7 @@ export async function lookUpSong(
         facts.genreSource = 'musicbrainz';
       }
     }
-    if (!c.hasGenre && !facts.genres?.length) {
+    if (mbUp && !c.hasGenre && !facts.genres?.length) {
       const key = normKey(artist);
       let p = caches.artists.get(key);
       if (!p) {
@@ -215,8 +221,9 @@ export async function lookUpSong(
         facts.genreSource = 'musicbrainz';
       }
     }
-  } catch {
+  } catch (e) {
     failed = true;
+    if (busy(e)) caches.mbBusyUntil = Date.now() + MB_PAUSE;
   }
   if (!c.hasGenre && !facts.genres?.length) {
     try {
@@ -231,8 +238,9 @@ export async function lookUpSong(
   }
 
   const found = !!facts.features || !!facts.genres?.length || albumYear !== null;
-  // A failed service is tried again later; what was found is kept meanwhile.
-  facts.status = failed ? 'error' : found ? 'found' : 'none';
+  // What was found counts even when another service failed (a busy MusicBrainz shouldn't hold
+  // everything back); with nothing found, a failure is tried again later.
+  facts.status = found ? 'found' : failed ? 'error' : 'none';
   return { facts, albumYear };
 }
 
