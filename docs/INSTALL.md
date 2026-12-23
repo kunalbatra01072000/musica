@@ -31,7 +31,7 @@ There are two app variants. They can be installed side by side.
 
 Go to **GitHub → Actions**, pick a workflow, then click **Run workflow** and choose the variant:
 
-- **iOS (unsigned IPA)** produces the artifact `musica-ios-<variant>` (`.ipa`). Pick **release** to test the app on its own; pick **development** only if you'll run `npm start` on your PC. It takes about 20–30 minutes.
+- **iOS (unsigned IPA)** produces the artifact `musica-ios-<variant>` (`.ipa`). Pick **release** to test the app on its own; pick **development** only if you'll run `npm start` on your PC. It takes about 20–30 minutes. If the run is cancelled after 15 minutes without starting (GitHub is short of Apple Silicon Macs), run it again with **runner** set to `macos-26-intel`.
 - **Android (APK)** produces the artifact `musica-android-<variant>` (`.apk`). It also runs automatically on every push to `main`.
 
 Download the artifact zip from the run page and unzip it.
