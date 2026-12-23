@@ -195,7 +195,8 @@ describe('online enrichment', () => {
   it('only fills genres that are missing, and online moods win over the device', async () => {
     const db = await testDb();
     const trackId = await addSong(db, 'Cool for the Summer');
-    expect(await addGenresIfMissing(db, trackId, ['Pop'])).toBe(true);
+    // Inside the lookup's transaction (transactions can't nest).
+    expect(await db.tx(() => addGenresIfMissing(db, trackId, ['Pop']))).toBe(true);
     expect(await addGenresIfMissing(db, trackId, ['Rock'])).toBe(false);
     expect((await trackGenres(db, trackId)).map((g) => g.name)).toEqual(['Pop']);
 

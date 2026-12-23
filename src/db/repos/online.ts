@@ -1,6 +1,6 @@
 import type { MoodScores } from '../../ml/mood';
 import type { Db } from '../types';
-import { addGenreToTracks, LONG_FORM_SECONDS } from './library';
+import { LONG_FORM_SECONDS, upsertGenre } from './library';
 
 export interface OnlineFacts {
   status: 'found' | 'none' | 'error';
@@ -122,7 +122,8 @@ export async function saveOnlineMood(db: Db, trackId: number, m: MoodScores, now
 
 /**
  * Adds genres to songs that have none (tags and your own genres are never touched). A genre you
- * dismissed for a song isn't added. Returns whether the song got any.
+ * dismissed for a song isn't added. Returns whether the song got any. Safe inside db.tx (the
+ * lookup saves everything in one transaction, and transactions can't nest).
  */
 export async function addGenresIfMissing(db: Db, trackId: number, names: string[]): Promise<boolean> {
   if (!names.length) return false;
@@ -135,7 +136,8 @@ export async function addGenresIfMissing(db: Db, trackId: number, names: string[
       [trackId, name],
     );
     if (dismissed) continue;
-    await addGenreToTracks(db, [trackId], name);
+    const gid = await upsertGenre(db, name);
+    await db.run('INSERT OR IGNORE INTO track_genres (track_id, genre_id) VALUES (?, ?)', [trackId, gid]);
     added = true;
   }
   return added;
