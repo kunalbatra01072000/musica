@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 
 import { openDb } from '../db/client';
-import type { TrackRow } from '../db/repos/library';
+import { getTracksByIds, type TrackRow } from '../db/repos/library';
 import { getRemixByTrack, type Remix } from '../db/repos/remix';
+import { useQuery } from '../hooks/useQuery';
 import { useCurrentTrack, usePlayer } from '../player/store';
 import { useLibraryVersion } from '../store/library';
 import type { Chapter } from './plan';
@@ -51,4 +52,26 @@ export function useMixNow(): { remix: Remix; chapter: Chapter; index: number } |
   const index = usePlayer((s) => (chapters?.length ? chapterIndex(chapters, s.position) : -1));
   if (!remix || !chapters?.length || index < 0) return null;
   return { remix, chapter: chapters[index]!, index };
+}
+
+/** Cover and colours of a remix's songs, so the player can follow the mix. */
+export interface MixSongArt {
+  artwork: string | null;
+  palette: string | null;
+}
+
+/** Each source song's cover and palette, by track id (null until loaded, or for no remix). */
+export function useMixArt(remix: Remix | null): Map<number, MixSongArt> | null {
+  const key = remix ? remix.sources.join(',') : '';
+  const { data } = useQuery(
+    async (db) => {
+      if (!key) return null;
+      const tracks = await getTracksByIds(db, key.split(',').map(Number));
+      return new Map<number, MixSongArt>(
+        tracks.map((t) => [t.id, { artwork: t.artwork, palette: t.palette }]),
+      );
+    },
+    [key],
+  );
+  return data ?? null;
 }

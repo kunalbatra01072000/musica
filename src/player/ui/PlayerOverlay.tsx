@@ -35,7 +35,8 @@ import { useLyricsWriting } from '../../lyrics/generateFlow';
 import { useStudio } from '../../studio/model';
 import { sing } from '../../studio/sing';
 import { PrepRing } from '../../studio/ui/PrepRing';
-import { isRemixTrack, useMixNow } from '../../remix/useRemix';
+import { isRemixTrack, useMixArt, useMixNow } from '../../remix/useRemix';
+import { MixArt } from '../../remix/ui/MixArt';
 import { Artwork, Glass, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
 import { cycleRepeat, isRecording, next, previous, togglePlay, toggleShuffle } from '../engine';
 import { LyricsPanel } from './LyricsPanel';
@@ -69,10 +70,15 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
   const chapter = useCurrentChapter();
   const mixNow = useMixNow();
   const longForm = !!track?.longForm;
+  // A remix shows the song playing in it now: its cover, and its colours for the backdrop.
+  const mixArt = useMixArt(mixNow?.remix ?? null);
+  const nowArt = mixNow ? mixArt?.get(mixNow.chapter.trackId) : undefined;
+  const art = nowArt?.artwork ?? track?.artwork ?? null;
+  const paletteJson = nowArt?.palette ?? track?.palette;
 
   let palette: Palette | null = null;
   try {
-    palette = track?.palette ? (JSON.parse(track.palette) as Palette) : null;
+    palette = paletteJson ? (JSON.parse(paletteJson) as Palette) : null;
   } catch {
     palette = null;
   }
@@ -232,7 +238,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                   ]}
                 />
                 <Artwork
-                  uri={track.artwork}
+                  uri={art}
                   size={44}
                   seed={track.album ?? track.title}
                   rounded={radius.md}
@@ -267,9 +273,9 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
       {/* Full player */}
       <Animated.View style={[styles.full, sheetStyle]} pointerEvents={expanded ? 'auto' : 'none'}>
         <View style={[StyleSheet.absoluteFill, { backgroundColor: tint }]} />
-        {track.artwork && (
+        {art && (
           <Image
-            source={{ uri: absUri(track.artwork) }}
+            source={{ uri: absUri(art) }}
             style={[StyleSheet.absoluteFill, { opacity: 0.55 }]}
             blurRadius={70}
             contentFit="cover"
@@ -313,13 +319,23 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                   style={[styles.artShadow, artStyle]}
                   accessibilityHint="Swipe left for the next song, right for the previous one"
                 >
-                  <Artwork
-                    uri={track.artwork}
-                    size={artSize}
-                    seed={track.album ?? track.title}
-                    rounded={radius.xl}
-                    transition={300}
-                  />
+                  {mixNow ? (
+                    <MixArt
+                      remix={mixNow.remix}
+                      index={mixNow.index}
+                      uri={art}
+                      size={artSize}
+                      reduced={reduced}
+                    />
+                  ) : (
+                    <Artwork
+                      uri={track.artwork}
+                      size={artSize}
+                      seed={track.album ?? track.title}
+                      rounded={radius.xl}
+                      transition={300}
+                    />
+                  )}
                 </Animated.View>
               </GestureDetector>
             </View>
@@ -330,7 +346,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
               style={{ flex: 1 }}
             >
               <View style={styles.compactHeader}>
-                <Artwork uri={track.artwork} size={52} seed={track.album ?? track.title} />
+                <Artwork uri={art} size={52} seed={track.album ?? track.title} />
                 <View style={{ flex: 1 }}>
                   <Txt variant="headline" tone="white" numberOfLines={1}>
                     {track.title}
