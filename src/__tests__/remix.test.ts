@@ -23,6 +23,7 @@ import { parseLyrics } from '../lyrics/lrc';
 import { albumYear, cleanTitle, songYear } from '../online/years';
 import { remixLyrics } from '../remix/lyrics';
 import { albumRemixSongs, MAX_SONGS, pickEras } from '../remix/select';
+import { defaultStop, lengthStops } from '../remix/length';
 
 /** Clicks at `bpm` from `t0`, accented (with a low thump) on every 4th beat. */
 function clickTrack(bpm: number, seconds: number, t0 = 0.5): Float32Array {
@@ -274,6 +275,34 @@ describe('remix planning', () => {
     const small = planRemix(many.slice(0, 2), { seed: 1, keepOrder: true, kind: 'mix' });
     const big = planRemix(many, { seed: 1, keepOrder: true, kind: 'mix' });
     expect(big.duration / 10).toBeLessThan(small.duration / 2);
+  });
+
+  it('makes remixes as short or long as asked', () => {
+    const four = Array.from({ length: 4 }, (_, i) =>
+      song(i + 1, 116 + i * 3, [0, 7, 2, 9][i]!, false, {}, 40, 100),
+    );
+    const at = (scale: number) =>
+      planRemix(four, { seed: 3, keepOrder: true, kind: 'mix', scale });
+    const short = at(0.3);
+    const normal = at(1);
+    const long = at(2);
+    expect(short.duration).toBeLessThan(normal.duration * 0.5);
+    expect(long.duration).toBeGreaterThan(normal.duration * 1.5);
+    expect(short.scale).toBe(0.3);
+    expect(normal.scale).toBeUndefined();
+    // Every song still plays, short or not.
+    expect(new Set(short.clips.map((c) => c.song)).size).toBe(4);
+  });
+
+  it('offers whole-minute lengths for the songs picked', () => {
+    const stops = lengthStops([210, 200]);
+    expect(stops[0]!.label).toBe('About 1 min');
+    expect(new Set(stops.map((s) => s.label)).size).toBe(stops.length);
+    for (let i = 1; i < stops.length; i++)
+      expect(stops[i]!.seconds).toBeGreaterThan(stops[i - 1]!.seconds);
+    expect(stops[defaultStop(stops)]!.scale).toBe(1);
+    // More songs: the shortest remix is longer.
+    expect(lengthStops(Array(12).fill(210))[0]!.seconds).toBeGreaterThan(stops[0]!.seconds);
   });
 
   it('moves each song’s synced lyrics to where they play in the mix', () => {

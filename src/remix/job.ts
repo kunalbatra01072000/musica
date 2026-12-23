@@ -48,6 +48,7 @@ import {
 import { breathe } from './dsp';
 import { syncRemixLyrics } from './lyrics';
 import { albumRemixSongs, pickEras } from './select';
+import { remixLengthScale } from './settings';
 import { planRemix, type RemixPlan, type RemixSong } from './plan';
 
 export const REMIX_ARTIST = 'musica';
@@ -66,6 +67,8 @@ export interface RemixRequest {
   keepOrder?: boolean;
   /** Fixed for "Remix again"-style variations; random otherwise. */
   seed?: number;
+  /** Remix length (PlanOptions.scale); album and evolution remixes default to Settings. */
+  scale?: number;
 }
 
 interface RemixJobState {
@@ -305,7 +308,8 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
     check();
     set({ stage: 'planning' });
     const seed = req.seed ?? Math.floor(Math.random() * 2 ** 31);
-    const plan = planRemix(songs, { seed, keepOrder: !!req.keepOrder, kind: req.kind });
+    const scale = req.scale ?? (req.kind === 'mix' ? 1 : await remixLengthScale(req.kind));
+    const plan = planRemix(songs, { seed, keepOrder: !!req.keepOrder, kind: req.kind, scale });
 
     // 3. Render.
     check();

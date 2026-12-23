@@ -21,6 +21,8 @@ import { albumRemixSongs, MAX_SONGS, pickEras } from '@/remix/select';
 import { type RemixRequest, useRemixJob } from '@/remix/job';
 import { startRemix } from '@/remix/start';
 import { RemixProgress } from '@/remix/ui/RemixProgress';
+import { LengthSlider } from '@/remix/ui/LengthSlider';
+import { LengthPicker } from '@/remix/ui/LengthPicker';
 import { useStudio } from '@/studio/model';
 import { queuePrepare } from '@/studio/queue';
 import { toast } from '@/store/toast';
@@ -104,7 +106,7 @@ function AlbumRemix({ albumId, onStart }: { albumId: number; onStart: (r: RemixR
         <FlashList
           data={data?.tracks ?? []}
           keyExtractor={(t) => String(t.id)}
-          contentContainerStyle={{ paddingBottom: 240 }}
+          contentContainerStyle={{ paddingBottom: 290 }}
           ListHeaderComponent={
             <View style={styles.albumHead}>
               <Artwork uri={data?.album?.artwork} size={120} seed={data?.album?.title ?? 'album'} />
@@ -173,6 +175,10 @@ function AlbumRemix({ albumId, onStart }: { albumId: number; onStart: (r: RemixR
               accessibilityLabel="Keep the album’s order"
             />
           </View>
+          <LengthPicker
+            kind="album"
+            durations={(data?.tracks ?? []).filter((t) => data?.songs.has(t.id)).map((t) => t.duration)}
+          />
           <Button
             title={`Make album remix · ${plural(count, 'song')}`}
             icon="color-wand"
@@ -221,6 +227,7 @@ function PickForRemix({
       .slice(0, MAX_SONGS),
   );
   const [auto, setAuto] = useState(true);
+  const [scale, setScale] = useState(1);
   const songs = useMemo(() => data?.songs ?? [], [data]);
   // A preset (selection, album) may include songs that can't be remixed.
   const picked = useMemo(() => {
@@ -229,6 +236,10 @@ function PickForRemix({
     return chosen.filter((id) => ok.has(id));
   }, [chosen, data]);
   const order = useMemo(() => new Map(picked.map((id, i) => [id, i + 1])), [picked]);
+  const durations = useMemo(() => {
+    const byId = new Map((data?.songs ?? []).map((s) => [s.id, s.duration]));
+    return picked.map((id) => byId.get(id) ?? 180);
+  }, [picked, data]);
 
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -291,7 +302,7 @@ function PickForRemix({
           extraData={{ order, auto }}
           keyExtractor={(t) => String(t.id)}
           keyboardDismissMode="on-drag"
-          contentContainerStyle={{ paddingBottom: 280 }}
+          contentContainerStyle={{ paddingBottom: 360 }}
           renderItem={({ item }) => (
             <TrackItem
               track={item}
@@ -353,6 +364,9 @@ function PickForRemix({
             onPress={() => void prepareRest()}
           />
         )}
+        {picked.length >= 2 && (
+          <LengthSlider durations={durations} scale={scale} onChange={setScale} />
+        )}
         <Button
           title={
             picked.length < 2
@@ -361,7 +375,7 @@ function PickForRemix({
           }
           icon="color-wand"
           disabled={picked.length < 2}
-          onPress={() => onStart({ kind: 'mix', trackIds: picked, keepOrder: !auto })}
+          onPress={() => onStart({ kind: 'mix', trackIds: picked, keepOrder: !auto, scale })}
         />
       </View>
     </View>
@@ -433,7 +447,7 @@ function Evolution({
         <FlashList
           data={eras}
           keyExtractor={(e) => String(e.song.id)}
-          contentContainerStyle={{ paddingBottom: 200, paddingTop: space.sm }}
+          contentContainerStyle={{ paddingBottom: 250, paddingTop: space.sm }}
           ListHeaderComponent={
             <Txt
               variant="subhead"
@@ -496,6 +510,10 @@ function Evolution({
             },
           ]}
         >
+          <LengthPicker
+            kind="evolution"
+            durations={eras.map((e) => e.track?.duration ?? 200)}
+          />
           <Button
             title={`Make evolution remix · ${plural(eras.length, 'era')}`}
             icon="color-wand"

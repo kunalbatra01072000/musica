@@ -17,7 +17,7 @@ export interface Mood {
   /** Score over track_mood columns (alias m). */
   score: string;
   floor: number;
-  /** Words that ask for this mood in search, Siri and voice commands. */
+  /** Words that ask for this mood in search. */
   words: string[];
   /** Genre name fragments used for songs without a mood analysis. */
   genres: string[];

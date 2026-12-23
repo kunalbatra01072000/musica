@@ -116,7 +116,7 @@ You can build and run musica on a free Android emulator on Windows without GitHu
 
 Leave musica running in the background. A force-quit app can't be resumed from the car.
 
-**Picking music in the car:** use Siri (see [Siri](#siri)). For example, "Hey Siri, play _Road Trip_ in musica", "Hey Siri, play something chill in musica" or "Hey Siri, shuffle musica".
+**Picking music in the car:** choose it on the phone before you drive; Now Playing and the steering-wheel buttons take it from there.
 
 **What needs a paid account:** a musica icon on the CarPlay home screen with library browsing (playlists, albums, search on the car display). For that, Apple requires:
 
@@ -133,27 +133,6 @@ To get the CarPlay app:
 3. Once Apple adds it to the account, the CarPlay screens get built and the iOS build is switched to sign with the paid account's provisioning profile.
 
 The CarPlay screens are planned as Home (Recently played, Most played, Favorites, Recently added, mixes), Playlists, Library (Albums, Artists, Songs, Genres) and Search, reusing Android Auto's browse tree (`src/auto/tree.ts`). Studio, karaoke and smart features stay on the phone.
-
-## Siri
-
-musica adds Siri phrases through **App Shortcuts** (App Intents), which need no entitlement, so they work with a free Apple ID:
-
-- "Hey Siri, **play** _Coldplay_ **in musica**" (or "**start** _Road Trip_ **in musica**"): your playlists and most played artists and albums, by name.
-- "Hey Siri, **shuffle musica**" (or "**mix up musica**"): shuffles everything.
-- "Hey Siri, **search musica**": Siri asks "What should I play?" and plays the best match, any song included.
-- "Hey Siri, **play something happy in musica**" (also _sad_, _chill_, _dance_/_party_, _energetic_/_workout_), or "**musica I'm feeling** _chill_": shuffles that mood's mix.
-
-**First time:** iOS asks once whether musica may be used with Siri. Until you agree, every request gets "musica hasn't added support for that with Siri". Open musica, keep it on screen, say "Hey Siri, shuffle musica" and tap **Turn On**. If that doesn't happen, turn on **Settings → Apps → musica → Siri → Use with Siri**. **Settings → Siri** in musica walks through this.
-
-Notes:
-
-- Open musica once after installing so Siri learns your library's names. They refresh each time musica goes to the background.
-- iOS reads the phrases when an app is installed or updated with a new build number. Each CI build has its own build number, so install the newest IPA after a Siri change.
-- Siri knows only about 100 names (iOS limits an app to 1,000 phrases). For other songs, say "search musica" and then the name.
-- musica comes to the foreground to start playing, so the phone has to be unlocked.
-- Siri's "pause", "next" and "previous" work any time, through Now Playing.
-- The same commands appear in the **Shortcuts** app (search "musica") for automations and the Action button. Running one there is a quick way to check the commands work.
-- If Siri still answers "hasn't added support" after turning it on, it may be treating the "play" phrase as an Apple Music-style request (that path needs a paid developer account). Try "start …" or "search musica" instead.
 
 ## Wi‑Fi transfer
 
@@ -174,7 +153,7 @@ Keep musica open while transferring; the screen stays on until you leave the pag
 ## On-device models
 
 - **Genre and mood detection** uses the Discogs-EffNet model bundled with the app (9 MB) plus Essentia's mood heads (0.9 MB), both in `assets/models/`. Analysis runs only while the app is open; check its progress in **Settings → Genres & moods**. Songs analysed before moods existed are listened to once more for their mood. Audiobooks and long tracks are skipped.
-- **Lyrics transcription** uses Whisper models you download on first use: _Standard_ (142 MB, faster) or _Accurate_ (466 MB). Delete them in **Settings → Lyrics transcription**. A 4-minute song takes about 1–3 minutes on a recent phone. Expect rough timing, so check it in the sync editor afterwards. Songs in other languages work too. The language is detected from two clips in the middle of the song. For Hindi and Hinglish, the _Accurate_ model is much better, and it writes the lyrics in Roman script directly. _Standard_ output is rougher. Pick Devanagari in **Settings → Hindi lyrics** if you prefer it.
+- **Lyrics transcription** uses Whisper models you download on first use: _Standard_ (142 MB, faster) or _Accurate_ (466 MB). Delete them in **Settings → Speech model**. A 4-minute song takes about 1–3 minutes on a recent phone. Expect rough timing, so check it in the sync editor afterwards. Songs in other languages work too. The language is detected from two clips in the middle of the song. For Hindi and Hinglish, the _Accurate_ model is much better. Hindi lyrics are always written in Roman script ("Tum hi ho"). With **internet lookups** on, lyrics come from LRCLIB first (about 0.2 s a song, mostly synced), so the model is only needed for songs LRCLIB doesn't know.
 - **Studio (karaoke)** downloads the HT-Demucs vocal model (166 MB, from Hugging Face) when you turn on **Settings → Studio mode**. Each song is prepared once, in the background, when you first tap **Sing**: musica queues it, you keep listening, and a notification says when it's ready (allow notifications when asked). On iOS the work pauses while musica is suspended (in the background and not playing) and the words are timed once musica is back in front. musica separates the singer, finds the melody, and with a Whisper model installed, times every word. That takes several minutes of heavy CPU (about 1 GB of memory; Android uses half the cores at background priority so music and the UI stay smooth), so keep musica open. Background lyrics pause meanwhile. Delete the model or prepared songs in **Settings → Studio**. Recordings live in the app and aren't part of backups yet. The iOS build gets ONNX Runtime from Microsoft's `Microsoft.ML.OnnxRuntime` NuGet package in CI, because its CocoaPods downloads are broken.
 - **Online lookups** are off until you turn on **Settings → Internet lookups**. They only fetch album artwork from iTunes and the Cover Art Archive. Nothing else is sent; lyrics are never looked up online.
 

@@ -7,6 +7,7 @@ import { getRecording } from '../../db/repos/studio';
 import { useQuery } from '../../hooks/useQuery';
 import { attachLyrics } from '../../import/sources';
 import { useAutoLyrics } from '../../lyrics/auto';
+import { generatorAvailable, installedModel } from '../../lyrics/generate';
 import {
   generateLyricsFlow,
   stopLyricsJob,
@@ -51,7 +52,15 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
   const askedFor = useLyricsJob((s) => s.trackId === trackId);
   const autoOn = useAutoLyrics((s) => s.enabled);
   const { data: waiting } = useQuery(
-    (db) => (autoOn ? awaitingAutoLyrics(db, trackId, LONG_FORM_SECONDS) : Promise.resolve(false)),
+    (db) =>
+      autoOn
+        ? awaitingAutoLyrics(
+            db,
+            trackId,
+            LONG_FORM_SECONDS,
+            generatorAvailable() && !!installedModel(),
+          )
+        : Promise.resolve(false),
     [trackId, autoOn],
   );
   if (loading) return <View style={{ flex: 1 }} />;
@@ -91,12 +100,12 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
         </Txt>
         {waiting && (
           <Txt variant="subhead" tone="white" style={styles.note}>
-            Lyrics for every song will write them soon
+            Lyrics for every song will add them soon
           </Txt>
         )}
         <View style={{ gap: space.sm, alignSelf: 'stretch', paddingHorizontal: space.xxxl }}>
           <Button
-            title={waiting ? 'Generate now' : 'Generate lyrics'}
+            title={waiting ? 'Get them now' : 'Get lyrics'}
             icon="sparkles-outline"
             kind="secondary"
             onPress={() => void generateLyricsFlow(track)}

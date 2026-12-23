@@ -353,6 +353,14 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE recordings ADD COLUMN mix_start REAL;
   ALTER TABLE recordings ADD COLUMN mix_end REAL;
   `,
+  // Songs whose lyrics were looked up online (LRCLIB), so misses aren't asked for again and again.
+  `
+  CREATE TABLE lyrics_online (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    tried_at INTEGER NOT NULL,
+    result TEXT NOT NULL CHECK (result IN ('found', 'none', 'error'))
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

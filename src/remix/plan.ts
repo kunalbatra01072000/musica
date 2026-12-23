@@ -38,6 +38,8 @@ export interface PlanOptions {
   /** Play the songs in the given order (always for evolution). */
   keepOrder: boolean;
   kind: 'mix' | 'evolution' | 'album';
+  /** Remix length: scales the time each song gets (1 = the default length). */
+  scale?: number;
 }
 
 /** [timeline seconds, value] breakpoints, linear in between (cutoffs: in log frequency). */
@@ -98,6 +100,8 @@ export interface RemixPlan {
   version: number;
   kind: PlanOptions['kind'];
   seed: number;
+  /** PlanOptions.scale (missing in older plans: 1). */
+  scale?: number;
   duration: number;
   /** Track ids in play order. */
   order: number[];
@@ -431,6 +435,8 @@ function chooseTransition(
   keyDist: number,
   recent: TransitionKind[],
   random: () => number,
+  /** < 1 for short remixes: overlaps shrink with it. */
+  tight = 1,
 ): Transition {
   const base: Transition = {
     kind: 'echo',
@@ -454,8 +460,9 @@ function chooseTransition(
   const pick = (kind: TransitionKind, barsA: number, maxSec: number): Transition => {
     // Long blends only where bars are short; keep whole bars on both sides (B's bar = k of A's).
     const barSec = 240 / a.bpm;
+    const minBars = tight < 0.7 ? 2 : 4;
     let bA = barsA;
-    while (bA > 4 && bA * barSec > maxSec) bA /= 2;
+    while (bA > minBars && bA * barSec > maxSec * tight) bA /= 2;
     while (bA > 2 && (bA / k) % 1 !== 0) bA -= 1;
     return {
       kind,
@@ -491,9 +498,11 @@ interface Window {
   /** For acapella entries the hook starts at `in`. */
 }
 
-function budgetSeconds(n: number, p: Prep): number {
-  const base = n <= 2 ? 110 : n === 3 ? 85 : n <= 6 ? 62 : n <= 12 ? 46 : 34;
-  return base * p.weight;
+/** Seconds each song gets at the default length, by song count. */
+const baseSeconds = (n: number) => (n <= 2 ? 110 : n === 3 ? 85 : n <= 6 ? 62 : n <= 12 ? 46 : 34);
+
+function budgetSeconds(n: number, p: Prep, scale: number): number {
+  return baseSeconds(n) * scale * p.weight;
 }
 
 function chooseWindow(
@@ -503,7 +512,11 @@ function chooseWindow(
   entryKind: TransitionKind | 'start',
   budget: number,
 ): Window {
-  const { start: hs, end: he } = p.hook;
+  const { start: hs } = p.hook;
+  let he = p.hook.end;
+  // Short remixes play just the start of the hook.
+  while (he - hs > 4 && barsSeconds(p, hs, he) > budget * 0.7)
+    he = hs + Math.max(4, Math.round((he - hs) / 2));
   let lo: number;
   if (entryKind === 'acapella') lo = hs;
   else if (entryKind === 'echo' || entryKind === 'fade' || entryKind === 'start') lo = hs;
@@ -627,6 +640,7 @@ function rateCurve(p: Prep, w: Window, rIn: number, rOut: number): [number, numb
 export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
   if (!songs.length) throw new Error('No songs to remix');
   const random = rng(opts.seed);
+  const scale = opts.scale ?? 1;
   const preps = prepare(songs);
   const order =
     opts.kind === 'evolution' || opts.keepOrder ? preps.map((p) => p.i) : orderSongs(preps, random);
@@ -641,7 +655,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     const a = seq[i - 1]!;
     const b = seq[i]!;
     const fit = keyFit(a, b, shifts[i - 1]!);
-    const t = chooseTransition(a, b, fit.dist, kinds, random);
+    const t = chooseTransition(a, b, fit.dist, kinds, random, Math.min(1, scale));
     // Only shift keys where the songs actually overlap.
     shifts.push(t.barsA > 0 && t.kind !== 'fade' ? fit.shift : 0);
     transitions.push(t);
@@ -656,9 +670,9 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     const w = chooseWindow(
       p,
       tin?.barsB ?? 0,
-      tout ? tout.barsA : Math.min(8, p.nBars),
+      tout ? tout.barsA : Math.min(scale < 0.7 ? 4 : 8, p.nBars),
       entryKind,
-      budgetSeconds(n, p),
+      budgetSeconds(n, p, scale),
     );
     const rIn = tin && tin.barsB > 0 ? tin.rateB : 1;
     const rOut = tout && tout.barsA > 0 ? tout.rateA : 1;
@@ -928,6 +942,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     version: PLAN_VERSION,
     kind: opts.kind,
     seed: opts.seed,
+    ...(scale !== 1 ? { scale } : {}),
     duration: r3(Math.max(...ends, ...fx.map((f) => f.at + f.length))),
     order: seq.map((p) => p.song.id),
     clips: clips.sort((a, b) => a.at - b.at),

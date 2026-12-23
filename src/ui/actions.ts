@@ -239,7 +239,7 @@ export function openTrackActions(
           actions: [
             { label: 'Edit & sync', icon: 'create-outline', onPress: () => go(`/lyrics/${t.id}`) },
             {
-              label: 'Generate lyrics',
+              label: 'Get lyrics',
               icon: 'sparkles-outline',
               onPress: () => void generateLyricsFlow(t),
             },

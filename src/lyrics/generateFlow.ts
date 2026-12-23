@@ -3,7 +3,9 @@ import { AppState } from 'react-native';
 import { create } from 'zustand';
 
 import type { TrackRow } from '../db/repos/library';
+import { openDb } from '../db/client';
 import { userMessage } from '../lib/errors';
+import { loadOnline } from '../online/settings';
 import { currentTrack, usePlayer } from '../player/store';
 import { toast, useToast } from '../store/toast';
 import { showActions } from '../ui/sheets';
@@ -19,6 +21,7 @@ import {
   transcribeTrack,
   WHISPER_MODELS,
 } from './generate';
+import { lyricsFromOnline } from './online';
 
 let busy = false;
 
@@ -132,9 +135,9 @@ async function exclusive(run: () => Promise<void>): Promise<void> {
 
 /**
  * Offers the speech model download (if it isn't installed yet), then calls `then` once it's
- * ready. Nothing happens if the sheet is dismissed.
+ * ready. Nothing happens if the sheet is dismissed. `why` leads the sheet's text.
  */
-export function withSpeechModel(then: () => Promise<void> | void): void {
+export function withSpeechModel(then: () => Promise<void> | void, why?: string): void {
   if (!generatorAvailable()) {
     toast('Install the latest musica build to transcribe lyrics', 'information-circle');
     return;
@@ -145,7 +148,7 @@ export function withSpeechModel(then: () => Promise<void> | void): void {
   }
   showActions({
     title: 'Download the speech model?',
-    subtitle: 'One-time download. Songs are transcribed on this phone.',
+    subtitle: `${why ? `${why} ` : ''}One-time download. Songs are transcribed on this phone.`,
     actions: (Object.keys(WHISPER_MODELS) as ModelKind[]).map((k) => ({
       label: `${WHISPER_MODELS[k].label} · ${WHISPER_MODELS[k].mb} MB`,
       icon: k === 'small' ? 'sparkles-outline' : 'download-outline',
@@ -174,8 +177,41 @@ export function withSpeechModel(then: () => Promise<void> | void): void {
   });
 }
 
-/** "Generate lyrics": transcribes the song on this phone (downloading the model first if needed). */
-export function generateLyricsFlow(t: TrackRow): Promise<void> {
-  withSpeechModel(() => exclusive(() => transcribe(t)));
-  return Promise.resolve();
+/**
+ * "Get lyrics": with internet lookups on, looks the song up online first (unless its lyrics
+ * already came from there); otherwise, or when it isn't found, transcribes it on this phone
+ * (downloading the speech model first if needed).
+ */
+export async function generateLyricsFlow(t: TrackRow): Promise<void> {
+  if (busy) {
+    toast('Already working on lyrics', 'hourglass');
+    return;
+  }
+  const db = await openDb();
+  const fromOnline = await db.get<{ n: number }>(
+    "SELECT 1 AS n FROM lyrics WHERE track_id = ? AND source = 'online'",
+    [t.id],
+  );
+  let why: string | undefined;
+  if (!fromOnline && (await loadOnline())) {
+    busy = true;
+    const id = useToast.getState().show({ message: 'Looking up lyrics…', icon: 'search', sticky: true });
+    let r: Awaited<ReturnType<typeof lyricsFromOnline>>;
+    try {
+      r = await lyricsFromOnline(db, t);
+    } finally {
+      useToast.getState().hide(id);
+      busy = false;
+    }
+    if (r === 'found') {
+      toast('Lyrics found', 'document-text');
+      return;
+    }
+    why = r === 'error' ? 'Couldn’t reach the lyrics service.' : 'No lyrics found online.';
+    if (!generatorAvailable()) {
+      toast(why, r === 'error' ? 'cloud-offline' : 'help-circle');
+      return;
+    }
+  }
+  withSpeechModel(() => exclusive(() => transcribe(t)), why);
 }

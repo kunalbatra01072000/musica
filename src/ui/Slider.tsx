@@ -11,13 +11,17 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { useTheme } from '../theme/ThemeProvider';
 
-/** A 0..1 slider; `onChange` fires while dragging (throttled to changes of 1%). */
+/**
+ * A 0..1 slider; `onChange` fires while dragging (throttled to changes of 1%). With `steps` the knob
+ * snaps to that many evenly spaced positions.
+ */
 export function Slider({
   value,
   onChange,
   onDone,
   color,
   trackColor,
+  steps,
   accessibilityLabel,
 }: {
   value: number;
@@ -25,6 +29,7 @@ export function Slider({
   onDone?: (v: number) => void;
   color?: string;
   trackColor?: string;
+  steps?: number;
   accessibilityLabel: string;
 }) {
   const { colors } = useTheme();
@@ -38,6 +43,10 @@ export function Slider({
     if (!dragging.get()) progress.set(value);
   }, [value, dragging, progress]);
 
+  const snap = (v: number) => {
+    'worklet';
+    return steps && steps > 1 ? Math.round(v * (steps - 1)) / (steps - 1) : v;
+  };
   const emit = (v: number) => onChange(v);
   const done = (v: number) => onDone?.(v);
 
@@ -48,7 +57,7 @@ export function Slider({
       active.set(withSpring(1));
     },
     onUpdate: (e) => {
-      const v = Math.min(1, Math.max(0, e.x / width));
+      const v = snap(Math.min(1, Math.max(0, e.x / width)));
       progress.set(v);
       const pct = Math.round(v * 100);
       if (pct !== last.get()) {
@@ -65,7 +74,7 @@ export function Slider({
   const tap = useTapGesture({
     hitSlop: { top: 14, bottom: 14 },
     onActivate: (e) => {
-      const v = Math.min(1, Math.max(0, e.x / width));
+      const v = snap(Math.min(1, Math.max(0, e.x / width)));
       progress.set(v);
       scheduleOnRN(emit, v);
       scheduleOnRN(done, v);
@@ -92,7 +101,9 @@ export function Slider({
         onAccessibilityAction={(e) => {
           const v = Math.min(
             1,
-            Math.max(0, value + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1)),
+            Math.max(0, value +
+                (e.nativeEvent.actionName === 'increment' ? 1 : -1) *
+                  (steps && steps > 1 ? 1 / (steps - 1) : 0.1)),
           );
           onChange(v);
           onDone?.(v);

@@ -61,7 +61,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   backgroundColor: '#0B0B0F',
   ios: {
     bundleIdentifier: BUNDLE_ID,
-    // CI passes its run number: iOS re-reads Siri phrases only when the build number changes.
+    // CI passes its run number, so every build installs as a newer version.
     buildNumber: process.env.MUSICA_BUILD_NUMBER || '1',
     supportsTablet: false,
     infoPlist: {
@@ -143,7 +143,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-font',
     'react-native-fast-tflite',
     ['./plugins/withMusicaWidgets', WIDGETS_PLUGIN],
-    './plugins/withMusicaSiri',
   ],
   extra: { ...config.extra, iosWidget: IOS_WIDGET },
 });

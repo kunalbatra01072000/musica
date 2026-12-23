@@ -336,7 +336,7 @@ export default function EditTrack() {
             </View>
             <View style={styles.lyricsActions}>
               <Button
-                title={lyrics === 'none' ? 'Generate lyrics' : 'Regenerate'}
+                title={lyrics === 'none' ? 'Get lyrics' : 'Regenerate'}
                 icon="sparkles-outline"
                 kind={lyrics === 'none' ? 'primary' : 'secondary'}
                 style={{ flex: 1 }}

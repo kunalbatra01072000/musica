@@ -28,7 +28,6 @@ import { layout, space } from '@/theme/tokens';
 import { AlbumDropLayer } from '@/ui/albumDrag';
 import { SheetHost } from '@/ui/sheets';
 import { ToastHost } from '@/ui/ToastHost';
-import { startSiri } from '@/siri';
 
 void SplashScreen.preventAutoHideAsync();
 SplashScreen.setOptions({ fade: true, duration: 250 });
@@ -51,7 +50,6 @@ export default function RootLayout() {
         // Resume on-device analysis if the user turned it on.
         void analyzeNewTracks().catch(() => {});
         void autoLyricsForNewTracks().catch(() => {});
-        startSiri();
         void loadStudioSettings().catch(() => {});
         // Clean up first: it removes folders of songs that aren't prepared (yet).
         void cleanupStudioFiles()
@@ -155,7 +153,6 @@ function Shell() {
           <Stack.Screen name="stats" />
           <Stack.Screen name="suggestions" />
           <Stack.Screen name="transfer" />
-          <Stack.Screen name="siri" />
           <Stack.Screen name="health/index" />
           <Stack.Screen name="health/[check]" />
           <Stack.Screen

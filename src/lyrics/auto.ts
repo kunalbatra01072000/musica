@@ -3,9 +3,15 @@ import { create } from 'zustand';
 
 import { openDb } from '../db/client';
 import { getTracksByIds, LONG_FORM_SECONDS } from '../db/repos/library';
-import { lyricsProgress, nextLyricsCandidate, recordLyricsAttempt } from '../db/repos/lyrics';
+import {
+  lyricsProgress,
+  nextLyricsCandidate,
+  nextOnlineLyricsCandidate,
+  recordLyricsAttempt,
+} from '../db/repos/lyrics';
 import { getSetting, setSetting } from '../db/repos/settings';
 import { useAnalysis } from '../ml/queue';
+import { loadOnline } from '../online/settings';
 import { currentTrack, usePlayer } from '../player/store';
 import { bumpLibrary } from '../store/library';
 import { toast, useToast } from '../store/toast';
@@ -19,10 +25,13 @@ import {
   TranscribeError,
   transcribeTrack,
 } from './generate';
+import { lyricsFromOnline } from './online';
 
 /**
- * "Lyrics for every song": transcribes songs without lyrics one at a time with the speech model,
- * while musica is open and nothing heavier (genre detection) is running.
+ * "Lyrics for every song": gives songs without lyrics their lyrics in the background, while
+ * musica is open. With internet lookups on they're looked up online first (LRCLIB, a fraction of
+ * a second each); the speech model, when installed, transcribes the songs not found, one at a time
+ * and only while nothing heavier (genre detection, Studio) is running.
  */
 interface AutoLyricsState {
   enabled: boolean;
@@ -55,13 +64,19 @@ let announced: { added: number } | null = null;
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The speech model can transcribe here (it's in this build and downloaded). */
+const modelReady = () => generatorAvailable() && !!installedModel();
+
 export async function refreshAutoLyrics(): Promise<void> {
   const db = await openDb();
   const enabled = await getSetting(db, 'lyrics.auto', false);
-  useAutoLyrics.setState({ enabled, ...(await lyricsProgress(db, LONG_FORM_SECONDS)) });
+  useAutoLyrics.setState({
+    enabled,
+    ...(await lyricsProgress(db, LONG_FORM_SECONDS, modelReady())),
+  });
 }
 
-/** Turns background lyrics on or off (the speech model must be installed to turn it on). */
+/** Turns background lyrics on or off (needs internet lookups or the speech model). */
 export async function setAutoLyrics(on: boolean): Promise<void> {
   useAutoLyrics.setState({ enabled: on });
   await setSetting(await openDb(), 'lyrics.auto', on);
@@ -72,29 +87,53 @@ export async function setAutoLyrics(on: boolean): Promise<void> {
   }
 }
 
-/** Starts (or resumes) the background generator if it's on. `retryErrors` retries failed songs. */
+/** Starts (or resumes) the background lyrics if it's on. `retryErrors` retries failed songs. */
 export function startAutoLyrics(retryErrors = false): void {
-  if (loop || !generatorAvailable()) return;
+  if (loop) return;
   const retryBefore = retryErrors ? Date.now() : 0;
   stopRequested = false;
   loop = (async () => {
     const db = await openDb();
     if (!(await getSetting(db, 'lyrics.auto', false))) return;
     useAutoLyrics.setState({ enabled: true, running: true });
+    // Several network failures in a row: leave the rest for next time.
+    let offlineMisses = 0;
     try {
       while (!stopRequested) {
-        if (!installedModel()) {
+        const online = (await loadOnline()) && offlineMisses < 3;
+        const model = modelReady();
+        if (!online && !model && offlineMisses < 3) {
           await setAutoLyrics(false);
-          toast('Lyrics for every song is off: the speech model was removed', 'information-circle');
+          toast(
+            'Lyrics for every song is off: turn on internet lookups or download the speech model',
+            'information-circle',
+          );
           break;
         }
-        // Foreground only (iOS has no GPU in the background), and not during genre detection or
-        // Studio (preparing a song loads a big model; singing needs the CPU for glitch-free audio).
-        if (AppState.currentState !== 'active' || useAnalysis.getState().running || studioBusy()) {
+        if (AppState.currentState !== 'active') {
           await wait(3000);
           continue;
         }
         const playing = currentTrack(usePlayer.getState())?.id;
+        if (online) {
+          const id = await nextOnlineLyricsCandidate(db, LONG_FORM_SECONDS, playing);
+          if (id !== null) {
+            const [t] = await getTracksByIds(db, [id]);
+            if (!t) break;
+            const r = await lyricsFromOnline(db, t);
+            offlineMisses = r === 'error' ? offlineMisses + 1 : 0;
+            if (r === 'found' && announced) announced.added++;
+            useAutoLyrics.setState(await lyricsProgress(db, LONG_FORM_SECONDS, model));
+            continue;
+          }
+        }
+        if (!model) break;
+        // Foreground only (iOS has no GPU in the background), and not during genre detection or
+        // Studio (preparing a song loads a big model; singing needs the CPU for glitch-free audio).
+        if (useAnalysis.getState().running || studioBusy()) {
+          await wait(3000);
+          continue;
+        }
         const id = await nextLyricsCandidate(db, LONG_FORM_SECONDS, retryBefore, playing);
         if (id === null) break;
         const [t] = await getTracksByIds(db, [id]);
@@ -126,7 +165,7 @@ export function startAutoLyrics(retryErrors = false): void {
         } finally {
           useAutoLyrics.setState({ currentId: null, progress: 0 });
         }
-        useAutoLyrics.setState(await lyricsProgress(db, LONG_FORM_SECONDS));
+        useAutoLyrics.setState(await lyricsProgress(db, LONG_FORM_SECONDS, true));
         bumpLibrary();
       }
     } finally {
@@ -148,10 +187,10 @@ export function startAutoLyrics(retryErrors = false): void {
 export async function autoLyricsForNewTracks(announce = false): Promise<void> {
   await refreshAutoLyrics();
   const s = useAutoLyrics.getState();
-  if (!s.enabled || !generatorAvailable() || !installedModel()) return;
+  if (!s.enabled || (!(await loadOnline()) && !modelReady())) return;
   if (announce && s.left) {
     announced ??= { added: 0 };
-    const message = `Writing lyrics for ${s.left} song${s.left > 1 ? 's' : ''} in the background`;
+    const message = `Finding lyrics for ${s.left} song${s.left > 1 ? 's' : ''} in the background`;
     // After the import's own "… added" toast has gone.
     let tries = 0;
     const show = () => {

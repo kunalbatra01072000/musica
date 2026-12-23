@@ -12,10 +12,10 @@ import {
 } from '../db/repos/studio';
 import type { Db } from '../db/types';
 import { hzToMidi, karaokeLines, lineAt, melodyFromPitch } from '../studio/melody';
-import { backingMix, layerMix, layerSpan } from '../studio/layers';
+import { backingMix, layerMix, layerSpan, takeSpan } from '../studio/layers';
 import { noteAt, pitchCredit, pitchDistance, ScoreKeeper, stars } from '../studio/scoring';
 import { bestLag, onsetEnvelope } from '../studio/align';
-import { defaultSection, endAtLine, startAtLine } from '../studio/section';
+import { clampSection, defaultSection, endAtLine, linesWithin, startAtLine } from '../studio/section';
 import { testDb } from './fixtures/db';
 
 const midiToHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
@@ -440,6 +440,20 @@ describe('vocal layering', () => {
     // A take that runs on past the first one.
     expect(layerSpan(base, 70, 60)).toEqual([30, 131.5]);
     expect(layerSpan(rec({ mixStart: 30, mixEnd: 95 }), 10, 5)).toEqual([10, 95]);
+  });
+
+  it('records a new voice only within the take it is sung over', () => {
+    const take = takeSpan(rec({ mixStart: 30, duration: 60 }));
+    expect(take).toEqual({ start: 30, end: 90 });
+    expect(takeSpan(rec({ mixStart: 30, mixEnd: 95 }))).toEqual({ start: 30, end: 95 });
+    // A line-based section is cut to the take; one entirely outside it becomes the whole take.
+    expect(clampSection({ start: 20, end: 60 }, take)).toEqual({ start: 30, end: 60 });
+    expect(clampSection({ start: 100, end: 140 }, take)).toEqual(take);
+    const line = (start: number, end: number) => ({ start, end, words: [] });
+    expect(linesWithin([line(10, 14), line(31, 35), line(85, 90.5), line(88, 93)], take)).toEqual([
+      line(31, 35),
+      line(85, 90.5),
+    ]);
   });
 });
 

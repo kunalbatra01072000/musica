@@ -36,6 +36,7 @@ import {
   prepareBacking,
   saveTake,
 } from '@/studio/recordings';
+import { takeSpan } from '@/studio/layers';
 import { ScoreKeeper, stars } from '@/studio/scoring';
 import {
   defaultSection,
@@ -44,6 +45,8 @@ import {
   LEAD,
   longIntroEnd,
   longOutroStart,
+  clampSection,
+  linesWithin,
   type Section,
   startAtLine,
   wholeSong,
@@ -68,7 +71,8 @@ interface Pending {
   takeSeconds: number;
   latencyMs: number;
   onSpeaker: boolean;
-  score: number;
+  /** Null when singing over a recording (no scoring there). */
+  score: number | null;
   lineScores: (number | null)[];
 }
 
@@ -115,9 +119,12 @@ export default function Sing() {
   const [section, setSectionState] = useState<Section | null>(null);
   const sectionRef = useRef<Section | null>(null);
   const lastPos = useRef(0);
+  // Over a recording: only the stretch of the song it covers can be sung over.
+  const limitRef = useRef<Section | null>(null);
   const setSection = useCallback((sec: Section) => {
-    sectionRef.current = sec;
-    setSectionState(sec);
+    const s = limitRef.current ? clampSection(sec, limitRef.current) : sec;
+    sectionRef.current = s;
+    setSectionState(s);
   }, []);
   const playing = useLive((s) => s.playing);
   const position = useLive((s) => Math.floor(s.position));
@@ -185,10 +192,13 @@ export default function Sing() {
           : null;
       const kl = karaokeLines(lyricLines, a.words, r.duration);
       setLines(kl);
-      setSection(defaultSection(kl, r.duration));
-      scorer.current = new ScoreKeeper(a.melody, kl);
+      const limit = limitRef.current;
+      setSection(limit ?? defaultSection(kl, r.duration));
+      // Singing over a recording isn't scored (harmonies and ad-libs aren't the melody).
+      scorer.current = limit ? null : new ScoreKeeper(a.melody, kl);
+      if (limit) studio.seek(limit.start);
       useLive.setState({
-        position: 0,
+        position: limit?.start ?? 0,
         playing: false,
         pitch: 0,
         level: 0,
@@ -214,6 +224,7 @@ export default function Sing() {
           return;
         }
         layerRef.current = backing;
+        limitRef.current = takeSpan(backing.base);
         setLayer(backing);
       }
       await start(t, a, backing);
@@ -381,7 +392,9 @@ export default function Sing() {
     else {
       const end = Math.min(section?.end ?? duration, duration);
       const pos = useLive.getState().position;
-      if (duration && (pos >= duration - 0.5 || Math.abs(pos - end) < 0.75)) {
+      const limit = limitRef.current;
+      const outside = !!limit && (pos < limit.start - 0.5 || pos > limit.end);
+      if (duration && (outside || pos >= duration - 0.5 || Math.abs(pos - end) < 0.75)) {
         studio.seek(section?.start ?? 0);
         scorer.current?.reset();
       }
@@ -401,8 +414,12 @@ export default function Sing() {
   const jump = (seconds: number) => {
     if (recording || countIn) return;
     haptic.tap();
-    MusicaStudio?.seek(Math.max(0, seconds));
-    useLive.setState({ position: Math.max(0, seconds) });
+    const limit = limitRef.current;
+    const to = limit
+      ? Math.min(limit.end - 1, Math.max(limit.start, seconds))
+      : Math.max(0, seconds);
+    MusicaStudio?.seek(to);
+    useLive.setState({ position: to });
   };
 
   const lineText = (i: number) => lines[i]?.words.map((w) => w.text).join(' ') ?? '';
@@ -410,6 +427,11 @@ export default function Sing() {
   const lineActions = (i: number) => {
     const line = lines[i];
     if (!line || !section || recording) return;
+    const limit = limitRef.current;
+    if (limit && !linesWithin([line], limit).length) {
+      toast('That line is outside your take', 'information-circle');
+      return;
+    }
     showActions({
       title: lineText(i),
       actions: [
@@ -434,6 +456,31 @@ export default function Sing() {
 
   const sectionMenu = () => {
     if (!section || recording) return;
+    const limit = limitRef.current;
+    if (limit) {
+      showActions({
+        title: 'What to record',
+        subtitle: 'A new voice is recorded within your take.',
+        actions: [
+          {
+            label: 'Your whole take',
+            icon: 'layers-outline',
+            selected: section.start === limit.start && section.end === limit.end,
+            onPress: () => setSection(limit),
+          },
+          ...(linesWithin(lines, limit).length
+            ? [
+                {
+                  label: 'Choose lines…',
+                  icon: 'list-outline' as const,
+                  onPress: () => setLinesOpen(true),
+                },
+              ]
+            : []),
+        ],
+      });
+      return;
+    }
     const trimmed = defaultSection(lines, duration);
     showActions({
       title: 'What to record',
@@ -501,7 +548,7 @@ export default function Sing() {
         takeSeconds: r.duration,
         latencyMs: measured ?? r.latencyMs,
         onSpeaker: wasOnSpeaker,
-        score: scorer.current?.score ?? 0,
+        score: scorer.current ? scorer.current.score : null,
         lineScores: scorer.current?.lineScores() ?? [],
       });
     } catch (e) {
@@ -584,7 +631,7 @@ export default function Sing() {
         onSpeaker: pending.onSpeaker,
         mix,
         score: pending.score,
-        lineScores: pending.lineScores,
+        lineScores: pending.score === null ? null : pending.lineScores,
         layer,
       });
       // The backing moved into the library with the new recording.
@@ -641,14 +688,18 @@ export default function Sing() {
               : (track?.artist ?? '')}
           </Txt>
         </View>
-        <View style={styles.scoreBadge} accessibilityLabel={`Score ${score}`}>
-          <Txt variant="caption" tone="white" style={{ opacity: 0.7, letterSpacing: 0 }}>
-            SCORE
-          </Txt>
-          <Txt variant="headline" tone="white">
-            {phase === 'ready' ? score : '–'}
-          </Txt>
-        </View>
+        {layer || overId !== null ? (
+          <View style={{ minWidth: 56 }} />
+        ) : (
+          <View style={styles.scoreBadge} accessibilityLabel={`Score ${score}`}>
+            <Txt variant="caption" tone="white" style={{ opacity: 0.7, letterSpacing: 0 }}>
+              SCORE
+            </Txt>
+            <Txt variant="headline" tone="white">
+              {phase === 'ready' ? score : '–'}
+            </Txt>
+          </View>
+        )}
       </View>
 
       {phase === 'loading' && <ActivityIndicator color="#fff" style={{ marginTop: 120 }} />}
@@ -777,14 +828,18 @@ export default function Sing() {
                 >
                   <Ionicons name="cut-outline" size={14} color="#fff" />
                   <Txt variant="caption" tone="white" style={{ letterSpacing: 0 }}>
-                    {isWholeSong(section, duration)
-                      ? 'Records the whole song'
-                      : `Records ${fmtTime(section.start)} – ${fmtTime(section.end)}`}
+                    {limitRef.current &&
+                    section.start === limitRef.current.start &&
+                    section.end === limitRef.current.end
+                      ? 'Records over your whole take'
+                      : isWholeSong(section, duration)
+                        ? 'Records the whole song'
+                        : `Records ${fmtTime(section.start)} – ${fmtTime(section.end)}`}
                   </Txt>
                   {!recording && <Ionicons name="chevron-down" size={12} color="#fff" />}
                 </Pressable>
               )}
-              {!recording && intro !== null && position < intro - LEAD - 1 && (
+              {!recording && !layer && intro !== null && position < intro - LEAD - 1 && (
                 <Pressable
                   style={styles.skipPill}
                   onPress={() => jump(intro - LEAD)}
@@ -922,7 +977,7 @@ export default function Sing() {
             <LinesSheet
               visible={linesOpen}
               onClose={() => setLinesOpen(false)}
-              lines={lines}
+              lines={limitRef.current ? linesWithin(lines, limitRef.current) : lines}
               section={section}
               duration={duration}
               canJump={!recording}
@@ -958,30 +1013,40 @@ export default function Sing() {
       >
         <View style={styles.summaryWrap}>
           <View style={[styles.summary, { backgroundColor: colors.elevated }]}>
-            <Txt variant="caption" tone="secondary" style={{ letterSpacing: 1 }}>
-              YOUR SCORE
-            </Txt>
-            <Txt variant="display" style={{ fontSize: 64, lineHeight: 72 }}>
-              {pending?.score ?? 0}
-            </Txt>
-            <View style={{ flexDirection: 'row', gap: 4 }}>
-              {Array.from({ length: 5 }, (_, i) => (
-                <Ionicons
-                  key={i}
-                  name={i < stars(pending?.score ?? 0) ? 'star' : 'star-outline'}
-                  size={26}
-                  color="#FFB800"
-                />
-              ))}
-            </View>
-            <Txt variant="subhead" tone="secondary" style={{ textAlign: 'center' }}>
-              {(pending?.score ?? 0) >= 75
-                ? 'Brilliant! '
-                : (pending?.score ?? 0) >= 45
-                  ? 'Nice one. '
-                  : ''}
-              Keep it to listen any time, re-mix it or share it.
-            </Txt>
+            {pending?.score == null ? (
+              <>
+                <Ionicons name="layers" size={44} color={colors.accent} />
+                <Txt variant="title" style={{ textAlign: 'center' }}>
+                  {layer ? `Voice ${layer.base.layers + 1} recorded` : 'Take recorded'}
+                </Txt>
+                <Txt variant="subhead" tone="secondary" style={{ textAlign: 'center' }}>
+                  Keep it to hear the voices together, re-mix it or share it.
+                </Txt>
+              </>
+            ) : (
+              <>
+                <Txt variant="caption" tone="secondary" style={{ letterSpacing: 1 }}>
+                  YOUR SCORE
+                </Txt>
+                <Txt variant="display" style={{ fontSize: 64, lineHeight: 72 }}>
+                  {pending.score}
+                </Txt>
+                <View style={{ flexDirection: 'row', gap: 4 }}>
+                  {Array.from({ length: 5 }, (_, i) => (
+                    <Ionicons
+                      key={i}
+                      name={i < stars(pending.score ?? 0) ? 'star' : 'star-outline'}
+                      size={26}
+                      color="#FFB800"
+                    />
+                  ))}
+                </View>
+                <Txt variant="subhead" tone="secondary" style={{ textAlign: 'center' }}>
+                  {pending.score >= 75 ? 'Brilliant! ' : pending.score >= 45 ? 'Nice one. ' : ''}
+                  Keep it to listen any time, re-mix it or share it.
+                </Txt>
+              </>
+            )}
             <Button
               title="Save recording"
               icon="download-outline"

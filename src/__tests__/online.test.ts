@@ -5,6 +5,7 @@ import type { Db } from '../db/types';
 import type { MoodScores } from '../ml/mood';
 import { lookUpSong } from '../online/enrich';
 import { type AudioFeatures, featuresToMood, genreTitle, matchScore, pickGenres } from '../online/facts';
+import { type LrclibRecord, lookUpLyrics, mainArtist, pickLyrics } from '../online/lyrics';
 import { testDb } from './fixtures/db';
 
 const features = (o: Partial<AudioFeatures>): AudioFeatures => ({
@@ -177,5 +178,44 @@ describe('online enrichment', () => {
     await saveLookup(db, trackId, { status: 'found' });
     expect(await pendingLookups(db)).toEqual([]);
     expect(await lookupProgress(db)).toEqual({ found: 1, done: 1, total: 1 });
+  });
+});
+
+describe('online lyrics (LRCLIB)', () => {
+  const rec = (o: Partial<LrclibRecord>): LrclibRecord => ({
+    id: 1,
+    trackName: 'Heart Attack',
+    artistName: 'Demi Lovato',
+    duration: 211,
+    plainLyrics: 'Putting my defenses up',
+    syncedLyrics: null,
+    ...o,
+  });
+  const song = { title: 'Heart Attack', artist: 'Demi Lovato', album: 'Demi', duration: 210 };
+
+  it('picks the same song by title, main artist and length, synced first', () => {
+    expect(mainArtist('Katy Perry feat. Bebe Rexha')).toBe('Katy Perry');
+    expect(mainArtist('A, B & C')).toBe('A');
+    const synced = rec({ id: 2, duration: 213, syncedLyrics: '[00:00.17] Putting my defenses up' });
+    expect(pickLyrics([rec({}), synced], song)?.id).toBe(2);
+    expect(pickLyrics([rec({ duration: 260 })], song)).toBeNull();
+    expect(pickLyrics([rec({ artistName: 'Someone Else' })], song)).toBeNull();
+    expect(pickLyrics([rec({ trackName: 'Heart Attack (Official Video)' })], song)?.id).toBe(1);
+    expect(pickLyrics([rec({ plainLyrics: null })], song)).toBeNull();
+  });
+
+  it('asks for the exact song, then searches', async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      urls.push(url);
+      const body = url.includes('/api/get')
+        ? null
+        : [rec({ syncedLyrics: '[00:00.17] Putting my defenses up' })];
+      return { ok: !!body, status: body ? 200 : 404, json: async () => body } as Response;
+    }) as unknown as typeof fetch;
+    const found = await lookUpLyrics({ ...song, artist: 'Demi Lovato feat. X' }, fetchImpl);
+    expect(found).toEqual({ content: '[00:00.17] Putting my defenses up', synced: true });
+    expect(urls[0]).toContain('/api/get?track_name=Heart+Attack&artist_name=Demi+Lovato&duration=210');
+    expect(urls[1]).toContain('/api/search?');
   });
 });

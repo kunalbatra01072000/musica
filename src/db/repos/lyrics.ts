@@ -79,12 +79,21 @@ export async function nextLyricsCandidate(
   return row?.id ?? null;
 }
 
-/** True when the background generator will still try this song (no lyrics, not tried yet). */
-export async function awaitingAutoLyrics(db: Db, trackId: number, longFormSeconds: number): Promise<boolean> {
+/** True when background lyrics will still try this song (no lyrics, not tried yet). */
+export async function awaitingAutoLyrics(
+  db: Db,
+  trackId: number,
+  longFormSeconds: number,
+  withModel = true,
+  now = Date.now(),
+): Promise<boolean> {
   const row = await db.get<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM tracks t WHERE t.id = ? AND ${AUTO_WHERE}
-       AND NOT EXISTS (SELECT 1 FROM lyrics_attempts la WHERE la.track_id = t.id AND la.result <> 'error')`,
-    [trackId, longFormSeconds],
+    withModel
+      ? `SELECT COUNT(*) AS n FROM tracks t WHERE t.id = ? AND ${AUTO_WHERE}
+       AND NOT EXISTS (SELECT 1 FROM lyrics_attempts la WHERE la.track_id = t.id AND la.result <> 'error')`
+      : `SELECT COUNT(*) AS n FROM tracks t WHERE t.id = ? AND ${AUTO_WHERE}
+       AND NOT EXISTS (SELECT 1 FROM lyrics_online lo WHERE lo.track_id = t.id AND ${ONLINE_FRESH})`,
+    withModel ? [trackId, longFormSeconds] : [trackId, longFormSeconds, ...onlineFreshArgs(now)],
   );
   return !!row?.n;
 }
@@ -106,16 +115,60 @@ export async function recordLyricsAttempt(
 export async function lyricsProgress(
   db: Db,
   longFormSeconds: number,
+  /** Without the speech model, songs looked up online count as done. */
+  withModel = true,
+  now = Date.now(),
 ): Promise<{ found: number; none: number; left: number }> {
+  const pending = withModel
+    ? `NOT EXISTS (SELECT 1 FROM lyrics_attempts la WHERE la.track_id = t.id AND la.result <> 'error')`
+    : `NOT EXISTS (SELECT 1 FROM lyrics_online lo WHERE lo.track_id = t.id AND ${ONLINE_FRESH})`;
   const row = await db.get<{ found: number; none: number; left: number }>(
     `SELECT
-       (SELECT COUNT(*) FROM lyrics_attempts WHERE result = 'found') AS found,
+       (SELECT COUNT(*) FROM lyrics_attempts WHERE result = 'found')
+         + (SELECT COUNT(*) FROM lyrics_online WHERE result = 'found') AS found,
        (SELECT COUNT(*) FROM lyrics_attempts WHERE result = 'none') AS none,
-       (SELECT COUNT(*) FROM tracks t WHERE ${AUTO_WHERE}
-         AND NOT EXISTS (SELECT 1 FROM lyrics_attempts la WHERE la.track_id = t.id AND la.result <> 'error')) AS left`,
-    [longFormSeconds],
+       (SELECT COUNT(*) FROM tracks t WHERE ${AUTO_WHERE} AND ${pending}) AS left`,
+    withModel ? [longFormSeconds] : [longFormSeconds, ...onlineFreshArgs(now)],
   );
   return { found: row?.found ?? 0, none: row?.none ?? 0, left: row?.left ?? 0 };
+}
+
+// ---------- Lyrics looked up online ----------
+
+const DAY = 86_400_000;
+/** An online attempt still counts: a hit, a miss in the last 30 days or an error today. */
+const ONLINE_FRESH = `(lo.result = 'found' OR (lo.result = 'none' AND lo.tried_at >= ?)
+  OR (lo.result = 'error' AND lo.tried_at >= ?))`;
+const onlineFreshArgs = (now: number) => [now - 30 * DAY, now - DAY];
+
+/** The next song without lyrics to look up online (the song playing now first). */
+export async function nextOnlineLyricsCandidate(
+  db: Db,
+  longFormSeconds: number,
+  preferId = -1,
+  now = Date.now(),
+): Promise<number | null> {
+  const row = await db.get<{ id: number }>(
+    `SELECT t.id FROM tracks t
+     WHERE ${AUTO_WHERE}
+       AND NOT EXISTS (SELECT 1 FROM lyrics_online lo WHERE lo.track_id = t.id AND ${ONLINE_FRESH})
+     ORDER BY t.id = ? DESC, t.play_count DESC, t.added_at DESC LIMIT 1`,
+    [longFormSeconds, ...onlineFreshArgs(now), preferId],
+  );
+  return row?.id ?? null;
+}
+
+export async function recordOnlineLyrics(
+  db: Db,
+  trackId: number,
+  result: 'found' | 'none' | 'error',
+  at = Date.now(),
+): Promise<void> {
+  await db.run(
+    `INSERT INTO lyrics_online (track_id, tried_at, result) VALUES (?, ?, ?)
+     ON CONFLICT(track_id) DO UPDATE SET tried_at = excluded.tried_at, result = excluded.result`,
+    [trackId, at, result],
+  );
 }
 
 const stem = (name: string) => normKey(name.replace(/\.[^.]+$/, ''));

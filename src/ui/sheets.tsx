@@ -269,7 +269,11 @@ function SheetBody({
                   </Txt>
                 )}
                 {content.subtitle && (
-                  <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+                  <Txt
+                    variant="subhead"
+                    tone="secondary"
+                    numberOfLines={content.artwork !== undefined ? 1 : 6}
+                  >
                     {content.subtitle}
                   </Txt>
                 )}

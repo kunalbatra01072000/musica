@@ -13,7 +13,15 @@ import {
   unanalyzedIds,
 } from '../db/repos/analysis';
 import { insertTrack, LONG_FORM_SECONDS, setTrackGenres, trackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
-import { awaitingAutoLyrics, lyricsProgress, nextLyricsCandidate, recordLyricsAttempt, setLyrics } from '../db/repos/lyrics';
+import {
+  awaitingAutoLyrics,
+  lyricsProgress,
+  nextLyricsCandidate,
+  nextOnlineLyricsCandidate,
+  recordLyricsAttempt,
+  recordOnlineLyrics,
+  setLyrics,
+} from '../db/repos/lyrics';
 import type { Db } from '../db/types';
 import { centroid, decode, encode, normalize, project, similarity } from '../ml/embedding';
 import { mainGenres, splitLabel, suggestGenres, topStyles } from '../ml/genres';
@@ -352,5 +360,27 @@ describe('lyrics for every song', () => {
     await recordLyricsAttempt(db, a, 'none', 3000);
     expect(await nextLyricsCandidate(db, LONG_FORM_SECONDS, 4000)).toBeNull();
     expect(await lyricsProgress(db, LONG_FORM_SECONDS)).toEqual({ found: 1, none: 1, left: 0 });
+  });
+
+  it('looks songs up online once, retrying misses after a month and errors after a day', async () => {
+    const db = await testDb();
+    const a = await addTrack(db, 'A', 'LP');
+    const b = await addTrack(db, 'B', 'LP');
+    const day = 86_400_000;
+    const now = 100 * day;
+    expect(await nextOnlineLyricsCandidate(db, LONG_FORM_SECONDS, b, now)).toBe(b);
+    // Without the speech model, a song looked up online is done either way.
+    await recordOnlineLyrics(db, b, 'none', now);
+    expect(await awaitingAutoLyrics(db, b, LONG_FORM_SECONDS, false, now)).toBe(false);
+    expect(await awaitingAutoLyrics(db, b, LONG_FORM_SECONDS, true, now)).toBe(true);
+    await setLyrics(db, a, 'online', '[00:01.00]Hello');
+    await recordOnlineLyrics(db, a, 'found', now);
+    expect(await nextOnlineLyricsCandidate(db, LONG_FORM_SECONDS, -1, now)).toBeNull();
+    expect(await lyricsProgress(db, LONG_FORM_SECONDS, false, now)).toEqual({ found: 1, none: 0, left: 0 });
+    expect((await lyricsProgress(db, LONG_FORM_SECONDS, true, now)).left).toBe(1);
+    expect(await nextOnlineLyricsCandidate(db, LONG_FORM_SECONDS, -1, now + 31 * day)).toBe(b);
+    await recordOnlineLyrics(db, b, 'error', now);
+    expect(await nextOnlineLyricsCandidate(db, LONG_FORM_SECONDS, -1, now + day / 2)).toBeNull();
+    expect(await nextOnlineLyricsCandidate(db, LONG_FORM_SECONDS, -1, now + 2 * day)).toBe(b);
   });
 });

@@ -49,3 +49,14 @@ export function endAtLine(s: Section, line: KaraokeLine, duration: number): Sect
   const end = Math.min(duration, line.end + 1.5);
   return { start: end - s.start >= MIN_SECTION ? s.start : 0, end };
 }
+
+/** `s` kept within `limit` (all of `limit` when too little of `s` is left). */
+export function clampSection(s: Section, limit: Section): Section {
+  const start = Math.max(s.start, limit.start);
+  const end = Math.min(s.end, limit.end);
+  return end - start >= MIN_SECTION ? { start, end } : { ...limit };
+}
+
+/** Lines sung within `limit` (with a little slack at the edges). */
+export const linesWithin = <T extends KaraokeLine>(lines: T[], limit: Section): T[] =>
+  lines.filter((l) => l.start >= limit.start - 1 && l.end <= limit.end + 1);

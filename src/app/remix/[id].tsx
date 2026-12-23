@@ -83,6 +83,7 @@ export default function RemixScreen() {
       artistId: remix.artistId ?? undefined,
       albumId: remix.albumId ?? undefined,
       keepOrder: remix.keepOrder,
+      scale: remix.plan.scale ?? 1,
     });
   };
   const years = chapters.map((c) => /^\d{4}/.exec(c.caption ?? '')?.[0]).filter(Boolean);

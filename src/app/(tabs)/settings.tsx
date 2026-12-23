@@ -2,23 +2,16 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { exportBackup, pickAndRestore } from '@/backup/backup';
 import { countPendingSuggestions } from '@/db/repos/analysis';
 import { useQuery } from '@/hooks/useQuery';
 import { pickAudioFiles, pickFolder, pickLyricsFiles } from '@/import/sources';
-import { refreshAutoLyrics, setAutoLyrics, useAutoLyrics } from '@/lyrics/auto';
+import { refreshAutoLyrics, setAutoLyrics, startAutoLyrics, useAutoLyrics } from '@/lyrics/auto';
 import { enableStudio } from '@/studio/enable';
 import { setStudioMode, useStudio } from '@/studio/model';
-import {
-  deleteModels,
-  type HindiScript,
-  hindiScript,
-  installedModel,
-  setHindiScript,
-  WHISPER_MODELS,
-} from '@/lyrics/generate';
+import { deleteModels, installedModel, WHISPER_MODELS } from '@/lyrics/generate';
 import { withSpeechModel } from '@/lyrics/generateFlow';
 import { refreshAnalysisProgress, useAnalysis } from '@/ml/queue';
 import { lookUpAgain, refreshEnrich, setEnrich, useEnrich } from '@/online/enrich';
@@ -26,9 +19,11 @@ import { setOnline, useOnline } from '@/online/settings';
 import { CROSSFADE_OPTIONS, fmtRate, SPEEDS } from '@/player/crossfade';
 import { loadPlayerPrefs, setCrossfade, setRate, setSmartShuffle } from '@/player/engine';
 import { usePlayer } from '@/player/store';
+import { REMIX_LENGTHS, type RemixLength } from '@/remix/length';
+import { loadRemixLengths, setRemixLength, useRemixLengths } from '@/remix/settings';
 import { toast, useToast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
-import { layout, radius, space, type ThemeMode } from '@/theme/tokens';
+import { layout, space } from '@/theme/tokens';
 import { Card, Divider, haptic, type IconName, plural, Txt } from '@/ui/primitives';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 import { confirm, showActions } from '@/ui/sheets';
@@ -40,11 +35,20 @@ const fmtBytes = (n: number) =>
       ? `${Math.round(n / 1e6)} MB`
       : `${Math.round(n / 1e3)} KB`;
 
+/** Explains a setting in a sheet (the ⓘ next to its name). */
+const explain = (title: string, text: string) =>
+  showActions({
+    title,
+    subtitle: text,
+    actions: [{ label: 'Got it', icon: 'checkmark', onPress: () => {} }],
+  });
+
 function Row({
   icon,
   color,
   title,
   subtitle,
+  info,
   value,
   onPress,
   right,
@@ -52,8 +56,10 @@ function Row({
   icon: IconName;
   color: string;
   title: string;
-  /** A line under the title explaining what it does. */
+  /** A short status line under the title. */
   subtitle?: string;
+  /** What the setting does, behind an ⓘ next to the title. */
+  info?: string;
   value?: string;
   onPress?: () => void;
   right?: ReactNode;
@@ -70,15 +76,32 @@ function Row({
         <Ionicons name={icon} size={16} color="#fff" />
       </View>
       <View style={{ flex: 1 }}>
-        <Txt variant="body">{title}</Txt>
+        <View style={styles.titleRow}>
+          <Txt variant="body" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {title}
+          </Txt>
+          {info && (
+            <Pressable
+              onPress={() => {
+                haptic.tap();
+                explain(title, info);
+              }}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={`About ${title}`}
+            >
+              <Ionicons name="information-circle-outline" size={18} color={colors.textTertiary} />
+            </Pressable>
+          )}
+        </View>
         {subtitle && (
-          <Txt variant="caption" tone="secondary" style={{ letterSpacing: 0 }}>
+          <Txt variant="caption" tone="secondary" numberOfLines={2} style={{ letterSpacing: 0 }}>
             {subtitle}
           </Txt>
         )}
       </View>
       {value && (
-        <Txt variant="callout" tone="secondary">
+        <Txt variant="callout" tone="secondary" numberOfLines={1}>
           {value}
         </Txt>
       )}
@@ -139,26 +162,127 @@ function PlaybackSection() {
 
 function SmartSection() {
   const { colors } = useTheme();
-  const smart = usePlayer((s) => s.smartShuffle);
-  const { running, done, failed, total, auto } = useAnalysis();
-  const { data: pending } = useQuery((db) => countPendingSuggestions(db));
-  const [model, setModel] = useState(installedModel);
-  const [script, setScript] = useState<HindiScript>('roman');
-  useEffect(() => {
-    void hindiScript().then(setScript);
-  }, []);
+  const online = useOnline((s) => s.enabled);
+  const enrich = useEnrich();
   const autoLyrics = useAutoLyrics();
   useEffect(() => {
-    void refreshAnalysisProgress();
+    void refreshEnrich();
     void refreshAutoLyrics();
   }, []);
   const lyricsStatus = !autoLyrics.enabled
     ? undefined
     : autoLyrics.running && autoLyrics.left
-      ? `${autoLyrics.left} to go`
+      ? `${plural(autoLyrics.left, 'song')} to go`
       : autoLyrics.left
-        ? 'Paused'
+        ? `Paused · ${plural(autoLyrics.left, 'song')} to go`
         : 'Up to date';
+  return (
+    <Card>
+      <Row
+        icon="globe"
+        color="#3E63DD"
+        title="Internet lookups"
+        info="Looks up what your songs are missing on free music services: lyrics (LRCLIB), genres, moods and album years (MusicBrainz, ReccoBeats, iTunes) and covers (iTunes, Cover Art Archive). Only song, album and artist names are sent; your music never leaves your phone, and your own tags and edits are never changed."
+        right={
+          <Switch
+            value={online}
+            onValueChange={(v) => {
+              haptic.tap();
+              void setOnline(v).then(() => v && startAutoLyrics());
+            }}
+            trackColor={{ true: colors.accent }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Allow internet lookups"
+          />
+        }
+      />
+      {online && (
+        <>
+          <Divider inset={56} />
+          <Row
+            icon="sparkles"
+            color="#30A46C"
+            title="Fill in missing info"
+            info="Genres, moods and album years for songs that don't have them, from free music services, so your phone doesn't have to work them out."
+            subtitle={
+              enrich.enabled && enrich.total
+                ? `${enrich.running ? 'Looking up' : 'Looked up'} ${enrich.done} of ${enrich.total} · ${enrich.found} found`
+                : undefined
+            }
+            right={
+              <Switch
+                value={enrich.enabled}
+                onValueChange={(v) => {
+                  haptic.tap();
+                  void setEnrich(v);
+                }}
+                trackColor={{ true: colors.accent }}
+                thumbColor="#FFFFFF"
+                accessibilityLabel="Fill in missing info from the internet"
+              />
+            }
+          />
+          {enrich.enabled && !enrich.running && enrich.done > enrich.found && (
+            <>
+              <Divider inset={56} />
+              <Row
+                icon="refresh"
+                color="#30A46C"
+                title="Look up again"
+                subtitle={`${plural(enrich.done - enrich.found, 'song')} not found yet`}
+                onPress={() => void lookUpAgain()}
+              />
+            </>
+          )}
+          <Divider inset={56} />
+          <Row
+            icon="image"
+            color="#F76B15"
+            title="Find missing covers"
+            onPress={() => router.push('/health/artwork')}
+          />
+        </>
+      )}
+      <Divider inset={56} />
+      <Row
+        icon="musical-notes"
+        color="#D6409F"
+        title="Lyrics for every song"
+        info={
+          online
+            ? 'Finds lyrics online for songs without them, synced to the music where possible. With the speech model downloaded, songs not found are transcribed on this phone.'
+            : 'Transcribes songs without lyrics on this phone with the speech model. Turn on internet lookups to find most lyrics online in seconds instead.'
+        }
+        subtitle={lyricsStatus}
+        right={
+          <Switch
+            value={autoLyrics.enabled}
+            onValueChange={(v) => {
+              haptic.tap();
+              if (!v) return void setAutoLyrics(false);
+              if (online) return void setAutoLyrics(true);
+              withSpeechModel(() => setAutoLyrics(true));
+            }}
+            trackColor={{ true: colors.accent }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Lyrics for every song"
+          />
+        }
+      />
+    </Card>
+  );
+}
+
+function DeviceSection() {
+  const { colors } = useTheme();
+  const online = useOnline((s) => s.enabled);
+  const smart = usePlayer((s) => s.smartShuffle);
+  const { running, done, failed, total, auto } = useAnalysis();
+  const { data: pending } = useQuery((db) => countPendingSuggestions(db));
+  const [model, setModel] = useState(installedModel);
+  useEffect(() => {
+    void refreshAnalysisProgress();
+  }, []);
   const analysis = running
     ? `${Math.round((done / Math.max(1, total)) * 100)}%`
     : total && done + failed >= total
@@ -174,6 +298,7 @@ function SmartSection() {
         icon="pricetags"
         color="#12A594"
         title="Genres & moods"
+        info="musica listens to each song on this phone to find songs that sound alike (for radios and smart shuffle), and the genre and mood of songs the music services don't know."
         value={analysis}
         onPress={() => router.push('/suggestions')}
       />
@@ -182,7 +307,7 @@ function SmartSection() {
         icon="shuffle"
         color="#6B4EFF"
         title="Smart shuffle"
-        subtitle="Shuffle flows between similar-sounding songs and avoids the same artist twice in a row"
+        info="Shuffle flows between similar-sounding songs and avoids the same artist twice in a row."
         right={
           <Switch
             value={smart}
@@ -198,71 +323,69 @@ function SmartSection() {
       />
       <Divider inset={56} />
       <Row
-        icon="musical-notes"
-        color="#D6409F"
-        title="Lyrics for every song"
-        value={lyricsStatus}
-        right={
-          <Switch
-            value={autoLyrics.enabled}
-            onValueChange={(v) => {
-              haptic.tap();
-              if (!v) return void setAutoLyrics(false);
-              withSpeechModel(async () => {
-                setModel(installedModel());
-                await setAutoLyrics(true);
-              });
-            }}
-            trackColor={{ true: colors.accent }}
-            thumbColor="#FFFFFF"
-            accessibilityLabel="Generate lyrics for every song"
-          />
-        }
-      />
-      <Divider inset={56} />
-      <Row
         icon="mic"
         color="#D6409F"
         title="Speech model"
+        info={`Transcribes lyrics on this phone${online ? ' for songs whose lyrics aren’t found online' : ''}. Hindi and Hinglish lyrics are written in Roman script ("Tum hi ho").`}
         value={model ? `${WHISPER_MODELS[model].label} · ${WHISPER_MODELS[model].mb} MB` : 'Not downloaded'}
-        onPress={
+        onPress={() =>
           model
-            ? () =>
-                confirm({
-                  title: 'Delete the speech model?',
-                  message: 'Frees space. It downloads again the next time you generate lyrics.',
-                  confirm: 'Delete',
-                  destructive: true,
-                  onConfirm: () => {
-                    void setAutoLyrics(false);
-                    deleteModels();
-                    setModel(null);
-                  },
-                })
-            : undefined
+            ? confirm({
+                title: 'Delete the speech model?',
+                message: online
+                  ? 'Frees space. Lyrics are still found online.'
+                  : 'Frees space. It downloads again the next time you get lyrics.',
+                confirm: 'Delete',
+                destructive: true,
+                onConfirm: () => {
+                  if (!online) void setAutoLyrics(false);
+                  deleteModels();
+                  setModel(null);
+                },
+              })
+            : withSpeechModel(() => {
+                setModel(installedModel());
+                toast('Speech model ready', 'checkmark-circle');
+                startAutoLyrics();
+              })
         }
+      />
+    </Card>
+  );
+}
+
+function RemixSection() {
+  const lengths = useRemixLengths();
+  useEffect(() => {
+    void loadRemixLengths();
+  }, []);
+  const pick = (kind: 'album' | 'evolution', title: string) =>
+    showActions({
+      title,
+      subtitle: 'How much of each song plays',
+      actions: (Object.keys(REMIX_LENGTHS) as RemixLength[]).map((l) => ({
+        label: REMIX_LENGTHS[l].label,
+        icon: 'time-outline' as const,
+        selected: lengths[kind] === l,
+        onPress: () => void setRemixLength(kind, l),
+      })),
+    });
+  return (
+    <Card>
+      <Row
+        icon="disc"
+        color="#8E4EC6"
+        title="Album remixes"
+        value={REMIX_LENGTHS[lengths.album].label}
+        onPress={() => pick('album', 'Album remix length')}
       />
       <Divider inset={56} />
       <Row
-        icon="language"
-        color="#D6409F"
-        title="Hindi lyrics"
-        value={script === 'roman' ? 'Roman' : 'Devanagari'}
-        onPress={() =>
-          showActions({
-            title: 'Hindi lyrics',
-            subtitle: 'How lyrics written for Hindi and Hinglish songs are spelled. Applies to new lyrics.',
-            actions: (['roman', 'devanagari'] as const).map((s) => ({
-              label: s === 'roman' ? 'Roman (Tum hi ho)' : 'Devanagari (\u0924\u0941\u092e \u0939\u0940 \u0939\u094b)',
-              icon: 'text-outline' as const,
-              selected: s === script,
-              onPress: () => {
-                setScript(s);
-                void setHindiScript(s);
-              },
-            })),
-          })
-        }
+        icon="time"
+        color="#E5484D"
+        title="Evolution remixes"
+        value={REMIX_LENGTHS[lengths.evolution].label}
+        onPress={() => pick('evolution', 'Evolution remix length')}
       />
     </Card>
   );
@@ -298,132 +421,6 @@ function StudioSection() {
         </>
       )}
     </Card>
-  );
-}
-
-function InternetSection() {
-  const { colors } = useTheme();
-  const online = useOnline((s) => s.enabled);
-  const enrich = useEnrich();
-  useEffect(() => {
-    void refreshEnrich();
-  }, []);
-  return (
-    <>
-      <Card>
-        <Row
-          icon="globe"
-          color="#3E63DD"
-          title="Internet lookups"
-          right={
-            <Switch
-              value={online}
-              onValueChange={(v) => {
-                haptic.tap();
-                void setOnline(v);
-              }}
-              trackColor={{ true: colors.accent }}
-              thumbColor="#FFFFFF"
-              accessibilityLabel="Allow internet lookups"
-            />
-          }
-        />
-        {online && (
-          <>
-            <Divider inset={56} />
-            <Row
-              icon="sparkles"
-              color="#30A46C"
-              title="Fill in missing info"
-              subtitle={
-                !enrich.enabled
-                  ? 'Genres, moods and album years from free music services'
-                  : enrich.total
-                    ? `${enrich.running ? 'Looking up' : 'Looked up'} ${enrich.done} of ${enrich.total} songs · ${enrich.found} found`
-                    : 'Genres, moods and album years from free music services'
-              }
-              right={
-                <Switch
-                  value={enrich.enabled}
-                  onValueChange={(v) => {
-                    haptic.tap();
-                    void setEnrich(v);
-                  }}
-                  trackColor={{ true: colors.accent }}
-                  thumbColor="#FFFFFF"
-                  accessibilityLabel="Fill in missing info from the internet"
-                />
-              }
-            />
-            {enrich.enabled && !enrich.running && enrich.done > enrich.found && (
-              <>
-                <Divider inset={56} />
-                <Row
-                  icon="refresh"
-                  color="#30A46C"
-                  title="Look up again"
-                  subtitle={`${enrich.done - enrich.found} songs weren’t found; services keep adding music`}
-                  onPress={() => void lookUpAgain()}
-                />
-              </>
-            )}
-            <Divider inset={56} />
-            <Row
-              icon="image"
-              color="#F76B15"
-              title="Find missing covers"
-              onPress={() => router.push('/health/artwork')}
-            />
-          </>
-        )}
-      </Card>
-      <Txt variant="subhead" tone="tertiary" style={styles.note}>
-        Finds album covers (iTunes, Cover Art Archive) and fills in genres, moods and album years
-        your songs don’t have (ReccoBeats, MusicBrainz, iTunes), so your phone doesn’t have to work
-        them out. Your tags and edits are never changed. Song, album and artist names are sent;
-        your music never leaves your phone.
-      </Txt>
-    </>
-  );
-}
-
-function ThemePicker() {
-  const { mode, setMode, colors } = useTheme();
-  const opts: { key: ThemeMode; label: string; icon: IconName }[] = [
-    { key: 'system', label: 'Auto', icon: 'phone-portrait-outline' },
-    { key: 'light', label: 'Light', icon: 'sunny-outline' },
-    { key: 'dark', label: 'Dark', icon: 'moon-outline' },
-  ];
-  return (
-    <View style={[styles.segment, { backgroundColor: colors.fill }]}>
-      {opts.map((o) => {
-        const active = mode === o.key;
-        return (
-          <Pressable
-            key={o.key}
-            onPress={() => {
-              haptic.tap();
-              setMode(o.key);
-            }}
-            style={[
-              styles.segItem,
-              active && { backgroundColor: colors.elevated, shadowOpacity: 0.12 },
-            ]}
-            accessibilityRole="button"
-            accessibilityState={{ selected: active }}
-          >
-            <Ionicons name={o.icon} size={16} color={active ? colors.text : colors.textSecondary} />
-            <Txt
-              variant="subhead"
-              tone={active ? 'primary' : 'secondary'}
-              style={{ fontWeight: '600' }}
-            >
-              {o.label}
-            </Txt>
-          </Pressable>
-        );
-      })}
-    </View>
   );
 }
 
@@ -480,19 +477,9 @@ export default function Settings() {
       <ScreenHeader title="Settings" />
       <View style={styles.body}>
         <Txt variant="caption" tone="secondary" style={styles.label}>
-          APPEARANCE
-        </Txt>
-        <ThemePicker />
-
-        <Txt variant="caption" tone="secondary" style={styles.label}>
           PLAYBACK
         </Txt>
         <PlaybackSection />
-        {Platform.OS === 'ios' && (
-          <Card style={{ marginTop: space.md }}>
-            <Row icon="mic" color="#E5484D" title="Siri" onPress={() => router.push('/siri')} />
-          </Card>
-        )}
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
           STUDIO
@@ -500,6 +487,15 @@ export default function Settings() {
         <StudioSection />
         <Txt variant="subhead" tone="tertiary" style={styles.note}>
           Sing along to your songs: karaoke with the singer removed, pitch scoring and recording.
+        </Txt>
+
+        <Txt variant="caption" tone="secondary" style={styles.label}>
+          REMIXES
+        </Txt>
+        <RemixSection />
+        <Txt variant="subhead" tone="tertiary" style={styles.note}>
+          How long album and artist evolution remixes are. For remixes of songs you pick, you choose
+          the length as you make it.
         </Txt>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
@@ -526,8 +522,14 @@ export default function Settings() {
         </Txt>
         <SmartSection />
         <Txt variant="subhead" tone="tertiary" style={styles.note}>
-          Your music is analysed on this phone to find genres and moods, and to power radios and smart shuffle.
+          With internet lookups on, lyrics, genres, moods, album years and covers come from free
+          music services, so your phone does less work.
         </Txt>
+
+        <Txt variant="caption" tone="secondary" style={styles.label}>
+          ON THIS PHONE
+        </Txt>
+        <DeviceSection />
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
           LIBRARY
@@ -577,11 +579,6 @@ export default function Settings() {
         </Card>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
-          INTERNET
-        </Txt>
-        <InternetSection />
-
-        <Txt variant="caption" tone="secondary" style={styles.label}>
           BACKUP
         </Txt>
         <Card>
@@ -627,23 +624,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: space.md,
     paddingHorizontal: space.lg,
-    height: 52,
+    paddingVertical: space.sm,
+    minHeight: 52,
   },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   icon: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  segment: { flexDirection: 'row', borderRadius: radius.lg, padding: 4 },
-  segItem: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    height: 38,
-    borderRadius: radius.md,
-    shadowColor: '#000',
-    shadowOpacity: 0,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 1 },
-  },
   footer: { textAlign: 'center', marginTop: space.xxxl, letterSpacing: 0 },
   note: { marginTop: space.sm, marginHorizontal: space.xs, lineHeight: 18 },
 });

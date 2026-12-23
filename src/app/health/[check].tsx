@@ -24,7 +24,7 @@ import { withSpeechModel } from '@/lyrics/generateFlow';
 import { applyArtwork, ensureOnline, runBulk } from '@/online/apply';
 import { type ArtCandidate, confident, findArtwork } from '@/online/artwork';
 import { openArtworkSearch } from '@/online/ArtworkSearch';
-import { useOnline } from '@/online/settings';
+import { loadOnline, useOnline } from '@/online/settings';
 import { playTracks } from '@/player/engine';
 import { toast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -249,14 +249,16 @@ function TrackCheck({ check }: { check: TrackCheckKey }) {
       <Button title={`Remove ${plural(tracks.length, 'song')}`} kind="danger" icon="trash-outline" onPress={() => removeMissing(tracks)} />
     ) : check === 'lyrics' ? (
       <Button
-        title="Generate lyrics for all"
+        title="Get lyrics for all"
         icon="sparkles-outline"
-        onPress={() =>
-          withSpeechModel(async () => {
+        onPress={() => {
+          const go = async () => {
             await setAutoLyrics(true);
-            toast('Generating lyrics in the background · see Settings', 'musical-notes');
-          })
-        }
+            toast('Finding lyrics in the background · see Settings', 'musical-notes');
+          };
+          // Online lookups need no download; otherwise the speech model writes them.
+          void loadOnline().then((online) => (online ? go() : withSpeechModel(go)));
+        }}
       />
     ) : (
       <Button

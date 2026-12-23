@@ -29,3 +29,9 @@ export function layerSpan(base: Recording, songStart: number, takeSeconds: numbe
   const baseEnd = base.mixEnd ?? base.mixStart + base.duration;
   return [Math.min(base.mixStart, songStart), Math.max(baseEnd, songStart + takeSeconds + 1.5)];
 }
+
+/** The song stretch a recording covers (s); another voice sung over it is recorded within it. */
+export const takeSpan = (r: Recording): { start: number; end: number } => ({
+  start: r.mixStart,
+  end: r.mixEnd ?? r.mixStart + r.duration,
+});

@@ -3,7 +3,6 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { openDb } from '../db/client';
 import type { TrackRow } from '../db/repos/library';
 import { setLyrics } from '../db/repos/lyrics';
-import { getSetting, setSetting } from '../db/repos/settings';
 import { absUri } from '../lib/paths';
 import { MusicaMedia } from '../native/media';
 import { bumpLibrary } from '../store/library';
@@ -206,8 +205,8 @@ export function pickLanguage(heard: string[]): string {
  * loop, and the Standard model just repeats any hint, so those keep the notes.
  */
 export const HINGLISH_PROMPT = '♪ Dil ki baatein, pyaar ke geet, yeh zindagi ke rang ♪';
-const promptFor = (language: string, kind: ModelKind, script: HindiScript) =>
-  language === 'hi' && kind === 'small' && script === 'roman' ? HINGLISH_PROMPT : '♪ ♪ ♪';
+const promptFor = (language: string, kind: ModelKind) =>
+  language === 'hi' && kind === 'small' ? HINGLISH_PROMPT : '♪ ♪ ♪';
 
 const wordsOf = (s: string) =>
   s
@@ -344,7 +343,7 @@ async function whisperRun(
       language = pickLanguage(heard);
     }
 
-    const prompt = promptFor(language, kind, await hindiScript());
+    const prompt = promptFor(language, kind);
     const res = await step('Transcription failed', () =>
       runJob(
         context.transcribe(path(wav), {
@@ -368,24 +367,14 @@ async function whisperRun(
 async function transcribeNow(t: TrackRow, onProgress?: (f: number) => void): Promise<number> {
   const { segments, language } = await whisperRun(absUri(t.filePath)!, {}, onProgress);
   let lines = segmentsToLines(segments);
-  if (language === 'hi' && (await hindiScript()) === 'roman')
+  // Hindi lyrics are written in Roman script ("Tum hi ho"), the usual way online.
+  if (language === 'hi')
     lines = lines.map((l) => ({ ...l, text: romanizeHindi(l.text) }));
   if (lines.length) {
     await setLyrics(await openDb(), t.id, 'generated', toLrc(lines, { title: t.title, artist: t.artist, album: t.album }));
     bumpLibrary();
   }
   return lines.length;
-}
-
-/** How Hindi lyrics are written: Roman ("Tum hi ho", the usual way online) or Devanagari. */
-export type HindiScript = 'roman' | 'devanagari';
-
-export async function hindiScript(): Promise<HindiScript> {
-  return getSetting<HindiScript>(await openDb(), 'lyrics.hindiScript', 'roman');
-}
-
-export async function setHindiScript(script: HindiScript): Promise<void> {
-  await setSetting(await openDb(), 'lyrics.hindiScript', script);
 }
 
 /**
@@ -398,7 +387,7 @@ export function transcribeWords(audioUri: string, onProgress?: (f: number) => vo
     running = 'manual';
     try {
       const { segments, language } = await whisperRun(audioUri, { maxLen: 1, tokenTimestamps: true }, onProgress);
-      const roman = language === 'hi' && (await hindiScript()) === 'roman';
+      const roman = language === 'hi';
       return segments
         .map((sg) => {
           const w = sg.text.replace(/[\u266a\u266b]/g, '').trim();

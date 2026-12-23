@@ -1,7 +1,5 @@
 import { Platform } from 'react-native';
 
-export type ThemeMode = 'system' | 'light' | 'dark';
-
 export interface Colors {
   bg: string;
   surface: string;

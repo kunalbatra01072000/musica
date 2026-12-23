@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { resolveSiri, resolveVoice } from '../auto/tree';
+import { resolveVoice } from '../auto/tree';
 import { saveAnalysis, saveMood } from '../db/repos/analysis';
 import { insertTrack, setTrackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
 import type { Db } from '../db/types';
 import { MOOD_KEYS, type MoodScores, moodForward, parseMoodHeads } from '../ml/mood';
-import { moodFromText, MOODS } from '../mood/moods';
+import { moodFromText } from '../mood/moods';
 import { collectionFromKey, collectionTracks, listMoods } from '../playlists/collections';
 import { compileRules } from '../playlists/rules';
 import { testDb } from './fixtures/db';
@@ -163,7 +163,7 @@ describe('mood mixes', () => {
     ).toThrow();
   });
 
-  it('plays a mood for voice requests and Siri, but exact names win', async () => {
+  it('plays a mood for voice requests, but exact names win', async () => {
     const db = await library();
     const sad = await resolveVoice(db, 'play some sad songs');
     expect(sad).toMatchObject({ context: 'Feeling low', shuffle: true });
@@ -176,11 +176,5 @@ describe('mood mixes', () => {
     ]);
     const named = (await resolveVoice(db, 'sunshine'))!;
     expect(named.tracks[named.index]!.title).toBe('Sunshine');
-    const siri = await resolveSiri(db, { action: 'play', id: 'col:mood-dance' });
-    expect(siri).toMatchObject({ context: 'Dance', shuffle: true });
-    // Every mood Siri can send exists here.
-    const swift = readFileSync(join(__dirname, '../../plugins/ios/MusicaSiri.swift'), 'utf8');
-    const ids = [...swift.matchAll(/case [.\w, ]+: return "(\w+)"/g)].map((m) => m[1]!);
-    expect(ids.sort()).toEqual(MOODS.map((m) => m.id).sort());
   });
 });
