@@ -61,4 +61,4 @@ jobs:
         with:
           name: musica-android-${{ env.APP_VARIANT }}
           path: '*.apk'
-          retention-days: 14
+          retention-days: 90

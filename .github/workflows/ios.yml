@@ -104,4 +104,4 @@ jobs:
         with:
           name: musica-ios-${{ inputs.variant }}
           path: '*.ipa'
-          retention-days: 14
+          retention-days: 90
