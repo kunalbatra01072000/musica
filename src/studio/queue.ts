@@ -4,6 +4,7 @@ import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import { openDb } from '../db/client';
 import { getTracksByIds, type TrackRow } from '../db/repos/library';
 import { getSetting, setSetting } from '../db/repos/settings';
+import { userMessage } from '../lib/errors';
 import { MusicaStudio } from '../native/studio';
 import { toast } from '../store/toast';
 import { studioModelInstalled } from './model';
@@ -108,7 +109,7 @@ async function pump(): Promise<void> {
       } catch (e) {
         const msg = String((e as Error)?.message ?? e);
         if (msg !== 'Cancelled')
-          tell('Karaoke', `Couldn't get "${next.title}" ready: ${msg}`, 'alert-circle');
+          tell('Karaoke', `Couldn't get "${next.title}" ready. ${userMessage(e, 'Try again later')}`, 'alert-circle');
       } finally {
         usePrepare.setState({ current: null });
         await persist();

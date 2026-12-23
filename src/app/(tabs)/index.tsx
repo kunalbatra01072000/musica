@@ -14,7 +14,8 @@ import { KaraokeShelf } from '@/studio/ui/KaraokeShelf';
 import { RemixShelf } from '@/remix/ui/RemixShelf';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
-import { openImportSheet } from '@/ui/actions';
+import { openAlbumActions, openImportSheet } from '@/ui/actions';
+import { useDragLock } from '@/ui/albumDrag';
 import { AlbumTile } from '@/ui/items';
 import { MoodRow } from '@/ui/MoodRow';
 import {
@@ -52,6 +53,7 @@ export default function Home() {
   const { width } = useWindowDimensions();
   const { colors } = useTheme();
   const pad = useBottomPad();
+  const lifted = useDragLock();
   const importing = useImport((s) => s.running);
   const { data: collections, loading } = useQuery((db) => listCollections(db));
   const { data: moods } = useQuery((db) => listMoods(db));
@@ -80,7 +82,11 @@ export default function Home() {
   });
 
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: pad }} showsVerticalScrollIndicator={false}>
+    <ScrollView
+      scrollEnabled={!lifted}
+      contentContainerStyle={{ paddingBottom: pad }}
+      showsVerticalScrollIndicator={false}
+    >
       <ScreenHeader
         title={title}
         right={<IconButton name="add" label="Import music" filled onPress={() => openImportSheet()} />}
@@ -222,9 +228,11 @@ export default function Home() {
 }
 
 function HorizontalAlbums({ albums, width }: { albums: AlbumRow[]; width: number }) {
+  const lifted = useDragLock();
   return (
     <ScrollView
       horizontal
+      scrollEnabled={!lifted}
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}
     >
@@ -233,7 +241,9 @@ function HorizontalAlbums({ albums, width }: { albums: AlbumRow[]; width: number
           key={a.id}
           album={a}
           width={width}
+          draggable
           onPress={() => router.push(`/album/${a.id}`)}
+          onLongPress={() => void openAlbumActions(a)}
         />
       ))}
     </ScrollView>

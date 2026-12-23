@@ -67,7 +67,7 @@ export default function Recordings() {
                   <Txt
                     variant="body"
                     numberOfLines={1}
-                    style={{ fontWeight: '600', color: active ? colors.accent : undefined }}
+                    style={{ fontWeight: '600', ...(active ? { color: colors.accent } : null) }}
                   >
                     {r.title}
                   </Txt>

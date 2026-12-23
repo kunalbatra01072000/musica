@@ -115,9 +115,10 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
   return (
     <View style={{ flex: 1 }}>
       {parsed.synced ? (
-        <SyncedLyrics lines={parsed.lines} />
+        <SyncedLyrics key={trackId} lines={parsed.lines} />
       ) : (
         <ScrollView
+          key={trackId}
           contentContainerStyle={{ padding: space.xl }}
           showsVerticalScrollIndicator={false}
         >
@@ -150,11 +151,16 @@ function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
 
   useEffect(() => {
     // Pause auto-follow for a few seconds after the user scrolls.
-    if (active < 0 || Date.now() - userScrolledAt.current < 4000) return;
+    if (Date.now() - userScrolledAt.current < 4000) return;
+    // Before the first line (a new song's intro): the top.
+    if (active < 0) {
+      scroller.current?.scrollTo({ y: 0, animated: true });
+      return;
+    }
     const y = tops.current[active];
     if (y === undefined) return;
     scroller.current?.scrollTo({ y: Math.max(0, y - viewport.current * 0.3), animated: true });
-  }, [active]);
+  }, [active, lines]);
 
   return (
     <ScrollView

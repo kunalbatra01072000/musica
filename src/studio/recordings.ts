@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import { Platform, Share } from 'react-native';
 
 import { openDb } from '../db/client';
 import type { TrackRow } from '../db/repos/library';
@@ -155,21 +156,45 @@ export async function removeRecording(r: Recording): Promise<void> {
   bumpLibrary();
 }
 
+let sharing = false;
+
 export async function shareRecording(r: Recording): Promise<void> {
   if (!r.mixPath) throw new Error('Nothing to share yet');
-  // Shared under its title, as an audio (.m4a) file rather than an anonymous MPEG-4 one that
-  // some apps take for a video.
-  const name = `${r.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Recording'} (musica).m4a`;
-  const dir = new Directory(Paths.cache, 'share');
-  dir.create({ idempotent: true, intermediates: true });
-  const copy = new File(dir, name);
-  if (copy.exists) copy.delete();
-  new File(absUri(r.mixPath)!).copy(copy);
-  await Sharing.shareAsync(copy.uri, {
-    mimeType: 'audio/x-m4a',
-    UTI: 'com.apple.m4a-audio',
-    dialogTitle: r.title,
-  });
+  // A second tap while the share sheet opens would fail (or stack a second sheet).
+  if (sharing) return;
+  sharing = true;
+  try {
+    const src = new File(absUri(r.mixPath)!);
+    if (!src.exists) throw new Error('This recording’s audio is missing. Try Re-mix');
+    // Shared under its title, as an audio (.m4a) file rather than an anonymous MPEG-4 one that
+    // some apps take for a video. Plain characters only: some share targets choke on others.
+    const safe = r.title
+      .replace(/[\\/:*?"<>|'’‘“”()[\]{}#%&+,;=@!$^`~.]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60);
+    const dir = new Directory(Paths.cache, 'share');
+    dir.create({ idempotent: true, intermediates: true });
+    const copy = new File(dir, `${safe || 'Recording'} - musica.m4a`);
+    if (copy.exists) copy.delete();
+    src.copy(copy);
+    const opts = { mimeType: 'audio/x-m4a', UTI: 'com.apple.m4a-audio', dialogTitle: r.title };
+    try {
+      await Sharing.shareAsync(copy.uri, opts);
+    } catch (e) {
+      if (Platform.OS !== 'ios') throw e;
+      console.warn('shareAsync failed, using the system share sheet', e);
+      // React Native's own share sheet (UIActivityViewController with the file), then the
+      // original file as a last resort.
+      try {
+        await Share.share({ url: copy.uri, title: r.title });
+      } catch {
+        await Sharing.shareAsync(src.uri, opts);
+      }
+    }
+  } finally {
+    sharing = false;
+  }
 }
 
 /** Sets the recording's own cover (null: back to the song's). */

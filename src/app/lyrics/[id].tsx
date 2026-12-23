@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { userMessage } from '@/lib/errors';
 
 import { openDb } from '@/db/client';
 import { getTrack, type TrackRow } from '@/db/repos/library';
@@ -185,7 +186,7 @@ export default function LyricsEditor() {
         toast('Lyrics ready · check the timing', 'document-text');
       } catch (e) {
         if (e instanceof TranscribeCancelled) toast('Stopped', 'stop-circle');
-        else toast(String((e as Error)?.message ?? e), 'alert-circle');
+        else toast(userMessage(e, 'Something went wrong. Try again'), 'alert-circle');
       } finally {
         setFinding(false);
       }

@@ -14,14 +14,19 @@ export function QueuePanel() {
   const queue = usePlayer((s) => s.queue);
   const index = usePlayer((s) => s.index);
   const context = usePlayer((s) => s.context);
-  const upcoming = queue
-    .slice(index + 1, index + 1 + MAX_SHOWN)
-    .map((t, i) => ({ t, qi: index + 1 + i }));
+  // Keys stay put when songs are removed or moved (the song, plus which repeat of it this is),
+  // so only the changed row animates instead of the whole list re-rendering.
+  const seen = new Map<number, number>();
+  const upcoming = queue.slice(index + 1, index + 1 + MAX_SHOWN).map((t, i) => {
+    const n = seen.get(t.id) ?? 0;
+    seen.set(t.id, n + 1);
+    return { t, qi: index + 1 + i, key: `${t.id}:${n}` };
+  });
 
   return (
     <ReorderableList
       items={upcoming}
-      keyOf={(x) => `${x.qi}-${x.t.id}`}
+      keyOf={(x) => x.key}
       rowHeight={ROW}
       handleColor="rgba(255,255,255,0.5)"
       onReorder={(from, to) => moveInQueue(index + 1 + from, index + 1 + to)}

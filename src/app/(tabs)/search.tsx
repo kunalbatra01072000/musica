@@ -22,6 +22,7 @@ import { useCurrentTrack, usePlayer } from '@/player/store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type as typeScale } from '@/theme/tokens';
 import { openAlbumActions, openTrackActions } from '@/ui/actions';
+import { useDragLock } from '@/ui/albumDrag';
 import { AlbumTile, GenreTile, ListRow, TrackItem } from '@/ui/items';
 import {
   Artwork,
@@ -42,6 +43,7 @@ export default function Search() {
   const [debounced, setDebounced] = useState('');
   const current = useCurrentTrack();
   const playing = usePlayer((s) => s.playing);
+  const lifted = useDragLock();
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q), 140);
@@ -87,6 +89,7 @@ export default function Search() {
       </View>
 
       <ScrollView
+        scrollEnabled={!lifted}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: pad }}
@@ -158,6 +161,7 @@ export default function Search() {
                 <SectionHeader title="Albums" />
                 <ScrollView
                   horizontal
+                  scrollEnabled={!lifted}
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}
                 >
@@ -166,6 +170,7 @@ export default function Search() {
                       key={a.id}
                       album={a}
                       width={136}
+                      draggable
                       onPress={() => router.push(`/album/${a.id}`)}
                       onLongPress={() => void openAlbumActions(a)}
                     />

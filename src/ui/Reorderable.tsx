@@ -3,6 +3,7 @@ import { type ReactNode, useEffect } from 'react';
 import { ScrollView, type StyleProp, View, type ViewStyle } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
+  FadeOut,
   type SharedValue,
   useAnimatedReaction,
   useAnimatedStyle,
@@ -23,6 +24,7 @@ const clamp = (v: number, lo: number, hi: number) => {
 
 function Row({
   id,
+  index,
   positions,
   count,
   rowHeight,
@@ -32,6 +34,8 @@ function Row({
   rowColor,
 }: {
   id: string;
+  /** Where the row is in the list now (used until the shared positions catch up). */
+  index: number;
   positions: SharedValue<Positions>;
   count: number;
   rowHeight: number;
@@ -40,13 +44,13 @@ function Row({
   handleColor: string;
   rowColor?: string;
 }) {
-  const top = useSharedValue((positions.get()[id] ?? 0) * rowHeight);
+  const top = useSharedValue((positions.get()[id] ?? index) * rowHeight);
   const dragging = useSharedValue(false);
   const startTop = useSharedValue(0);
   const buzz = () => haptic.impact();
 
   useAnimatedReaction(
-    () => positions.get()[id] ?? 0,
+    () => positions.get()[id] ?? index,
     (pos, prev) => {
       if (pos !== prev && !dragging.get()) top.set(withSpring(pos * rowHeight, motion.spring));
     },
@@ -100,7 +104,10 @@ function Row({
   }));
 
   return (
-    <Animated.View style={[style, rowColor ? { backgroundColor: rowColor } : null]}>
+    <Animated.View
+      exiting={FadeOut.duration(motion.fast)}
+      style={[style, rowColor ? { backgroundColor: rowColor } : null]}
+    >
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
         <View style={{ flex: 1 }}>{children}</View>
         <GestureDetector gesture={pan}>
@@ -164,6 +171,7 @@ export function ReorderableList<T>({
           <Row
             key={keys[i]}
             id={keys[i]!}
+            index={i}
             positions={positions}
             count={items.length}
             rowHeight={rowHeight}

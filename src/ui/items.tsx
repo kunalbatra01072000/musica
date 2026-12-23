@@ -11,9 +11,11 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import type { AlbumRow, TrackRow } from '../db/repos/library';
+import { openDb } from '../db/client';
+import { type AlbumRow, albumTracks, type TrackRow } from '../db/repos/library';
 import { useTheme } from '../theme/ThemeProvider';
 import { layout, motion, radius, space } from '../theme/tokens';
+import { DragToQueue } from './albumDrag';
 import {
   Artwork,
   fallbackGradient,
@@ -234,18 +236,22 @@ export const AlbumTile = memo(function AlbumTile({
   width,
   onPress,
   onLongPress,
+  draggable = false,
 }: {
   album: Pick<AlbumRow, 'id' | 'title' | 'albumArtist' | 'artwork' | 'year'>;
   width: number;
   onPress: () => void;
   onLongPress?: () => void;
+  /** Long-press and drag onto the player to queue the album (its list must use useDragLock). */
+  draggable?: boolean;
 }) {
-  return (
+  const tile = (
     <PressableScale
       onPress={onPress}
-      onLongPress={onLongPress}
+      onLongPress={draggable ? undefined : onLongPress}
       style={{ width, gap: 6 }}
       accessibilityLabel={album.title}
+      accessibilityHint={draggable ? 'Hold and drag onto the player to queue it' : undefined}
     >
       <Artwork
         uri={album.artwork}
@@ -263,6 +269,21 @@ export const AlbumTile = memo(function AlbumTile({
         </Txt>
       </View>
     </PressableScale>
+  );
+  if (!draggable) return tile;
+  return (
+    <DragToQueue
+      onLongPress={onLongPress}
+      source={() => ({
+        title: album.title,
+        subtitle: album.albumArtist,
+        artwork: album.artwork,
+        icon: 'disc',
+        load: async () => albumTracks(await openDb(), album.id),
+      })}
+    >
+      {tile}
+    </DragToQueue>
   );
 });
 

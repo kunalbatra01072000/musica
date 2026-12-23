@@ -175,6 +175,7 @@ export default function ArtistScreen() {
             <SectionHeader title="Albums" />
             <ScrollView
               horizontal
+              scrollEnabled={!lifted}
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}
             >
@@ -183,6 +184,7 @@ export default function ArtistScreen() {
                   key={a.id}
                   album={a}
                   width={148}
+                  draggable
                   onPress={() => router.push(`/album/${a.id}`)}
                   onLongPress={() => void openAlbumActions(a)}
                 />

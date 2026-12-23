@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { userMessage } from '../lib/errors';
 
 import { toast } from '../store/toast';
 import { makeRemix, remixAvailable, type RemixRequest, useRemixJob } from './job';
@@ -20,7 +21,7 @@ export async function startRemix(req: RemixRequest): Promise<void> {
   try {
     await makeRemix(req);
   } catch (e) {
-    toast((e as Error).message || 'Couldn’t make the remix', 'alert-circle');
+    toast(userMessage(e, 'Couldn’t make the remix'), 'alert-circle');
   }
 }
 

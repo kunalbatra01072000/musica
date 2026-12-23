@@ -213,7 +213,8 @@ export function SheetHost() {
             />
           </Animated.View>
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            // Edge-to-edge Android doesn't resize the sheet's window for the keyboard either.
+            behavior="padding"
             style={styles.anchor}
             pointerEvents="box-none"
           >

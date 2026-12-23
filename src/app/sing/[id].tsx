@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { userMessage } from '@/lib/errors';
 
 import { openDb } from '@/db/client';
 import { getTrack, type TrackRow } from '@/db/repos/library';
@@ -199,7 +200,7 @@ export default function Sing() {
         await start(t, a);
       } catch (e) {
         if (!alive) return;
-        setError(String((e as Error)?.message ?? e));
+        setError(userMessage(e, 'Something went wrong getting this song ready'));
         setPhase('error');
       }
     })();
@@ -223,7 +224,7 @@ export default function Sing() {
       setAsset(a);
       setPhase('loading');
       await start(track, a).catch((e) => {
-        setError(String((e as Error)?.message ?? e));
+        setError(userMessage(e, 'Something went wrong getting this song ready'));
         setPhase('error');
       });
     })();
@@ -459,7 +460,7 @@ export default function Sing() {
       });
     } catch (e) {
       deleteQuietly(path);
-      toast(`Recording failed: ${String((e as Error)?.message ?? e)}`, 'alert-circle');
+      toast(userMessage(e, 'Recording failed. Try again'), 'alert-circle');
     }
   }
 
@@ -495,7 +496,7 @@ export default function Sing() {
     try {
       await studio.startRecording(path);
     } catch (e) {
-      toast(`Can't record: ${String((e as Error)?.message ?? e)}`, 'alert-circle');
+      toast(userMessage(e, 'Can’t record right now. Check microphone access'), 'alert-circle');
       return;
     }
     recordingRef.current = path;
@@ -543,7 +544,7 @@ export default function Sing() {
       toast('Saved to My recordings', 'checkmark-circle');
       router.replace(`/recording/${recId}`);
     } catch (e) {
-      toast(`Couldn't save: ${String((e as Error)?.message ?? e)}`, 'alert-circle');
+      toast(userMessage(e, 'Couldn’t save the recording'), 'alert-circle');
     } finally {
       setSaving(false);
     }

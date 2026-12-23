@@ -2,12 +2,19 @@ import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
 import { View } from 'react-native';
 
-import { listPlaylists, type PlaylistSummary } from '@/db/repos/playlists';
+import { openDb } from '@/db/client';
+import {
+  getPlaylist,
+  listPlaylists,
+  playlistTracks,
+  type PlaylistSummary,
+} from '@/db/repos/playlists';
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
 import { remixAvailable } from '@/remix/job';
 import { useStudio } from '@/studio/model';
 import { space } from '@/theme/tokens';
+import { DragToQueue, useDragLock } from '@/ui/albumDrag';
 import { ListRow } from '@/ui/items';
 import { confirmDeletePlaylist, newPlaylistFlow } from '@/ui/playlistActions';
 import { EmptyState, IconButton, Mosaic, plural, RowSkeletons } from '@/ui/primitives';
@@ -87,6 +94,7 @@ function RecordingsRow() {
 export default function Playlists() {
   const pad = useBottomPad();
   const studio = useStudio((s) => s.enabled);
+  const lifted = useDragLock();
   const { data, loading } = useQuery((db) => listPlaylists(db));
   return (
     <View style={{ flex: 1 }}>
@@ -106,6 +114,7 @@ export default function Playlists() {
       ) : (
         <FlashList
           data={data ?? []}
+          scrollEnabled={!lifted}
           ListHeaderComponent={
             <>
               {remixAvailable() && (
@@ -124,21 +133,36 @@ export default function Playlists() {
           keyExtractor={(p) => String(p.id)}
           contentContainerStyle={{ paddingBottom: pad, paddingTop: space.xs }}
           renderItem={({ item }) => (
-            <ListRow
-              title={item.name}
-              subtitle={`${item.type === 'smart' ? 'Smart · ' : ''}${plural(item.trackCount, 'song')}`}
-              left={
-                <Mosaic
-                  covers={item.covers}
-                  size={52}
-                  seed={item.name}
-                  icon={item.type === 'smart' ? 'sparkles' : 'musical-notes'}
-                  rounded={10}
-                />
-              }
-              onPress={() => router.push(`/playlist/${item.id}`)}
+            <DragToQueue
               onLongPress={() => playlistActions(item)}
-            />
+              source={() => ({
+                title: item.name,
+                subtitle: plural(item.trackCount, 'song'),
+                artwork: item.artwork,
+                covers: item.covers,
+                icon: item.type === 'smart' ? 'sparkles' : 'musical-notes',
+                load: async () => {
+                  const db = await openDb();
+                  const p = await getPlaylist(db, item.id);
+                  return p ? playlistTracks(db, p) : [];
+                },
+              })}
+            >
+              <ListRow
+                title={item.name}
+                subtitle={`${item.type === 'smart' ? 'Smart · ' : ''}${plural(item.trackCount, 'song')}`}
+                left={
+                  <Mosaic
+                    covers={item.covers}
+                    size={52}
+                    seed={item.name}
+                    icon={item.type === 'smart' ? 'sparkles' : 'musical-notes'}
+                    rounded={10}
+                  />
+                }
+                onPress={() => router.push(`/playlist/${item.id}`)}
+              />
+            </DragToQueue>
           )}
         />
       )}

@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { create } from 'zustand';
 
 import type { TrackRow } from '../db/repos/library';
+import { userMessage } from '../lib/errors';
 import { currentTrack, usePlayer } from '../player/store';
 import { toast, useToast } from '../store/toast';
 import { showActions } from '../ui/sheets';
@@ -105,8 +106,12 @@ function reportError(e: unknown) {
     toast('Stopped', 'stop-circle');
     return;
   }
-  const msg = String((e as Error)?.message ?? e);
-  toast(e instanceof TranscribeError ? msg : `Couldn't generate lyrics: ${msg}`, 'alert-circle');
+  toast(
+    e instanceof TranscribeError
+      ? userMessage(e, 'Couldn’t generate lyrics')
+      : userMessage(e, 'Couldn’t generate lyrics. Try again'),
+    'alert-circle',
+  );
 }
 
 /** One lyrics job at a time, including a model download and the transcription after it. */

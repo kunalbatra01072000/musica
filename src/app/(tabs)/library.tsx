@@ -42,7 +42,7 @@ import {
   queueNext,
   toggleFavorite,
 } from '@/ui/actions';
-import { DragToAlbum, useAlbumDrag } from '@/ui/albumDrag';
+import { DragToAlbum, useAlbumDrag, useDragLock } from '@/ui/albumDrag';
 import { AlbumTile, GenreTile, ListRow, SwipeRow, TrackItem } from '@/ui/items';
 import {
   Artwork,
@@ -394,6 +394,7 @@ function SelectionBar({
 
 function Albums() {
   const { width } = useWindowDimensions();
+  const lifted = useDragLock();
   const pad = useBottomPad();
   const sort = usePrefs((s) => s.albumSort);
   const { data, loading } = useQuery((db) => listAlbums(db, sort), [sort]);
@@ -412,6 +413,7 @@ function Albums() {
     <FlashList
       data={data}
       numColumns={2}
+      scrollEnabled={!lifted}
       keyExtractor={(a) => String(a.id)}
       ListHeaderComponent={<NewButton label="New album" onPress={newAlbumFlow} />}
       contentContainerStyle={{
@@ -430,6 +432,7 @@ function Albums() {
           <AlbumTile
             album={item}
             width={tileW}
+            draggable
             onPress={() => router.push(`/album/${item.id}`)}
             onLongPress={() => void openAlbumActions(item)}
           />

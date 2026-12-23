@@ -171,7 +171,9 @@ function Shell() {
           />
         )}
         {!inEditor && <PlayerOverlay bottomOffset={bottomOffset} />}
-        <AlbumDropLayer />
+        <AlbumDropLayer
+          playerBottom={inEditor ? insets.bottom + space.sm : bottomOffset}
+        />
         <ToastHost bottomOffset={bottomOffset} aboveMiniPlayer={!inEditor} />
         <SheetHost />
         {Platform.OS === 'android' && <AndroidShareReceiver />}

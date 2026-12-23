@@ -52,14 +52,29 @@ export async function queueLast(tracks: TrackRow[]) {
   toast(tracks.length > 1 ? `Added ${tracks.length} to queue` : 'Added to queue', 'list');
 }
 
+/** Adds songs to a manual playlist, with a toast. */
+export async function addSongsToPlaylist(playlistId: number, name: string, trackIds: number[]) {
+  await addToPlaylist(await openDb(), playlistId, trackIds);
+  bumpLibrary();
+  toast(`Added ${plural(trackIds.length, 'song')} to ${name}`, 'checkmark-circle');
+}
+
+/** Asks for a name, then makes a playlist of these songs. */
+export function newPlaylistWith(trackIds: number[]) {
+  showPrompt({
+    title: 'New playlist',
+    placeholder: 'Name',
+    confirm: 'Create',
+    onSubmit: async (name) => {
+      const id = await createPlaylist(await openDb(), name, 'manual');
+      await addSongsToPlaylist(id, name, trackIds);
+    },
+  });
+}
+
 export async function addTracksToPlaylist(trackIds: number[]) {
   const db = await openDb();
   const lists = (await listPlaylists(db)).filter((p) => p.type === 'manual');
-  const add = async (id: number, name: string) => {
-    await addToPlaylist(await openDb(), id, trackIds);
-    bumpLibrary();
-    toast(`Added to ${name}`, 'checkmark-circle');
-  };
   showActions({
     title: 'Add to playlist',
     subtitle: plural(trackIds.length, 'song'),
@@ -67,21 +82,12 @@ export async function addTracksToPlaylist(trackIds: number[]) {
       {
         label: 'New playlist',
         icon: 'add',
-        onPress: () =>
-          showPrompt({
-            title: 'New playlist',
-            placeholder: 'Name',
-            confirm: 'Create',
-            onSubmit: async (name) => {
-              const id = await createPlaylist(await openDb(), name, 'manual');
-              await add(id, name);
-            },
-          }),
+        onPress: () => newPlaylistWith(trackIds),
       },
       ...lists.map<SheetAction>((p) => ({
         label: p.name,
         icon: 'musical-notes-outline',
-        onPress: () => void add(p.id, p.name),
+        onPress: () => void addSongsToPlaylist(p.id, p.name, trackIds),
       })),
     ],
   });

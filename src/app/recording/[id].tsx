@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { userMessage } from '@/lib/errors';
 
 import { openDb } from '@/db/client';
 import { getTrack } from '@/db/repos/library';
@@ -85,7 +86,7 @@ export default function RecordingScreen() {
         if (fresh) await playTracks([recordingAsTrack(fresh)], 0, { context: 'My recordings' });
       }
     } catch (e) {
-      toast(String((e as Error)?.message ?? e), 'alert-circle');
+      toast(userMessage(e, 'Couldn’t re-mix this recording'), 'alert-circle');
     } finally {
       setBusy(false);
     }
@@ -176,7 +177,7 @@ export default function RecordingScreen() {
             disabled={!r.mixPath || busy}
             onPress={() =>
               void shareRecording(r).catch((e) =>
-                toast(String((e as Error)?.message ?? e), 'alert-circle'),
+                toast(userMessage(e, 'Couldn’t open sharing. Try again'), 'alert-circle'),
               )
             }
             style={{ flex: 1 }}
