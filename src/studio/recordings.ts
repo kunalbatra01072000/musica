@@ -173,23 +173,35 @@ export async function shareRecording(r: Recording): Promise<void> {
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 60);
-    const dir = new Directory(Paths.cache, 'share');
-    dir.create({ idempotent: true, intermediates: true });
-    const copy = new File(dir, `${safe || 'Recording'} - musica.m4a`);
-    if (copy.exists) copy.delete();
+    // Staged at the top of the cache like the backup export (which shares fine on iOS), replacing
+    // the last shared recording.
+    for (const old of new Directory(Paths.cache).list())
+      if (old instanceof File && old.name.endsWith(' - musica.m4a')) old.delete();
+    // Earlier versions staged copies in cache/share.
+    const legacy = new Directory(Paths.cache, 'share');
+    if (legacy.exists) legacy.delete();
+    const copy = new File(Paths.cache, `${safe || 'Recording'} - musica.m4a`);
     src.copy(copy);
     const opts = { mimeType: 'audio/x-m4a', UTI: 'com.apple.m4a-audio', dialogTitle: r.title };
     try {
       await Sharing.shareAsync(copy.uri, opts);
     } catch (e) {
       if (Platform.OS !== 'ios') throw e;
-      console.warn('shareAsync failed, using the system share sheet', e);
-      // React Native's own share sheet (UIActivityViewController with the file), then the
-      // original file as a last resort.
+      console.warn('shareAsync failed', e);
+      // iOS: the share sheet can't find a screen to show on for a moment right after a tap
+      // ("Cannot determine currently presented view controller"): try again shortly, then
+      // React Native's own share sheet, which finds its screen differently.
+      await new Promise((ok) => setTimeout(ok, 400));
       try {
-        await Share.share({ url: copy.uri, title: r.title });
-      } catch {
-        await Sharing.shareAsync(src.uri, opts);
+        await Sharing.shareAsync(copy.uri, opts);
+      } catch (again) {
+        console.warn('shareAsync failed again, using the system share sheet', again);
+        try {
+          await Share.share({ url: copy.uri, title: r.title });
+        } catch {
+          // Show why it failed (the first error says the most).
+          throw e;
+        }
       }
     }
   } finally {
