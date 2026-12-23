@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Platform, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -52,10 +52,12 @@ export default function NewRemix() {
   const artistId = artist ? Number(artist) : null;
   const albumId = album ? Number(album) : null;
   const running = useRemixJob((s) => s.running);
-  // The remix is made in the background; the maker closes straight away.
+  // The remix is made in the background; the maker closes straight away. The work starts once
+  // the sheet has gone: on iOS, state changes and heavy analysis during the dismissal can leave the
+  // native transition unfinished, and then the whole app stops taking touches.
   const start = (req: RemixRequest) => {
-    void startRemix(req);
     if (router.canGoBack()) router.back();
+    setTimeout(() => void startRemix(req), Platform.OS === 'ios' ? 800 : 300);
   };
 
   if (running) return <RemixProgress />;
