@@ -34,6 +34,7 @@ export function MixSheet({
   onMonitor,
   headphones,
   note,
+  layered,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -45,9 +46,21 @@ export function MixSheet({
   headphones?: boolean;
   /** Shown under the title (e.g. why some of the song can't be mixed out). */
   note?: string;
+  /**
+   * Singing over a recording: "Music" is the backing (the song and your earlier voice); with
+   * `guideBaked` the guide singer is part of it, so it has no slider of its own.
+   */
+  layered?: { guideBaked: boolean } | null;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const levels = LEVELS.filter((l) => !(l.key === 'guide' && layered?.guideBaked)).map((l) =>
+    l.key === 'music' && layered
+      ? { ...l, label: 'Backing', icon: 'layers' as IconName, hint: 'The song and your earlier take' }
+      : l.key === 'voice' && layered
+        ? { ...l, label: 'Your new voice' }
+        : l,
+  );
   return (
     <Modal
       visible={visible}
@@ -77,7 +90,7 @@ export function MixSheet({
               </Txt>
             </View>
           )}
-          {LEVELS.map((l) => (
+          {levels.map((l) => (
             <View key={l.key} style={styles.row}>
               <View style={styles.label}>
                 <Ionicons name={l.icon} size={16} color={colors.textSecondary} />

@@ -6,11 +6,13 @@ import {
   getStudioAsset,
   listRecordings,
   listStudioAssets,
+  type Recording,
   saveStudioAsset,
   updateRecording,
 } from '../db/repos/studio';
 import type { Db } from '../db/types';
 import { hzToMidi, karaokeLines, lineAt, melodyFromPitch } from '../studio/melody';
+import { backingMix, layerMix, layerSpan } from '../studio/layers';
 import { noteAt, pitchCredit, pitchDistance, ScoreKeeper, stars } from '../studio/scoring';
 import { bestLag, onsetEnvelope } from '../studio/align';
 import { defaultSection, endAtLine, startAtLine } from '../studio/section';
@@ -332,6 +334,112 @@ describe('studio store', () => {
     expect(await getStudioAsset(db, id)).toBeNull();
     expect((await getRecording(db, rid))!.trackId).toBeNull();
     await deleteStudioAsset(db, id);
+  });
+
+  it('keeps a layer with its backing, voices and stretch', async () => {
+    const db = await testDb();
+    const id = await song(db);
+    const mix = { music: 1, guide: 0.3, voice: 0.8, echo: 0, reverb: 0.3, key: 0 };
+    const take = {
+      trackId: id,
+      title: 'Song',
+      voicePath: 'recordings/v1.m4a',
+      mixPath: 'recordings/m1.m4a',
+      createdAt: 10,
+      duration: 60,
+      songStart: 30,
+      latencyMs: 100,
+      nudgeMs: 0,
+      mix,
+      score: null,
+      lineScores: null,
+      onSpeaker: false,
+    };
+    const first = (await getRecording(db, await addRecording(db, take)))!;
+    // A plain take covers its own stretch.
+    expect(first).toMatchObject({ layers: 1, baseId: null, backingPath: null, mixStart: 30 });
+
+    const layerId = await addRecording(db, {
+      ...take,
+      voicePath: 'recordings/v2.m4a',
+      songStart: 50,
+      baseId: first.id,
+      backingPath: 'recordings/b2.m4a',
+      layers: 2,
+      guideBaked: false,
+      mixStart: 30,
+      mixEnd: 95,
+    });
+    expect(await getRecording(db, layerId)).toMatchObject({
+      baseId: first.id,
+      backingPath: 'recordings/b2.m4a',
+      layers: 2,
+      guideBaked: false,
+      mixStart: 30,
+      mixEnd: 95,
+    });
+    // Deleting the take under it keeps the layer (it has its own backing).
+    await db.run('DELETE FROM recordings WHERE id = ?', [first.id]);
+    expect((await getRecording(db, layerId))!.baseId).toBeNull();
+  });
+});
+
+describe('vocal layering', () => {
+  const rec = (o: Partial<Recording>): Recording => ({
+    id: 1,
+    trackId: 1,
+    title: 'Song',
+    voicePath: 'recordings/v.m4a',
+    mixPath: 'recordings/m.m4a',
+    createdAt: 0,
+    duration: 60,
+    songStart: 30,
+    latencyMs: 0,
+    nudgeMs: 0,
+    mix: { music: 1, guide: 0.4, voice: 0.8, echo: 0, reverb: 0.3, key: 0 },
+    score: null,
+    lineScores: null,
+    onSpeaker: false,
+    artist: null,
+    artwork: null,
+    ownArtwork: null,
+    baseId: null,
+    backingPath: null,
+    layers: 1,
+    guideBaked: false,
+    mixStart: 30,
+    mixEnd: null,
+    ...o,
+  });
+
+  it('leaves the guide out of a backing in the original key, so it can still be adjusted', () => {
+    expect(backingMix(rec({}))).toEqual({
+      mix: { music: 1, guide: 0, voice: 0.8, echo: 0, reverb: 0.3, key: 0 },
+      guideBaked: false,
+    });
+  });
+
+  it('bakes the guide into a backing in another key (the live engine would shift it twice)', () => {
+    const shifted = rec({ mix: { music: 1, guide: 0.4, voice: 0.8, echo: 0, reverb: 0.3, key: -2 } });
+    expect(backingMix(shifted)).toEqual({ mix: shifted.mix, guideBaked: true });
+    // A layer over it: its backing is already shifted, and the guide stays baked in.
+    const layer = rec({
+      mix: { ...shifted.mix, key: -2, guide: 0 },
+      backingPath: 'recordings/b.m4a',
+      guideBaked: true,
+    });
+    expect(backingMix(layer)).toEqual({ mix: { ...layer.mix, key: 0, guide: 0 }, guideBaked: true });
+    expect(layerMix(layer.mix, true)).toMatchObject({ key: 0, guide: 0 });
+    expect(layerMix({ ...layer.mix, guide: 0.5 }, false)).toMatchObject({ key: 0, guide: 0.5 });
+  });
+
+  it('mixes a layer over both takes, so neither is cut off', () => {
+    const base = rec({ mixStart: 30, duration: 60 });
+    // A chorus harmony inside the first take: the whole first take stays.
+    expect(layerSpan(base, 50, 20)).toEqual([30, 90]);
+    // A take that runs on past the first one.
+    expect(layerSpan(base, 70, 60)).toEqual([30, 131.5]);
+    expect(layerSpan(rec({ mixStart: 30, mixEnd: 95 }), 10, 5)).toEqual([10, 95]);
   });
 });
 

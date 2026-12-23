@@ -342,6 +342,17 @@ export const MIGRATIONS: string[] = [
   );
   ALTER TABLE track_mood ADD COLUMN source TEXT NOT NULL DEFAULT 'device';
   `,
+  // Vocal layering: a recording sung over another one. Its backing is the earlier recording mixed
+  // over the whole song (music + that voice, and the guide singer when the key was changed); the
+  // new voice is mixed onto it over both takes' stretch [mix_start, mix_end] (song seconds).
+  `
+  ALTER TABLE recordings ADD COLUMN base_id INTEGER REFERENCES recordings(id) ON DELETE SET NULL;
+  ALTER TABLE recordings ADD COLUMN backing_path TEXT;
+  ALTER TABLE recordings ADD COLUMN layers INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE recordings ADD COLUMN guide_baked INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE recordings ADD COLUMN mix_start REAL;
+  ALTER TABLE recordings ADD COLUMN mix_end REAL;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

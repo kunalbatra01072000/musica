@@ -18,6 +18,7 @@ import { MusicaStudio } from '../native/studio';
 import { removeQueuedRecording, replaceQueuedRecording } from '../player/engine';
 import { bumpLibrary } from '../store/library';
 import { measureTakeDelay } from './align';
+import { backingMix, layerMix, layerSpan } from './layers';
 import { preparedAsset } from './prepare';
 
 export const RECORDINGS_DIR = 'recordings';
@@ -38,27 +39,78 @@ export function newTakePath(): string {
   return new File(d, `${uuid()}.m4a`).uri;
 }
 
+interface RenderOpts {
+  /** What the voice is mixed onto (default: the song's music); a layer's backing. */
+  instrumental?: string;
+  /** Song stretch to mix (default: the take). */
+  span?: [number, number];
+}
+
 async function renderMix(
   asset: StudioAsset,
   voiceRel: string,
   mix: StudioMixSettings,
   songStart: number,
   offsetMs: number,
+  opts: RenderOpts = {},
 ): Promise<{ rel: string; duration: number }> {
   const studio = MusicaStudio;
   if (!studio) throw new Error('Install the latest musica build to use Studio');
   const rel = `${RECORDINGS_DIR}/${uuid()}.m4a`;
   recordingsDir();
   const r = await studio.render({
-    instrumental: absUri(asset.instrumentalPath)!,
+    instrumental: opts.instrumental ?? absUri(asset.instrumentalPath)!,
     vocals: absUri(asset.vocalsPath)!,
     voice: absUri(voiceRel)!,
     out: absUri(rel)!,
     mix,
     songStart,
     offsetMs,
+    ...(opts.span ? { spanFrom: opts.span[0], spanTo: opts.span[1] } : {}),
   });
   return { rel, duration: r.duration };
+}
+
+// ---------- Vocal layering ----------
+
+/** This build can sing over a recording (its renderer mixes a chosen stretch of the song). */
+export const layeringAvailable = () => !!MusicaStudio?.renderSpan;
+
+/** A recording turned into something to sing over. */
+export interface Backing {
+  base: Recording;
+  /** file:// of the backing in the cache (moved into the library when the layer is kept). */
+  uri: string;
+  /** The guide singer is in the backing (the key was changed): it can't be turned up or down. */
+  guideBaked: boolean;
+}
+
+export { backingMix, layerMix, layerSpan };
+
+/**
+ * Mixes a recording over the whole song, to sing another layer over: the music (in the take's
+ * key), your voice with its effects and, when the key was changed, the guide singer.
+ */
+export async function prepareBacking(base: Recording, asset: StudioAsset): Promise<Backing> {
+  const studio = MusicaStudio;
+  if (!studio?.renderSpan) throw new Error('Install the latest musica build to sing over a recording');
+  const { mix, guideBaked } = backingMix(base);
+  const d = new Directory(Paths.cache, 'takes');
+  d.create({ idempotent: true, intermediates: true });
+  const out = new File(d, `${uuid()}-backing.m4a`).uri;
+  await studio.render({
+    instrumental: base.backingPath ? absUri(base.backingPath)! : absUri(asset.instrumentalPath)!,
+    vocals: absUri(asset.vocalsPath)!,
+    voice: absUri(base.voicePath)!,
+    out,
+    mix,
+    songStart: base.songStart,
+    offsetMs: base.latencyMs + base.nudgeMs,
+    spanFrom: 0,
+    // Past the end: the renderer stops at the song's end.
+    spanTo: 24 * 3600,
+  });
+  return { base, uri: out, guideBaked };
 }
 
 export interface Take {
@@ -67,11 +119,15 @@ export interface Take {
   /** file:// of the recorded voice (from newTakePath). */
   voiceUri: string;
   songStart: number;
+  /** Length of the recorded voice, seconds. */
+  takeSeconds: number;
   latencyMs: number;
   mix: StudioMixSettings;
   score: number | null;
   lineScores: (number | null)[] | null;
   onSpeaker: boolean;
+  /** Sung over a recording: this voice is mixed onto it. */
+  layer?: Backing | null;
 }
 
 /** Keeps a take: moves the voice into the library, mixes it with the song and lists it. */
@@ -79,17 +135,26 @@ export async function saveTake(take: Take): Promise<number> {
   const voiceRel = `${RECORDINGS_DIR}/${uuid()}-voice.m4a`;
   recordingsDir();
   new File(take.voiceUri).moveSync(new File(absUri(voiceRel)!));
+  const layer = take.layer ?? null;
+  let backingRel: string | null = null;
+  if (layer) {
+    backingRel = `${RECORDINGS_DIR}/${uuid()}-backing.m4a`;
+    new File(layer.uri).moveSync(new File(absUri(backingRel)!));
+  }
+  const mix = layer ? layerMix(take.mix, layer.guideBaked) : take.mix;
+  const span = layer ? layerSpan(layer.base, take.songStart, take.takeSeconds) : null;
   const { rel, duration } = await renderMix(
     take.asset,
     voiceRel,
-    take.mix,
+    mix,
     take.songStart,
     take.latencyMs,
+    backingRel && span ? { instrumental: absUri(backingRel)!, span } : {},
   );
   const db = await openDb();
   const id = await addRecording(db, {
     trackId: take.track.id,
-    title: take.track.title,
+    title: layer ? layer.base.title : take.track.title,
     voicePath: voiceRel,
     mixPath: rel,
     createdAt: Date.now(),
@@ -97,10 +162,21 @@ export async function saveTake(take: Take): Promise<number> {
     songStart: take.songStart,
     latencyMs: take.latencyMs,
     nudgeMs: 0,
-    mix: take.mix,
+    // A layer keeps the key it was sung in (that of the first take), though it renders at 0.
+    mix: layer ? { ...mix, key: layer.base.mix.key } : mix,
     score: take.score,
     lineScores: take.lineScores?.map((s) => s ?? -1) ?? null,
     onSpeaker: take.onSpeaker,
+    ...(layer && span
+      ? {
+          baseId: layer.base.id,
+          backingPath: backingRel,
+          layers: layer.base.layers + 1,
+          guideBaked: layer.guideBaked,
+          mixStart: span[0],
+          mixEnd: span[0] + duration,
+        }
+      : {}),
   });
   bumpLibrary();
   return id;
@@ -118,21 +194,35 @@ export async function remixRecording(
   if (r.trackId === null) throw new Error('The song is no longer in your library');
   const asset = await preparedAsset(r.trackId);
   if (!asset) throw new Error('Prepare the song for karaoke again to re-mix');
+  // A layer is mixed onto its backing (the earlier takes), over the stretch it covered.
+  const backing = r.backingPath ? absUri(r.backingPath)! : null;
+  if (backing && !new File(backing).exists) throw new Error('This recording’s backing is missing');
+  const music = backing ?? absUri(asset.instrumentalPath)!;
   // Speaker takes are lined up with the song the mic picked up (older ones were saved with the
   // reported delay, which left the music doubled).
-  const measured = r.onSpeaker
-    ? await measureTakeDelay(absUri(r.voicePath)!, absUri(asset.instrumentalPath)!, r.songStart)
-    : null;
+  const measured = r.onSpeaker ? await measureTakeDelay(absUri(r.voicePath)!, music, r.songStart) : null;
   const latencyMs = measured ?? r.latencyMs;
+  const finalMix = backing ? layerMix(mix, r.guideBaked) : mix;
+  const span: [number, number] | undefined = backing
+    ? [r.mixStart, r.mixEnd ?? r.mixStart + r.duration]
+    : undefined;
   const { rel, duration } = await renderMix(
     asset,
     r.voicePath,
-    mix,
+    finalMix,
     r.songStart,
     latencyMs + nudgeMs,
+    backing ? { instrumental: backing, span } : {},
   );
   const old = r.mixPath;
-  await updateRecording(db, id, { mix, nudgeMs, mixPath: rel, duration, latencyMs });
+  await updateRecording(db, id, {
+    mix: backing ? { ...finalMix, key: r.mix.key } : finalMix,
+    nudgeMs,
+    mixPath: rel,
+    duration,
+    latencyMs,
+    ...(span ? { mixEnd: span[0] + duration } : {}),
+  });
   const fresh = await getRecording(db, id);
   if (fresh) await replaceQueuedRecording(recordingAsTrack(fresh));
   if (old) deleteQuietly(old);
@@ -152,6 +242,7 @@ export async function removeRecording(r: Recording): Promise<void> {
   await deleteRecording(await openDb(), r.id);
   deleteQuietly(r.voicePath);
   deleteQuietly(r.mixPath);
+  if (r.backingPath) deleteQuietly(r.backingPath);
   if (r.ownArtwork) deleteQuietly(r.ownArtwork);
   bumpLibrary();
 }

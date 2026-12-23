@@ -32,7 +32,7 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
       if (!recording) return { row: await getLyrics(db, trackId), offset: 0 };
       const r = await getRecording(db, -trackId);
       return r?.trackId != null
-        ? { row: await getLyrics(db, r.trackId), offset: r.songStart }
+        ? { row: await getLyrics(db, r.trackId), offset: r.mixStart }
         : { row: null, offset: 0 };
     },
     [trackId, recording, remix],

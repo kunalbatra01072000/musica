@@ -53,6 +53,9 @@ class MusicaStudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MusicaStudio")
 
+    // render() takes spanFrom / spanTo (vocal layering).
+    Constant("renderSpan") { true }
+
     Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress")
 
     AsyncFunction("renderMix") { planJson: String, outPath: String, promise: Promise ->
@@ -215,6 +218,7 @@ class MusicaStudioModule : Module() {
           val duration = StudioRenderer.render(
             ctx, uriOf(str("instrumental")), uriOf(str("vocals")), uriOf(str("voice")), out, mix,
             (opts["songStart"] as? Number)?.toDouble() ?: 0.0, (opts["offsetMs"] as? Number)?.toDouble() ?: 0.0,
+            (opts["spanFrom"] as? Number)?.toDouble(), (opts["spanTo"] as? Number)?.toDouble(),
           )
           promise.resolve(mapOf("path" to Uri.fromFile(out).toString(), "duration" to duration))
         } catch (e: Throwable) {

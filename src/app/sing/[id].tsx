@@ -18,7 +18,7 @@ import { userMessage } from '@/lib/errors';
 import { openDb } from '@/db/client';
 import { getTrack, type TrackRow } from '@/db/repos/library';
 import { getLyrics } from '@/db/repos/lyrics';
-import type { StudioAsset, StudioMixSettings } from '@/db/repos/studio';
+import { getRecording, type StudioAsset, type StudioMixSettings } from '@/db/repos/studio';
 import { backdrop, type Palette } from '@/lib/color';
 import { absUri, deleteQuietly } from '@/lib/paths';
 import { parseLyrics } from '@/lyrics/lrc';
@@ -29,7 +29,13 @@ import { karaokeLines, type KaraokeLine } from '@/studio/melody';
 import { loadSingPrefs, saveSingPrefs, type SingPrefs, studioModelInstalled } from '@/studio/model';
 import { preparedAsset, setSinging, usePrepare } from '@/studio/prepare';
 import { cancelQueued, queuePrepare } from '@/studio/queue';
-import { newTakePath, saveTake } from '@/studio/recordings';
+import {
+  type Backing,
+  layerMix,
+  newTakePath,
+  prepareBacking,
+  saveTake,
+} from '@/studio/recordings';
 import { ScoreKeeper, stars } from '@/studio/scoring';
 import {
   defaultSection,
@@ -54,11 +60,12 @@ import { Button, fmtTime, haptic, IconButton, PressableScale, Txt } from '@/ui/p
 import { confirm, SheetHost, showActions } from '@/ui/sheets';
 import { ToastHost } from '@/ui/ToastHost';
 
-type Phase = 'loading' | 'preparing' | 'ready' | 'error';
+type Phase = 'loading' | 'preparing' | 'layering' | 'ready' | 'error';
 
 interface Pending {
   path: string;
   songStart: number;
+  takeSeconds: number;
   latencyMs: number;
   onSpeaker: boolean;
   score: number;
@@ -72,8 +79,10 @@ const STAGE_LABEL = {
 } as const;
 
 export default function Sing() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, over } = useLocalSearchParams<{ id: string; over?: string }>();
   const trackId = Number(id);
+  // Singing over this recording (vocal layering).
+  const overId = over ? Number(over) : null;
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
@@ -122,34 +131,47 @@ export default function Sing() {
   const instrumentalRef = useRef<string | null>(null);
   const loaded = useRef(false);
   const mounted = useRef(true);
+  // The recording being sung over, mixed into a backing (vocal layering).
+  const [layer, setLayer] = useState<Backing | null>(null);
+  const layerRef = useRef<Backing | null>(null);
 
   const mix: StudioMixSettings | null = prefs ? { ...prefs, key } : null;
   useEffect(() => {
     mixRef.current = mix;
-    instrumentalRef.current = (asset && absUri(asset.instrumentalPath)) ?? null;
+    instrumentalRef.current = layerRef.current?.uri ?? (asset && absUri(asset.instrumentalPath)) ?? null;
   });
 
-  /** What the phone plays: no guide vocal while a take is recorded on the speaker. */
-  const engineMix = (m: StudioMixSettings): StudioMixSettings =>
-    recordingRef.current && speakerTake.current ? { ...m, guide: 0 } : m;
+  /**
+   * What the phone plays: over a recording the backing is already in its key (and may have the
+   * guide in it); no guide vocal while a take is recorded on the speaker.
+   */
+  const engineMix = (m: StudioMixSettings): StudioMixSettings => {
+    const l = layerRef.current;
+    const base = l ? layerMix(m, l.guideBaked) : m;
+    return recordingRef.current && speakerTake.current ? { ...base, guide: 0 } : base;
+  };
 
   // ---------- Load / prepare ----------
 
   const start = useCallback(
-    async (t: TrackRow, a: StudioAsset) => {
+    async (t: TrackRow, a: StudioAsset, backing: Backing | null) => {
       const studio = MusicaStudio!;
       await pausePlayer();
       const perm = await requestRecordingPermissionsAsync().catch(() => null);
       setMicOk(!!perm?.granted);
       const p = await loadSingPrefs();
-      const r = await studio.load(absUri(a.instrumentalPath)!, absUri(a.vocalsPath)!);
+      const r = await studio.load(backing?.uri ?? absUri(a.instrumentalPath)!, absUri(a.vocalsPath)!);
       // Closed while loading: the cleanup below ran before there was anything to unload.
       if (!mounted.current) {
         studio.unload();
         return;
       }
       loaded.current = true;
-      studio.setMix({ ...p, key: 0 });
+      // A layer is sung in the key of the take under it.
+      const k = backing?.base.mix.key ?? 0;
+      setKey(k);
+      keyRef.current = k;
+      studio.setMix(backing ? layerMix({ ...p, key: k }, backing.guideBaked) : { ...p, key: 0 });
       studio.setMonitor(p.monitor);
       setPrefs(p);
       setDuration(r.duration);
@@ -178,6 +200,27 @@ export default function Sing() {
     [setSection],
   );
 
+  /** Over a recording, it's first mixed into a backing to sing along to. */
+  const begin = useCallback(
+    async (t: TrackRow, a: StudioAsset) => {
+      let backing: Backing | null = null;
+      if (overId !== null) {
+        setPhase('layering');
+        const base = await getRecording(await openDb(), overId);
+        if (!base || base.trackId !== t.id) throw new Error('That recording is no longer here');
+        backing = await prepareBacking(base, a);
+        if (!mounted.current) {
+          deleteQuietly(backing.uri);
+          return;
+        }
+        layerRef.current = backing;
+        setLayer(backing);
+      }
+      await start(t, a, backing);
+    },
+    [overId, start],
+  );
+
   useEffect(() => {
     let alive = true;
     void (async () => {
@@ -197,7 +240,7 @@ export default function Sing() {
         }
         if (!alive) return;
         setAsset(a);
-        await start(t, a);
+        await begin(t, a);
       } catch (e) {
         if (!alive) return;
         setError(userMessage(e, 'Something went wrong getting this song ready'));
@@ -207,7 +250,7 @@ export default function Sing() {
     return () => {
       alive = false;
     };
-  }, [trackId, start]);
+  }, [trackId, begin]);
 
   // Prepared in the background: start when it's ready (or say it didn't work out).
   useEffect(() => {
@@ -223,7 +266,7 @@ export default function Sing() {
       }
       setAsset(a);
       setPhase('loading');
-      await start(track, a).catch((e) => {
+      await begin(track, a).catch((e) => {
         setError(userMessage(e, 'Something went wrong getting this song ready'));
         setPhase('error');
       });
@@ -231,7 +274,7 @@ export default function Sing() {
     return () => {
       alive = false;
     };
-  }, [phase, waiting, track, start]);
+  }, [phase, waiting, track, begin]);
 
   // Engine events.
   useEffect(() => {
@@ -307,6 +350,8 @@ export default function Sing() {
           .catch(() => {});
       }
       if (loaded.current) studio?.unload();
+      // A backing that wasn't kept with a new layer.
+      if (layerRef.current) deleteQuietly(layerRef.current.uri);
       void restoreAudioMode();
     };
   }, []);
@@ -453,6 +498,7 @@ export default function Sing() {
       setPending({
         path,
         songStart: r.songStart,
+        takeSeconds: r.duration,
         latencyMs: measured ?? r.latencyMs,
         onSpeaker: wasOnSpeaker,
         score: scorer.current?.score ?? 0,
@@ -533,12 +579,16 @@ export default function Sing() {
         asset,
         voiceUri: pending.path,
         songStart: pending.songStart,
+        takeSeconds: pending.takeSeconds,
         latencyMs: pending.latencyMs,
         onSpeaker: pending.onSpeaker,
         mix,
         score: pending.score,
         lineScores: pending.lineScores,
+        layer,
       });
+      // The backing moved into the library with the new recording.
+      layerRef.current = null;
       if (prefs) void saveSingPrefs(prefs);
       setPending(null);
       toast('Saved to My recordings', 'checkmark-circle');
@@ -586,7 +636,9 @@ export default function Sing() {
             {track?.title ?? ''}
           </Txt>
           <Txt variant="subhead" tone="white" numberOfLines={1} style={{ opacity: 0.7 }}>
-            {track?.artist ?? ''}
+            {layer
+              ? `Singing over your take · voice ${layer.base.layers + 1}`
+              : (track?.artist ?? '')}
           </Txt>
         </View>
         <View style={styles.scoreBadge} accessibilityLabel={`Score ${score}`}>
@@ -600,6 +652,19 @@ export default function Sing() {
       </View>
 
       {phase === 'loading' && <ActivityIndicator color="#fff" style={{ marginTop: 120 }} />}
+
+      {phase === 'layering' && (
+        <View style={styles.center}>
+          <Ionicons name="layers" size={44} color="#fff" />
+          <Txt variant="title" tone="white" style={{ textAlign: 'center' }}>
+            Getting your take ready
+          </Txt>
+          <Txt variant="subhead" tone="white" style={{ opacity: 0.75, textAlign: 'center' }}>
+            Mixing your recording with the whole song, so you can sing another voice over it.
+          </Txt>
+          <ActivityIndicator color="#fff" />
+        </View>
+      )}
 
       {phase === 'preparing' && (
         <View style={styles.center}>
@@ -775,6 +840,17 @@ export default function Sing() {
               />
             </View>
             <View style={styles.tools}>
+              {layer ? (
+                <View
+                  style={styles.keyBox}
+                  accessibilityLabel="The key is set by the take you're singing over"
+                >
+                  <Ionicons name="layers" size={16} color="#fff" style={{ marginLeft: space.md }} />
+                  <Txt variant="callout" tone="white" style={{ paddingHorizontal: space.md }}>
+                    {key ? `Key ${key > 0 ? `+${key}` : key}` : 'Layer'}
+                  </Txt>
+                </View>
+              ) : (
               <View style={styles.keyBox}>
                 <IconButton
                   name="remove"
@@ -792,6 +868,7 @@ export default function Sing() {
                   onPress={() => changeKey(1)}
                 />
               </View>
+              )}
               <Pressable
                 style={styles.toolBtn}
                 onPress={() => setMixOpen(true)}
@@ -839,6 +916,7 @@ export default function Sing() {
               MusicaStudio?.setMonitor(on);
             }}
             headphones={!!route?.headphones}
+            layered={layer ? { guideBaked: layer.guideBaked } : null}
           />
           {section && (
             <LinesSheet

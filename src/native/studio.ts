@@ -87,7 +87,15 @@ declare class MusicaStudioModule extends NativeModule<Events> {
     songStart: number;
     /** Voice shift in ms (positive = earlier) for latency and the user's timing tweak. */
     offsetMs: number;
+    /**
+     * The stretch of the song to mix (song seconds); by default from the take's start to just
+     * after it. Only honoured when `renderSpan` is true.
+     */
+    spanFrom?: number;
+    spanTo?: number;
   }): Promise<{ path: string; duration: number }>;
+  /** render() takes spanFrom / spanTo (builds with vocal layering). */
+  readonly renderSpan?: boolean;
 
   /** Asks to show notifications (iOS prompt; Android reports the current permission). */
   requestNotifications(): Promise<boolean>;

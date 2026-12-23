@@ -1,10 +1,13 @@
 import AVFoundation
 import Foundation
 
-/// Mixes a recorded take with the song offline (same nodes and effects as the live engine).
+/// Mixes a recorded take with the song offline (same nodes and effects as the live engine). By default
+/// the mix runs from the take's start to just after it; `spanFrom` / `spanTo` (song seconds) set the
+/// stretch instead, e.g. the whole song for a backing track to sing another layer over.
 enum StudioRenderer {
   static func render(
-    instrumental: URL, vocals: URL, voice: URL, out: URL, mix: StudioMix, songStart: Double, offsetMs: Double
+    instrumental: URL, vocals: URL, voice: URL, out: URL, mix: StudioMix, songStart: Double, offsetMs: Double,
+    spanFrom: Double? = nil, spanTo: Double? = nil
   ) throws -> Double {
     let mf = try AVAudioFile(forReading: instrumental)
     let gf = try AVAudioFile(forReading: vocals)
@@ -13,10 +16,11 @@ enum StudioRenderer {
     let rate = fmt.sampleRate
     let voiceRate = vf.processingFormat.sampleRate
 
-    // From where the take starts to a moment after it ends (or the song ends).
-    let startFrame = AVAudioFramePosition(max(0, songStart) * rate)
+    // From where the take starts to a moment after it ends (or the song ends), unless a span is given.
+    let from = max(0, spanFrom ?? songStart)
+    let startFrame = AVAudioFramePosition(from * rate)
     let voiceSeconds = Double(vf.length) / voiceRate
-    let endFrame = min(mf.length, AVAudioFramePosition((songStart + voiceSeconds + 1.5) * rate))
+    let endFrame = min(mf.length, AVAudioFramePosition((spanTo ?? (songStart + voiceSeconds + 1.5)) * rate))
     let length = endFrame - startFrame
     if length <= 0 { throw StudioError("Nothing to mix") }
 
@@ -48,15 +52,16 @@ enum StudioRenderer {
     if gf.length > startFrame {
       guide.scheduleSegment(gf, startingFrame: startFrame, frameCount: AVAudioFrameCount(min(length, gf.length - startFrame)), at: nil)
     }
-    // The take is shifted earlier by the latency (and the user's timing tweak).
-    let shift = offsetMs / 1000
-    if shift >= 0 {
-      let skip = AVAudioFramePosition(shift * voiceRate)
+    // The take is shifted earlier by the latency (and the user's timing tweak), and starts
+    // (songStart - from) into the mix.
+    let lead = (max(0, songStart) - from) - offsetMs / 1000
+    if lead <= 0 {
+      let skip = AVAudioFramePosition(-lead * voiceRate)
       if skip < vf.length {
         voicePlayer.scheduleSegment(vf, startingFrame: skip, frameCount: AVAudioFrameCount(vf.length - skip), at: nil)
       }
     } else {
-      let when = AVAudioTime(sampleTime: AVAudioFramePosition(-shift * rate), atRate: rate)
+      let when = AVAudioTime(sampleTime: AVAudioFramePosition(lead * rate), atRate: rate)
       voicePlayer.scheduleFile(vf, at: when)
     }
 

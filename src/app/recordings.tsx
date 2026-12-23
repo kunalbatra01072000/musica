@@ -72,7 +72,12 @@ export default function Recordings() {
                     {r.title}
                   </Txt>
                   <Txt variant="subhead" tone="secondary" numberOfLines={1}>
-                    {[r.artist, fmtDate(r.createdAt), fmtTime(r.duration)]
+                    {[
+                      r.artist,
+                      r.layers > 1 ? `${r.layers} voices` : null,
+                      fmtDate(r.createdAt),
+                      fmtTime(r.duration),
+                    ]
                       .filter(Boolean)
                       .join(' · ')}
                   </Txt>

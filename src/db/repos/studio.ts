@@ -47,6 +47,17 @@ export interface Recording {
   artwork: string | null;
   /** The cover picked for this recording (null: the song's). */
   ownArtwork: string | null;
+  /** Layering: the recording this one was sung over (null for a first take, or once it's deleted). */
+  baseId: number | null;
+  /** Layering: the earlier recording(s) mixed over the whole song, sung over for this one. */
+  backingPath: string | null;
+  /** Voices in this recording (1 for a plain take). */
+  layers: number;
+  /** The guide singer is mixed into the backing (the key was changed): it can't be adjusted. */
+  guideBaked: boolean;
+  /** Song stretch the mix covers (seconds): where it starts and ends in the song. */
+  mixStart: number;
+  mixEnd: number | null;
 }
 
 const parse = <T>(s: string | null, fallback: T): T => {
@@ -176,6 +187,12 @@ interface RecordingRow {
   artist: string | null;
   artwork: string | null;
   artwork_path: string | null;
+  base_id: number | null;
+  backing_path: string | null;
+  layers: number;
+  guide_baked: number;
+  mix_start: number | null;
+  mix_end: number | null;
 }
 
 const toRecording = (r: RecordingRow): Recording => ({
@@ -203,6 +220,12 @@ const toRecording = (r: RecordingRow): Recording => ({
   artist: r.artist,
   artwork: r.artwork,
   ownArtwork: r.artwork_path,
+  baseId: r.base_id,
+  backingPath: r.backing_path,
+  layers: r.layers ?? 1,
+  guideBaked: !!r.guide_baked,
+  mixStart: r.mix_start ?? r.song_start,
+  mixEnd: r.mix_end,
 });
 
 export async function listRecordings(db: Db): Promise<Recording[]> {
@@ -218,12 +241,25 @@ export async function getRecording(db: Db, id: number): Promise<Recording | null
 
 export async function addRecording(
   db: Db,
-  r: Omit<Recording, 'id' | 'artist' | 'artwork' | 'ownArtwork'>,
+  r: Omit<
+    Recording,
+    | 'id'
+    | 'artist'
+    | 'artwork'
+    | 'ownArtwork'
+    | 'baseId'
+    | 'backingPath'
+    | 'layers'
+    | 'guideBaked'
+    | 'mixStart'
+    | 'mixEnd'
+  > &
+    Partial<Pick<Recording, 'baseId' | 'backingPath' | 'layers' | 'guideBaked' | 'mixStart' | 'mixEnd'>>,
 ): Promise<number> {
   const res = await db.run(
     `INSERT INTO recordings (track_id, title, voice_path, mix_path, created_at, duration, song_start, latency_ms,
-       nudge_ms, mix, score, line_scores, on_speaker)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       nudge_ms, mix, score, line_scores, on_speaker, base_id, backing_path, layers, guide_baked, mix_start, mix_end)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       r.trackId,
       r.title,
@@ -238,6 +274,12 @@ export async function addRecording(
       r.score,
       r.lineScores ? JSON.stringify(r.lineScores) : null,
       r.onSpeaker ? 1 : 0,
+      r.baseId ?? null,
+      r.backingPath ?? null,
+      r.layers ?? 1,
+      r.guideBaked ? 1 : 0,
+      r.mixStart ?? null,
+      r.mixEnd ?? null,
     ],
   );
   return res.lastInsertRowId;
@@ -249,13 +291,14 @@ export async function updateRecording(
   patch: Partial<
     Pick<
       Recording,
-      'title' | 'mixPath' | 'mix' | 'nudgeMs' | 'duration' | 'ownArtwork' | 'latencyMs'
+      'title' | 'mixPath' | 'mix' | 'nudgeMs' | 'duration' | 'ownArtwork' | 'latencyMs' | 'mixEnd'
     >
   >,
 ): Promise<void> {
   const sets: string[] = [];
   const params: (string | number | null)[] = [];
   if (patch.title !== undefined) sets.push('title = ?') && params.push(patch.title);
+  if (patch.mixEnd !== undefined) sets.push('mix_end = ?') && params.push(patch.mixEnd);
   if (patch.mixPath !== undefined) sets.push('mix_path = ?') && params.push(patch.mixPath);
   if (patch.mix !== undefined) sets.push('mix = ?') && params.push(JSON.stringify(patch.mix));
   if (patch.nudgeMs !== undefined) sets.push('nudge_ms = ?') && params.push(patch.nudgeMs);

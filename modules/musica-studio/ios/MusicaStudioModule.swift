@@ -29,6 +29,9 @@ public class MusicaStudioModule: Module {
   public func definition() -> ModuleDefinition {
     Name("MusicaStudio")
 
+    // render() takes spanFrom / spanTo (vocal layering).
+    Constant("renderSpan") { true }
+
     OnCreate {
       let center = NotificationCenter.default
       self.lifecycleObservers = [
@@ -176,7 +179,9 @@ public class MusicaStudioModule: Module {
           let duration = try StudioRenderer.render(
             instrumental: fileURL(instrumental), vocals: fileURL(vocals), voice: fileURL(voice), out: fileURL(out),
             mix: mix, songStart: (opts["songStart"] as? NSNumber)?.doubleValue ?? 0,
-            offsetMs: (opts["offsetMs"] as? NSNumber)?.doubleValue ?? 0)
+            offsetMs: (opts["offsetMs"] as? NSNumber)?.doubleValue ?? 0,
+            spanFrom: (opts["spanFrom"] as? NSNumber)?.doubleValue,
+            spanTo: (opts["spanTo"] as? NSNumber)?.doubleValue)
           promise.resolve(["path": fileURL(out).absoluteString, "duration": duration])
         } catch {
           promise.reject(StudioException(StudioError.message(error)))

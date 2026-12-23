@@ -12,6 +12,7 @@ import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import {
   fmtDate,
+  layeringAvailable,
   recordingAsTrack,
   remixRecording,
   removeRecording,
@@ -19,7 +20,7 @@ import {
   setRecordingCover,
   shareRecording,
 } from '@/studio/recordings';
-import { sing } from '@/studio/sing';
+import { sing, singOver } from '@/studio/sing';
 import { stars } from '@/studio/scoring';
 import { MixSheet } from '@/studio/ui/MixSheet';
 import { toast } from '@/store/toast';
@@ -143,7 +144,14 @@ export default function RecordingScreen() {
             <IconButton name="pencil" label="Rename" onPress={() => titleRef.current?.focus()} />
           </View>
           <Txt variant="subhead" tone="secondary">
-            {[r.artist, fmtDate(r.createdAt), fmtTime(r.duration)].filter(Boolean).join(' · ')}
+            {[
+              r.artist,
+              r.layers > 1 ? `${r.layers} voices` : null,
+              fmtDate(r.createdAt),
+              fmtTime(r.duration),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </Txt>
           {r.score !== null && (
             <View style={{ flexDirection: 'row', gap: 3, alignItems: 'center' }}>
@@ -183,6 +191,29 @@ export default function RecordingScreen() {
             style={{ flex: 1 }}
           />
         </View>
+
+        {r.trackId !== null && layeringAvailable() && (
+          <PressableScale
+            style={[styles.layer, { backgroundColor: colors.accentSoft }]}
+            disabled={busy || !r.mixPath}
+            onPress={() => void singOver(r)}
+            accessibilityRole="button"
+            accessibilityLabel="Sing over this recording"
+          >
+            <View style={[styles.layerIcon, { backgroundColor: colors.accent }]}>
+              <Ionicons name="layers" size={20} color="#fff" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Txt variant="callout" style={{ fontWeight: '700' }}>
+                Sing over this
+              </Txt>
+              <Txt variant="subhead" tone="secondary">
+                Add a harmony, a double or ad-libs on top of this take, in karaoke
+              </Txt>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+          </PressableScale>
+        )}
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
           RE-MIX
@@ -266,6 +297,7 @@ export default function RecordingScreen() {
         mix={mix}
         onChange={setMix}
         monitor={null}
+        layered={r.backingPath ? { guideBaked: r.guideBaked } : null}
         note={
           r.onSpeaker
             ? 'Sung over the phone speaker: the mic also picked up the song, so some music (and the singer, if the guide vocal was on) is part of your voice and can’t be mixed out. Headphones give a clean take.'
@@ -277,6 +309,21 @@ export default function RecordingScreen() {
 }
 
 const styles = StyleSheet.create({
+  layer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.lg,
+    marginTop: space.lg,
+  },
+  layerIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   body: { paddingHorizontal: layout.gutter },
   hero: { alignItems: 'center', gap: space.sm, marginBottom: space.xl },
   titleRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', paddingLeft: 40 },
