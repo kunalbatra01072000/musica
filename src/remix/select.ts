@@ -51,6 +51,34 @@ export function pickEras(songs: EraSong[], max = MAX_ERAS): Era[] {
 export const canEvolve = (songs: EraSong[]) =>
   songs.length >= 3 && new Set(songs.map((s) => s.year)).size >= 2;
 
+const knownAlbum = (s: EraSong) => !!s.album && s.album !== UNKNOWN_ALBUM && s.albumId !== null;
+
+/**
+ * Songs that can stand in for an era's pick: the artist's other songs from the same album or the
+ * same year, not already in the remix. Same album first, then most played.
+ */
+export function eraAlternatives(songs: EraSong[], pick: EraSong, taken: Set<number>): EraSong[] {
+  const sameAlbum = (s: EraSong) => knownAlbum(pick) && s.albumId === pick.albumId;
+  return songs
+    .filter((s) => !taken.has(s.id) && s.id !== pick.id && (sameAlbum(s) || s.year === pick.year))
+    .sort(
+      (a, b) =>
+        Number(sameAlbum(b)) - Number(sameAlbum(a)) ||
+        b.playCount + b.favorite * 5 - (a.playCount + a.favorite * 5) ||
+        a.id - b.id,
+    );
+}
+
+/** "2012 · Red", or just the year for songs without a known album. */
+export const eraCaption = (song: EraSong) =>
+  knownAlbum(song) ? `${song.year} · ${song.album}` : String(song.year);
+
+/** The caption a swapped-in song shows: its era's when from the same album, else its own. */
+export function swapCaption(song: EraSong, era: Era): string {
+  if (knownAlbum(song) && song.albumId === era.song.albumId) return era.caption;
+  return eraCaption(song);
+}
+
 /** Most songs in one remix. */
 export const MAX_SONGS = 25;
 

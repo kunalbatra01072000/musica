@@ -1,4 +1,5 @@
 import { linkMissingTrackArtists } from './repos/artists';
+import { fillArtistsFromAlbum } from './repos/library';
 import type { Db } from './types';
 
 /**
@@ -382,5 +383,7 @@ export async function migrate(db: Db): Promise<number> {
   }
   // Keeps the per-artist links complete (fills them in after upgrading to schema 6).
   await linkMissingTrackArtists(db);
+  // Songs without an artist take their album's artist (also fixes songs imported before this).
+  await fillArtistsFromAlbum(db);
   return version;
 }

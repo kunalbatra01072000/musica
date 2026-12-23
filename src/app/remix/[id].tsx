@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -84,6 +84,10 @@ export default function RemixScreen() {
       albumId: remix.albumId ?? undefined,
       keepOrder: remix.keepOrder,
       scale: remix.plan.scale ?? 1,
+      // An evolution keeps its songs (as picked or swapped) and their captions.
+      captions: Object.fromEntries(
+        remix.plan.chapters.filter((c) => c.caption).map((c) => [c.trackId, c.caption!]),
+      ),
     });
   };
   const years = chapters.map((c) => /^\d{4}/.exec(c.caption ?? '')?.[0]).filter(Boolean);
@@ -130,6 +134,20 @@ export default function RemixScreen() {
             Remix again keeps this one and makes a new take: another order, other parts and
             transitions.
           </Txt>
+          {remix?.kind === 'evolution' && remix.artistId !== null && (
+            <Button
+              title="Change songs"
+              icon="swap-horizontal-outline"
+              kind="ghost"
+              disabled={running}
+              onPress={() =>
+                router.push({
+                  pathname: '/remix/new',
+                  params: { artist: String(remix.artistId), ids: remix.sources.join(',') },
+                })
+              }
+            />
+          )}
         </View>
 
         <Txt variant="headline" style={styles.section}>

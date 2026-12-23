@@ -10,6 +10,7 @@ import {
   UNKNOWN_ARTIST,
   upsertAlbum,
   upsertArtist,
+  usableAlbumArtist,
 } from '../db/repos/library';
 import { setLyrics } from '../db/repos/lyrics';
 import type { Db } from '../db/types';
@@ -57,7 +58,12 @@ export function metaFromFilename(name: string): { title: string; artist?: string
 
 export function resolveMetadata(tags: RawTags, name: string): OriginalTags {
   const fromName = metaFromFilename(name);
-  const artist = tags.artist ?? fromName.artist ?? UNKNOWN_ARTIST;
+  // No artist tag: the album artist (unless it's "Various Artists"), then the file name.
+  const artist =
+    tags.artist ??
+    (usableAlbumArtist(tags.albumArtist) ? tags.albumArtist : undefined) ??
+    fromName.artist ??
+    UNKNOWN_ARTIST;
   return {
     title: tags.title ?? fromName.title,
     artist,

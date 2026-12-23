@@ -22,7 +22,7 @@ import {
 import { parseLyrics } from '../lyrics/lrc';
 import { albumYear, cleanTitle, songYear } from '../online/years';
 import { remixLyrics } from '../remix/lyrics';
-import { albumRemixSongs, MAX_SONGS, pickEras } from '../remix/select';
+import { albumRemixSongs, eraAlternatives, MAX_SONGS, pickEras, swapCaption } from '../remix/select';
 import { defaultStop, lengthStops } from '../remix/length';
 
 /** Clicks at `bpm` from `t0`, accented (with a low thump) on every 4th beat. */
@@ -377,6 +377,24 @@ describe('remix song choice', () => {
       [4, '2012 · Red'],
       [5, '2019'],
     ]);
+  });
+
+  it('offers songs from the same album or year to swap in, with fitting captions', () => {
+    const songs = [
+      era(1, 2008, 'Fearless'),
+      era(3, 2012, 'Red', 1),
+      era(4, 2012, 'Red', 9),
+      era(6, 2012, 'Red'),
+      era(7, 2014, '1989'),
+      era(8, 2012, 'Other', 2),
+      era(9, 2012, null),
+    ];
+    const pick = { song: songs[2]!, caption: '2012 · Red' };
+    const others = eraAlternatives(songs, pick.song, new Set([1, 4]));
+    expect(others.map((s) => s.id)).toEqual([3, 6, 8, 9]);
+    expect(swapCaption(songs[1]!, pick)).toBe('2012 · Red');
+    expect(swapCaption(songs[5]!, pick)).toBe('2012 · Other');
+    expect(swapCaption(songs[6]!, pick)).toBe('2012');
   });
 
   it('spreads many eras out, keeping the first and last', () => {

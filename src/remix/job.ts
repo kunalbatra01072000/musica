@@ -69,6 +69,8 @@ export interface RemixRequest {
   seed?: number;
   /** Remix length (PlanOptions.scale); album and evolution remixes default to Settings. */
   scale?: number;
+  /** Evolution with songs swapped or removed: what each song shows while it plays. */
+  captions?: Record<number, string>;
 }
 
 interface RemixJobState {
@@ -219,6 +221,14 @@ async function chooseSongs(
   const captions = new Map<number, string>();
   if (req.kind === 'evolution') {
     if (req.artistId === undefined) throw new Error('No artist');
+    if (req.trackIds?.length) {
+      // Picked on the evolution screen (songs swapped or removed), already in era order.
+      const tracks = await getTracksByIds(db, req.trackIds);
+      const byId = new Map(tracks.map((t) => [t.id, t]));
+      for (const [id, caption] of Object.entries(req.captions ?? {}))
+        captions.set(Number(id), caption);
+      return { tracks: req.trackIds.map((id) => byId.get(id)!).filter(Boolean), captions };
+    }
     const eras = pickEras(await artistSongsByYear(db, req.artistId));
     if (eras.length < 2)
       throw new Error('Not enough songs from different years for an evolution remix');

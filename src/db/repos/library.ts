@@ -615,6 +615,8 @@ export async function resetTracks(db: Db, ids: number[]): Promise<void> {
     });
     await setTrackArtwork(db, [id], null, null);
   }
+  // As on import: a song without an artist takes its album's artist.
+  await fillArtistsFromAlbum(db);
 }
 
 /** What Undo needs to put a song back: its previous album row (recreated if it was removed). */
@@ -695,6 +697,44 @@ export interface AlbumPatch {
 
 /** Edits an album; if the new title/artist matches another album, the two are merged. */
 export async function updateAlbum(db: Db, albumId: number, patch: AlbumPatch): Promise<number> {
+  const target = await updateAlbumOnly(db, albumId, patch);
+  await fillArtistsFromAlbum(db, target);
+  return target;
+}
+
+/** Album artists that say nothing about who sings a song. */
+const NOT_AN_ARTIST = ['unknown artist', 'various artists', 'various', 'va', 'unknown'];
+
+/** True when an album artist can stand in for a song's missing artist. */
+export const usableAlbumArtist = (name: string | null | undefined): name is string =>
+  !!name?.trim() && !NOT_AN_ARTIST.includes(name.trim().toLowerCase());
+
+/**
+ * Songs credited to "Unknown Artist" on an album with a real album artist get that artist
+ * (all albums, or just `albumId`). Returns how many songs changed.
+ */
+export async function fillArtistsFromAlbum(db: Db, albumId?: number): Promise<number> {
+  const rows = await db.all<{ id: number; artistId: number; name: string }>(
+    `SELECT t.id, al.album_artist_id AS artistId, aa.name FROM tracks t
+     JOIN artists ar ON ar.id = t.artist_id
+     JOIN albums al ON al.id = t.album_id
+     JOIN artists aa ON aa.id = al.album_artist_id
+     WHERE LOWER(ar.name) = LOWER(?)${albumId !== undefined ? ' AND al.id = ?' : ''}`,
+    albumId !== undefined ? [UNKNOWN_ARTIST, albumId] : [UNKNOWN_ARTIST],
+  );
+  const fix = rows.filter((r) => usableAlbumArtist(r.name));
+  if (!fix.length) return 0;
+  await db.tx(async () => {
+    for (const r of fix) {
+      await db.run('UPDATE tracks SET artist_id = ? WHERE id = ?', [r.artistId, r.id]);
+      await linkTrackArtists(db, r.id);
+    }
+    await cleanupOrphans(db);
+  });
+  return fix.length;
+}
+
+async function updateAlbumOnly(db: Db, albumId: number, patch: AlbumPatch): Promise<number> {
   return db.tx(async () => {
     const cur = await getAlbum(db, albumId);
     if (!cur) return albumId;

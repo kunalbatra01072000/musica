@@ -4,6 +4,7 @@ import {
   artistTracks,
   cleanupOrphans,
   deleteTracks,
+  fillArtistsFromAlbum,
   getAlbum,
   getArtist,
   getTrack,
@@ -41,7 +42,7 @@ import {
 import { getSetting, setSetting } from '../db/repos/settings';
 import { migrate, SCHEMA_VERSION } from '../db/migrations';
 import { placeImported } from '../import/destination';
-import { importOne, type ImportEnv, metaFromFilename } from '../import/pipeline';
+import { importOne, type ImportEnv, metaFromFilename, resolveMetadata } from '../import/pipeline';
 import { moveAlbumSong } from '../lib/albumOrder';
 import { rankAlbums } from '../lib/albumTargets';
 import { memorySource } from '../lib/bytes';
@@ -197,6 +198,30 @@ describe('library edits', () => {
     // Orphans removed.
     expect((await listArtists(db)).map((a) => a.name)).not.toContain('Band C');
     expect((await listGenres(db)).map((g) => g.name)).not.toContain('Live');
+  });
+
+  it('gives songs without an artist their album artist (not "Various Artists")', async () => {
+    expect(resolveMetadata({ title: 'A', albumArtist: 'Band A', genres: [] }, 'a.mp3').artist).toBe('Band A');
+    expect(resolveMetadata({ title: 'A', albumArtist: 'Various Artists', genres: [] }, 'X - a.mp3').artist).toBe('X');
+    expect(resolveMetadata({ title: 'A', artist: 'Me', albumArtist: 'Band A', genres: [] }, 'a.mp3').artist).toBe('Me');
+
+    const { db, outcomes } = await seed();
+    const id = (outcomes[2] as { trackId: number }).trackId;
+    // An older import: the song says "Unknown Artist", its album says Band B.
+    await updateTracks(db, [id], { artist: 'Unknown Artist' });
+    expect((await getTrack(db, id))!.artist).toBe('Unknown Artist');
+    expect(await fillArtistsFromAlbum(db)).toBe(1);
+    expect((await getTrack(db, id))!).toMatchObject({ artist: 'Band B', albumArtist: 'Band B' });
+    expect((await trackArtists(db, id)).map((a) => a.name)).toEqual(['Band B']);
+    expect((await search(db, 'band b')).tracks.map((t) => t.id)).toContain(id);
+
+    // Album artist set later on the album: its unknown songs follow.
+    const album = (await getTrack(db, id))!.albumId!;
+    await updateTracks(db, [id], { artist: 'Unknown Artist' });
+    await updateAlbum(db, album, { albumArtist: 'Various Artists' });
+    expect((await getTrack(db, id))!.artist).toBe('Unknown Artist');
+    await updateAlbum(db, album, { albumArtist: 'Band Z' });
+    expect((await getTrack(db, id))!.artist).toBe('Band Z');
   });
 
   it('renames an album, merges on collision and resets', async () => {
