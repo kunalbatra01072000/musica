@@ -276,9 +276,22 @@ export async function autoApplyGenres(db: Db, trackIds?: number[], afterOnline =
  * Genres you dismissed stay dismissed. Returns how many songs got a genre.
  */
 export async function redetectGenres(db: Db): Promise<number> {
-  const rows = await db.all<{ id: number; orig: string }>(
-    `SELECT t.id, t.original_tags AS orig FROM tracks t
-     JOIN track_analysis a ON a.track_id = t.id AND a.model = ? AND a.error IS NULL`,
+  await clearDetectedGenres(db);
+  const added = await autoApplyGenres(db);
+  await refreshSuggestions(db);
+  return added;
+}
+
+/**
+ * Removes genres that musica added (detection, and genres found online), keeping genres from the
+ * files' own tags and ones you typed. Suggestions are cleared except dismissals.
+ */
+export async function clearDetectedGenres(db: Db): Promise<void> {
+  const rows = await db.all<{ id: number; orig: string; online: string | null }>(
+    `SELECT t.id, t.original_tags AS orig, o.genres AS online FROM tracks t
+     LEFT JOIN track_online o ON o.track_id = t.id
+     WHERE t.id IN (SELECT track_id FROM track_analysis WHERE model = ? AND error IS NULL)
+        OR o.genres IS NOT NULL`,
     [MODEL_ID],
   );
   await db.tx(async () => {
@@ -293,7 +306,13 @@ export async function redetectGenres(db: Db): Promise<number> {
         "SELECT name FROM genre_suggestions WHERE track_id = ? AND status = 'accepted'",
         [r.id],
       );
-      for (const { name } of accepted) {
+      let online: string[] = [];
+      try {
+        online = r.online ? (JSON.parse(r.online) as string[]) : [];
+      } catch {
+        // nothing found online
+      }
+      for (const name of [...accepted.map((a) => a.name), ...online]) {
         if (tagged.includes(normKey(name))) continue;
         await db.run(
           'DELETE FROM track_genres WHERE track_id = ? AND genre_id IN (SELECT id FROM genres WHERE name_key = ?)',
@@ -304,8 +323,10 @@ export async function redetectGenres(db: Db): Promise<number> {
     }
     await db.run('DELETE FROM genres WHERE id NOT IN (SELECT DISTINCT genre_id FROM track_genres)');
   });
-  const added = await autoApplyGenres(db);
-  // Songs that keep their own genres still get fresh suggestions.
+}
+
+/** Fresh suggestions for analysed songs that have none (songs keeping their own genres too). */
+export async function refreshSuggestions(db: Db): Promise<void> {
   const cache = new Map<number, [number, number][] | null>();
   const rest = await db.all<{ id: number; styles: string; albumId: number | null; album: string | null }>(
     `SELECT t.id, a.styles, t.album_id AS albumId, al.title AS album
@@ -315,8 +336,8 @@ export async function redetectGenres(db: Db): Promise<number> {
     [MODEL_ID],
   );
   for (const r of rest) await addSuggestions(db, r.id, suggestFromStyles(await stylesWithAlbum(db, r, cache)));
-  return added;
 }
+
 async function setStatus(db: Db, trackIds: number[], name: string, status: 'accepted' | 'dismissed') {
   await db.tx(async () => {
     for (const id of trackIds)

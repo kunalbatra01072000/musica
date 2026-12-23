@@ -7,6 +7,7 @@ import {
   dismissSuggestion,
   loadCandidates,
   pendingSuggestions,
+  clearDetectedGenres,
   redetectGenres,
   saveAnalysis,
   saveMood,
@@ -243,6 +244,28 @@ describe('analysis store', () => {
     expect((await pendingSuggestions(db, t))[0]!.names.map((n) => n.name)).toEqual(['Alternative Rock']);
     // A dismissed suggestion stays dismissed.
     expect(await pendingSuggestions(db, u)).toEqual([]);
+  });
+
+  it('clears genres musica added (detected or online) for a redo, keeping tags and your own', async () => {
+    const db = await testDb();
+    const t = await addTrack(db, 'Tagged', 'LP');
+    const u = await addTrack(db, 'Plain', 'LP');
+    await db.run(`UPDATE tracks SET original_tags = json_set(original_tags, '$.genres', json('["Rock"]')) WHERE id = ?`, [t]);
+    await setTrackGenres(db, t, ['Rock', 'Mine']);
+    await saveAnalysis(db, t, {
+      embedding: null,
+      styles: [[DISCOGS_LABELS.indexOf('Rock---Alternative Rock'), 0.6]],
+    });
+    await addSuggestions(db, t, [{ name: 'Rock', score: 0.6 }, { name: 'K-pop', score: 0.2 }]);
+    await acceptSuggestion(db, [t], 'K-pop');
+    await setTrackGenres(db, u, ['Dance-Pop']);
+    await db.run(
+      `INSERT INTO track_online (track_id, looked_up_at, status, genres, genre_source) VALUES (?, 1, 'found', ?, 'musicbrainz')`,
+      [u, JSON.stringify(['Dance-Pop'])],
+    );
+    await clearDetectedGenres(db);
+    expect((await trackGenres(db, t)).map((g) => g.name).sort()).toEqual(['Mine', 'Rock']);
+    expect(await trackGenres(db, u)).toEqual([]);
   });
 });
 

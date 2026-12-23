@@ -145,3 +145,8 @@ export async function addGenresIfMissing(db: Db, trackId: number, names: string[
 export async function forgetNotFound(db: Db): Promise<number> {
   return (await db.run("DELETE FROM track_online WHERE status = 'none'")).changes;
 }
+
+/** Every song is looked up again on the next pass (their online moods stay until replaced). */
+export async function forgetLookups(db: Db): Promise<number> {
+  return (await db.run('DELETE FROM track_online')).changes;
+}

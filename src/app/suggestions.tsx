@@ -9,10 +9,11 @@ import {
   acceptSuggestion,
   dismissSuggestion,
   pendingSuggestions,
-  redetectGenres,
   type SuggestionGroup,
 } from '@/db/repos/analysis';
 import { useQuery } from '@/hooks/useQuery';
+import { redoGenresAndMoods, useEnrich } from '@/online/enrich';
+import { useOnline } from '@/online/settings';
 import { analysisAvailable } from '@/ml/analyzer';
 import {
   refreshAnalysisProgress,
@@ -189,6 +190,9 @@ function Group({ g }: { g: SuggestionGroup }) {
 export default function Suggestions() {
   const pad = useBottomPad();
   const analysed = useAnalysis((s) => s.done);
+  const online = useOnline((s) => s.enabled);
+  const enrichOn = useEnrich((s) => s.enabled);
+  const onlineFirst = online && enrichOn;
   const { data: groups } = useQuery((db) => pendingSuggestions(db));
   const acceptTop = async () => {
     if (!groups) return;
@@ -213,22 +217,30 @@ export default function Suggestions() {
       />
       <View style={styles.body}>
         <AnalysisCard />
-        {analysed > 0 && (
+        {(analysed > 0 || onlineFirst) && (
           <Button
-            title="Redo detected genres"
+            title="Redo genres & moods"
             icon="refresh"
             kind="ghost"
             onPress={() =>
               confirm({
-                title: 'Redo detected genres?',
-                message:
-                  'Genres that came from detection, including suggestions you accepted, are replaced with fresh ones. Whole albums are now judged together. Genres from your music files stay.',
+                title: 'Redo genres & moods?',
+                message: onlineFirst
+                  ? 'Genres musica added are removed and every song is looked up again: genres and moods from music services first, then what your phone detects for songs they don’t know. Genres from your music files, and ones you added yourself, stay. Takes a few minutes in the background.'
+                  : 'Genres that came from detection, including suggestions you accepted, are replaced with fresh ones. Genres from your music files stay. Turn on internet lookups to use music services first.',
                 confirm: 'Redo',
                 onConfirm: () =>
                   void (async () => {
-                    const n = await redetectGenres(await openDb());
+                    const r = await redoGenresAndMoods();
                     bumpLibrary();
-                    toast(n ? `Genres updated for ${plural(n, 'song')}` : 'Genres are up to date', 'pricetags');
+                    toast(
+                      r === 'online'
+                        ? 'Looking up genres and moods again · see Settings'
+                        : r
+                          ? `Genres updated for ${plural(r, 'song')}`
+                          : 'Genres are up to date',
+                      'pricetags',
+                    );
                   })(),
               })
             }

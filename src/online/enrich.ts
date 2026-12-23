@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 
 import { openDb } from '../db/client';
-import { autoApplyGenres } from '../db/repos/analysis';
+import { autoApplyGenres, clearDetectedGenres, redetectGenres, refreshSuggestions } from '../db/repos/analysis';
 import { normKey, UNKNOWN_ALBUM, UNKNOWN_ARTIST } from '../db/repos/library';
 import {
   addGenresIfMissing,
   type EnrichCandidate,
+  forgetLookups,
   forgetNotFound,
   lookupProgress,
   type OnlineFacts,
@@ -81,6 +82,25 @@ export async function lookUpAgain(): Promise<number> {
   await refreshEnrich();
   startEnrich();
   return n;
+}
+
+/**
+ * Redo genres & moods: removes genres musica added, then (with internet lookups and Fill in
+ * missing info on) looks every song up again: online genres and moods first, the phone's guesses
+ * for songs the services don't know. Otherwise detection on the phone tags songs again.
+ * Returns 'online' when the lookups were restarted, else how many songs got a genre.
+ */
+export async function redoGenresAndMoods(): Promise<'online' | number> {
+  const db = await openDb();
+  if (!onlineGenresFirst() || !(await loadOnline())) return redetectGenres(db);
+  stopEnrich();
+  while (loop) await new Promise((r) => setTimeout(r, 100));
+  await clearDetectedGenres(db);
+  await forgetLookups(db);
+  await refreshSuggestions(db);
+  await refreshEnrich();
+  startEnrich();
+  return 'online';
 }
 
 /** Starts (or keeps running) the background lookups when they're allowed. */

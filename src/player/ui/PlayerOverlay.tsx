@@ -391,11 +391,13 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                 <Txt variant="callout" tone="white" numberOfLines={1} style={{ opacity: 0.7 }}>
                   {mixNow
                     ? `In the mix: ${mixNow.chapter.title}${
-                        mixNow.chapter.caption
-                          ? ` · ${mixNow.chapter.caption}`
-                          : mixNow.chapter.artist
-                            ? ` · ${mixNow.chapter.artist}`
-                            : ''
+                        mixNow.remix.kind === 'evolution'
+                          ? ''
+                          : mixNow.chapter.caption
+                            ? ` · ${mixNow.chapter.caption}`
+                            : mixNow.chapter.artist
+                              ? ` · ${mixNow.chapter.artist}`
+                              : ''
                       }`
                     : longForm && chapter.title
                       ? chapter.title
