@@ -313,6 +313,35 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX remixes_artist ON remixes(artist_id);
   CREATE INDEX remixes_album ON remixes(album_id);
   `,
+  // Online enrichment (src/online/enrich.ts): what free services know about a song (ReccoBeats
+  // audio features, MusicBrainz / iTunes genres). One row per song looked up; status 'none' when
+  // nothing matched, 'error' when a service failed (retried later). Moods from it are stored in
+  // track_mood with source 'online', which on-device analysis doesn't overwrite.
+  `
+  CREATE TABLE track_online (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    looked_up_at INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('found', 'none', 'error')),
+    recco_id TEXT,
+    isrc TEXT,
+    popularity INTEGER,
+    energy REAL,
+    danceability REAL,
+    valence REAL,
+    acousticness REAL,
+    instrumentalness REAL,
+    speechiness REAL,
+    liveness REAL,
+    loudness REAL,
+    tempo REAL,
+    musical_key INTEGER,
+    mode INTEGER,
+    -- Genres found online (JSON array) and where from: 'musicbrainz' or 'itunes'.
+    genres TEXT,
+    genre_source TEXT
+  );
+  ALTER TABLE track_mood ADD COLUMN source TEXT NOT NULL DEFAULT 'device';
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

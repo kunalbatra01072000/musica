@@ -14,7 +14,8 @@ import { clearStaging, gcArtwork } from '@/lib/maintenance';
 import { ensureDirs } from '@/lib/paths';
 import { autoLyricsForNewTracks } from '@/lyrics/auto';
 import { analyzeNewTracks } from '@/ml/queue';
-import { loadOnline } from '@/online/settings';
+import { startEnrich } from '@/online/enrich';
+import { loadOnline, useOnline } from '@/online/settings';
 import { restoreQueue } from '@/player/engine';
 import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
 import { usePlayer } from '@/player/store';
@@ -43,7 +44,10 @@ export default function RootLayout() {
         const db = await openDb();
         void gcArtwork(db).catch(() => {});
         void restoreQueue().catch(() => {});
-        void loadOnline().catch(() => {});
+        // Fills in missing genres, moods and years from free services (when lookups are on).
+        void loadOnline()
+          .then(() => startEnrich())
+          .catch(() => {});
         // Resume on-device analysis if the user turned it on.
         void analyzeNewTracks().catch(() => {});
         void autoLyricsForNewTracks().catch(() => {});
@@ -105,7 +109,17 @@ function Shell() {
         if (prev.running && !s.running && s.added) {
           void analyzeNewTracks().catch(() => {});
           void autoLyricsForNewTracks(true).catch(() => {});
+          startEnrich();
         }
+      }),
+    [],
+  );
+
+  // Turning internet lookups on starts filling in missing info.
+  useEffect(
+    () =>
+      useOnline.subscribe((s, prev) => {
+        if (s.enabled && !prev.enabled) startEnrich();
       }),
     [],
   );

@@ -21,6 +21,7 @@ import {
 } from '@/lyrics/generate';
 import { withSpeechModel } from '@/lyrics/generateFlow';
 import { refreshAnalysisProgress, useAnalysis } from '@/ml/queue';
+import { lookUpAgain, refreshEnrich, setEnrich, useEnrich } from '@/online/enrich';
 import { setOnline, useOnline } from '@/online/settings';
 import { CROSSFADE_OPTIONS, fmtRate, SPEEDS } from '@/player/crossfade';
 import { loadPlayerPrefs, setCrossfade, setRate, setSmartShuffle } from '@/player/engine';
@@ -303,6 +304,10 @@ function StudioSection() {
 function InternetSection() {
   const { colors } = useTheme();
   const online = useOnline((s) => s.enabled);
+  const enrich = useEnrich();
+  useEffect(() => {
+    void refreshEnrich();
+  }, []);
   return (
     <>
       <Card>
@@ -327,6 +332,43 @@ function InternetSection() {
           <>
             <Divider inset={56} />
             <Row
+              icon="sparkles"
+              color="#30A46C"
+              title="Fill in missing info"
+              subtitle={
+                !enrich.enabled
+                  ? 'Genres, moods and album years from free music services'
+                  : enrich.total
+                    ? `${enrich.running ? 'Looking up' : 'Looked up'} ${enrich.done} of ${enrich.total} songs · ${enrich.found} found`
+                    : 'Genres, moods and album years from free music services'
+              }
+              right={
+                <Switch
+                  value={enrich.enabled}
+                  onValueChange={(v) => {
+                    haptic.tap();
+                    void setEnrich(v);
+                  }}
+                  trackColor={{ true: colors.accent }}
+                  thumbColor="#FFFFFF"
+                  accessibilityLabel="Fill in missing info from the internet"
+                />
+              }
+            />
+            {enrich.enabled && !enrich.running && enrich.done > enrich.found && (
+              <>
+                <Divider inset={56} />
+                <Row
+                  icon="refresh"
+                  color="#30A46C"
+                  title="Look up again"
+                  subtitle={`${enrich.done - enrich.found} songs weren’t found; services keep adding music`}
+                  onPress={() => void lookUpAgain()}
+                />
+              </>
+            )}
+            <Divider inset={56} />
+            <Row
               icon="image"
               color="#F76B15"
               title="Find missing covers"
@@ -336,8 +378,10 @@ function InternetSection() {
         )}
       </Card>
       <Txt variant="subhead" tone="tertiary" style={styles.note}>
-        Only used to find album covers (iTunes, Cover Art Archive) when you ask. Album and artist
-        names are sent; nothing else leaves your phone.
+        Finds album covers (iTunes, Cover Art Archive) and fills in genres, moods and album years
+        your songs don’t have (ReccoBeats, MusicBrainz, iTunes), so your phone doesn’t have to work
+        them out. Your tags and edits are never changed. Song, album and artist names are sent;
+        your music never leaves your phone.
       </Txt>
     </>
   );

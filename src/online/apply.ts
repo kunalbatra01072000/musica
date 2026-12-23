@@ -41,7 +41,7 @@ export async function ensureOnline(): Promise<boolean> {
     confirm({
       title: 'Look this up online?',
       message:
-        'Internet lookups are off. Turn them on to find album covers and release years (iTunes, MusicBrainz). Only song, album and artist names are sent, never your music. You can turn this off in Settings.',
+        'Internet lookups are off. Turn them on to find album covers, release years, genres and moods (iTunes, MusicBrainz, ReccoBeats). Only song, album and artist names are sent, never your music. You can turn this off in Settings.',
       confirm: 'Turn on',
       onConfirm: () => void setOnline(true).then(() => resolve(true)),
     }),

@@ -27,10 +27,15 @@ export async function saveAnalysis(db: Db, trackId: number, r: AnalysisResult, n
   if (r.mood !== undefined) await saveMood(db, trackId, r.mood, now);
 }
 
+/** Device moods never replace moods found online (track_mood.source = 'online'). */
 export async function saveMood(db: Db, trackId: number, m: MoodScores | null, now = Date.now()): Promise<void> {
   await db.run(
-    `INSERT OR REPLACE INTO track_mood (track_id, analyzed_at, happy, sad, relaxed, aggressive, party, dance, acoustic)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO track_mood (track_id, analyzed_at, happy, sad, relaxed, aggressive, party, dance, acoustic, source)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'device')
+     ON CONFLICT(track_id) DO UPDATE SET analyzed_at = excluded.analyzed_at, happy = excluded.happy,
+       sad = excluded.sad, relaxed = excluded.relaxed, aggressive = excluded.aggressive, party = excluded.party,
+       dance = excluded.dance, acoustic = excluded.acoustic, source = 'device'
+     WHERE track_mood.source <> 'online'`,
     [trackId, now, m?.happy ?? null, m?.sad ?? null, m?.relaxed ?? null, m?.aggressive ?? null,
       m?.party ?? null, m?.dance ?? null, m?.acoustic ?? null],
   );
@@ -233,10 +238,13 @@ async function stylesWithAlbum(
  * Gives songs that have no genre at all their main genre (e.g. "Electronic"; finer styles stay as
  * suggestions), judged from the song blended with its album so an album gets consistent genres.
  * Songs you've tagged yourself are untouched, and a genre you dismissed isn't added.
- * `trackIds` limits it to those songs. Returns how many songs got a genre.
+ * `trackIds` limits it to those songs. With `afterOnline`, songs still waiting for their online
+ * lookup are skipped (genres found online come first). Returns how many songs got a genre.
  */
-export async function autoApplyGenres(db: Db, trackIds?: number[]): Promise<number> {
-  const filter = trackIds?.length ? `AND t.id IN (${trackIds.map(() => '?').join(',')})` : '';
+export async function autoApplyGenres(db: Db, trackIds?: number[], afterOnline = false): Promise<number> {
+  const filter =
+    (trackIds?.length ? `AND t.id IN (${trackIds.map(() => '?').join(',')})` : '') +
+    (afterOnline ? ' AND t.id IN (SELECT track_id FROM track_online)' : '');
   const rows = await db.all<{ id: number; styles: string; albumId: number | null; album: string | null }>(
     `SELECT t.id, a.styles, t.album_id AS albumId, al.title AS album
      FROM tracks t JOIN track_analysis a ON a.track_id = t.id AND a.model = ? AND a.error IS NULL

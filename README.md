@@ -30,7 +30,7 @@ An offline music player for iOS and Android. Import your own files, organize and
 - **Crossfade (v2):** optional, 2–12 s.
 - **Stats & Wrapped (v2):** listening time, top songs, artists and genres per week, month and year, plus an animated Wrapped story.
 - **Library health (v2):** missing artwork, lyrics and genres; untitled or unknown-artist tracks; and duplicates (merge keeps plays and loves).
-- **Online lookups (v2, opt-in):** off by default. When on, the app requests only album artwork (iTunes, then Cover Art Archive) and, when you ask, release years (MusicBrainz). Apart from that, the only downloads are a Whisper model and the Studio singing model, and only when you ask for them.
+- **Online lookups (v2, opt-in):** off by default. When on, the app requests album artwork (iTunes, then Cover Art Archive), release years (MusicBrainz) and, with **Fill in missing info** (on by default with lookups), what songs are missing in the background: **mood** from ReccoBeats audio features (energy, danceability, valence, acousticness…), **genre** from MusicBrainz's curated album or artist genres (else iTunes) and the **album year**. Only empty fields are filled; tags and your edits are never changed, and online moods take the place of the on-device mood model's. Songs no service knows are left to the on-device analysis, which still powers "sounds like" (radio, smart shuffle, remix order). Only song, album and artist names are sent. Apart from that, the only downloads are a Whisper model and the Studio singing model, and only when you ask for them.
 - **Backup:** export a zip (library only, or library plus music) and restore it.
 - **Design:** light, dark, or system theme; artwork-tinted player; spring animations; haptics; swipe actions (left: play next, right: love); respects Reduce Motion.
 
@@ -54,7 +54,7 @@ src/
   stats/        listening stats and Wrapped
   remix/        remixes: song analysis (tempo, beats, key, sections), the mix planner, the job and its screens
   health/       library health checks and duplicate merge
-  online/       opt-in iTunes / Cover Art Archive artwork and MusicBrainz release-year lookups
+  online/       opt-in lookups: artwork (iTunes / Cover Art Archive), release years and genres (MusicBrainz), moods (ReccoBeats); background "fill in missing info"
   transfer/     Wi‑Fi upload page
   widgets/      home-screen widget layouts (expo-widgets) and the player → widget sync
   backup/       streaming zip export / restore

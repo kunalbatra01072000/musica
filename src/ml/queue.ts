@@ -13,6 +13,7 @@ import {
 } from '../db/repos/analysis';
 import { getTracksByIds } from '../db/repos/library';
 import { getSetting, setSetting } from '../db/repos/settings';
+import { onlineGenresFirst } from '../online/enrich';
 import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
 import { analysisAvailable, analyzeTrack, ModelUnavailableError } from './analyzer';
@@ -61,7 +62,7 @@ export async function setAutoGenres(on: boolean): Promise<void> {
   const db = await openDb();
   await setSetting(db, 'ml.autoGenres', on);
   if (!on) return;
-  const n = await autoApplyGenres(db);
+  const n = await autoApplyGenres(db, undefined, onlineGenresFirst());
   if (n) {
     useAnalysis.setState((s) => ({ genresAdded: s.genresAdded + n }));
     bumpLibrary();
@@ -83,7 +84,7 @@ export function startAnalysis(retryFailed = false): void {
     await setSetting(db, 'ml.auto', true);
     // Songs analysed before automatic genres existed (or while it was off).
     if (await getSetting(db, 'ml.autoGenres', true)) {
-      const n = await autoApplyGenres(db);
+      const n = await autoApplyGenres(db, undefined, onlineGenresFirst());
       if (n) useAnalysis.setState((s) => ({ genresAdded: s.genresAdded + n }));
     }
     let sinceBump = 0;
@@ -105,7 +106,7 @@ export function startAnalysis(retryFailed = false): void {
           await saveAnalysis(db, id, r);
           if (!moodOnly && r.suggestions.length) {
             await addSuggestions(db, id, r.suggestions);
-            if (useAnalysis.getState().autoGenres && (await autoApplyGenres(db, [id])))
+            if (useAnalysis.getState().autoGenres && (await autoApplyGenres(db, [id], onlineGenresFirst())))
               useAnalysis.setState((s) => ({ genresAdded: s.genresAdded + 1 }));
           }
         } catch (e) {
