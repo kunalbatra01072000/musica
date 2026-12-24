@@ -22,7 +22,15 @@ import {
 import { parseLyrics } from '../lyrics/lrc';
 import { albumYear, cleanTitle, songYear } from '../online/years';
 import { remixLyrics } from '../remix/lyrics';
-import { albumRemixSongs, eraAlternatives, MAX_SONGS, pickEras, swapCaption } from '../remix/select';
+import {
+  albumRemixSongs,
+  eraAlternatives,
+  insertEra,
+  MAX_SONGS,
+  missingEras,
+  pickEras,
+  swapCaption,
+} from '../remix/select';
 import { defaultStop, lengthStops } from '../remix/length';
 
 /** Clicks at `bpm` from `t0`, accented (with a low thump) on every 4th beat. */
@@ -281,8 +289,7 @@ describe('remix planning', () => {
     const four = Array.from({ length: 4 }, (_, i) =>
       song(i + 1, 116 + i * 3, [0, 7, 2, 9][i]!, false, {}, 40, 100),
     );
-    const at = (scale: number) =>
-      planRemix(four, { seed: 3, keepOrder: true, kind: 'mix', scale });
+    const at = (scale: number) => planRemix(four, { seed: 3, keepOrder: true, kind: 'mix', scale });
     const short = at(0.3);
     const normal = at(1);
     const long = at(2);
@@ -326,9 +333,7 @@ describe('remix planning', () => {
     // Each line lands where its source moment plays (through the clip's tempo ride).
     for (const l of sung) {
       const [, id, n] = /^S(\d) line (\d+)$/.exec(l.text)!;
-      const clip = plan.clips.find(
-        (c) => c.part === 'mix' && pair[c.song]!.id === Number(id),
-      )!;
+      const clip = plan.clips.find((c) => c.part === 'mix' && pair[c.song]!.id === Number(id))!;
       const src = Number(n) * 2;
       expect(l.time).toBeCloseTo(clip.at + playTime(clip.rate, clip.from, src), 1);
       expect(src).toBeGreaterThanOrEqual(clip.from);
@@ -401,6 +406,38 @@ describe('remix song choice', () => {
     const songs = Array.from({ length: 20 }, (_, i) => era(i + 1, 2000 + i, null));
     const eras = pickEras(songs, 5);
     expect(eras.map((e) => e.song.year)).toEqual([2000, 2005, 2010, 2014, 2019]);
+  });
+
+  it('lists eras left out of an evolution, new ones flagged, and adds them back in year order', () => {
+    const made = 1_000;
+    const songs = [
+      { ...era(1, 2008, 'Fearless'), addedAt: 10 },
+      { ...era(2, 2010, 'Speak'), addedAt: 10 },
+      { ...era(3, 2012, 'Red'), addedAt: 10 },
+      // Uploaded after the remix, but released between the eras it has.
+      { ...era(4, 2009, 'Sp'), addedAt: 2_000 },
+      { ...era(5, 2014, '1989'), addedAt: 2_000 },
+    ];
+    // Speak was removed from the evolution.
+    const remix = pickEras(songs.slice(0, 3)).filter((e) => e.song.id !== 2);
+    const left = missingEras(
+      songs,
+      remix.map((e) => e.song.id),
+      made,
+    );
+    expect(left.map((e) => [e.caption, e.isNew])).toEqual([
+      ['2009 · Sp', true],
+      ['2010 · Speak', false],
+      ['2014 · 1989', true],
+    ]);
+    const all = left.reduce(insertEra, remix);
+    expect(all.map((e) => e.caption)).toEqual([
+      '2008 · Fearless',
+      '2009 · Sp',
+      '2010 · Speak',
+      '2012 · Red',
+      '2014 · 1989',
+    ]);
   });
 
   it('mixes an album’s full songs in album order', () => {

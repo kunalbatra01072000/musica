@@ -27,7 +27,10 @@ import {
   type Era,
   eraAlternatives,
   eraCaption,
+  insertEra,
+  MAX_ERAS,
   MAX_SONGS,
+  missingEras,
   pickEras,
   swapCaption,
 } from '@/remix/select';
@@ -60,10 +63,12 @@ import {
  * and mixes them. ?ids= preselects songs (from a selection, album or playlist).
  */
 export default function NewRemix() {
-  const { ids, artist, album } = useLocalSearchParams<{
+  const { ids, artist, album, since } = useLocalSearchParams<{
     ids?: string;
     artist?: string;
     album?: string;
+    /** "Change songs": when the evolution was made (epoch ms), to bring in eras added since. */
+    since?: string;
   }>();
   const artistId = artist ? Number(artist) : null;
   const albumId = album ? Number(album) : null;
@@ -79,7 +84,15 @@ export default function NewRemix() {
   let body;
   if (running) body = <RemixProgress />;
   else if (albumId !== null) body = <AlbumRemix albumId={albumId} onStart={start} />;
-  else if (artistId !== null) body = <Evolution artistId={artistId} preset={ids} onStart={start} />;
+  else if (artistId !== null)
+    body = (
+      <Evolution
+        artistId={artistId}
+        preset={ids}
+        since={since ? Number(since) : undefined}
+        onStart={start}
+      />
+    );
   else body = <PickForRemix preset={ids} onStart={start} />;
   // The maker is a native page sheet on iOS: sheets and toasts must be hosted inside it, or they
   // can't be shown over it (and a sheet left half-presented behind it blocks every touch).
@@ -202,7 +215,9 @@ function AlbumRemix({ albumId, onStart }: { albumId: number; onStart: (r: RemixR
           </View>
           <LengthPicker
             kind="album"
-            durations={(data?.tracks ?? []).filter((t) => data?.songs.has(t.id)).map((t) => t.duration)}
+            durations={(data?.tracks ?? [])
+              .filter((t) => data?.songs.has(t.id))
+              .map((t) => t.duration)}
           />
           <Button
             title={`Make album remix · ${plural(count, 'song')}`}
@@ -410,11 +425,13 @@ function PickForRemix({
 function Evolution({
   artistId,
   preset,
+  since,
   onStart,
 }: {
   artistId: number;
   /** "Change songs" on an evolution: its songs, in order. */
   preset?: string;
+  since?: number;
   onStart: (r: RemixRequest) => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -443,20 +460,53 @@ function Evolution({
   );
   // The songs going into the remix: musica's picks until you swap or remove one.
   const [picks, setPicks] = useState<Era[] | null>(null);
-  // Changing an evolution's songs starts from the ones it has.
-  const initial = useMemo((): Era[] => {
-    if (!data) return [];
-    const ids = (preset ?? '').split(',').map(Number).filter((n) => n > 0);
-    if (!ids.length) return data.eras;
+  // Changing an evolution's songs starts from the ones it has, plus eras added to the library since.
+  const initial = useMemo((): { eras: Era[]; fresh: Set<number> } => {
+    const none = new Set<number>();
+    if (!data) return { eras: [], fresh: none };
+    const ids = (preset ?? '')
+      .split(',')
+      .map(Number)
+      .filter((n) => n > 0);
+    if (!ids.length) return { eras: data.eras, fresh: none };
     const byId = new Map(data.songs.map((x) => [x.id, x]));
     const kept = ids
       .map((id) => byId.get(id))
       .filter((x): x is EraSong => !!x)
-      .map((song) => data.eras.find((e) => e.song.id === song.id) ?? { song, caption: eraCaption(song) });
-    return kept.length >= 2 ? kept : data.eras;
-  }, [data, preset]);
+      .map(
+        (song) =>
+          data.eras.find((e) => e.song.id === song.id) ?? { song, caption: eraCaption(song) },
+      );
+    if (kept.length < 2) return { eras: data.eras, fresh: none };
+    let eras = kept;
+    const fresh = new Set<number>();
+    for (const e of missingEras(data.songs, ids, since))
+      if (e.isNew && eras.length < MAX_ERAS) {
+        eras = insertEra(eras, e);
+        fresh.add(e.song.id);
+      }
+    return { eras, fresh };
+  }, [data, preset, since]);
   const name = data?.artist?.name ?? 'Artist';
-  const eras = picks ?? initial;
+  const eras = picks ?? initial.eras;
+  // Eras not in the remix: left out, removed, or new; each can be added back.
+  const left = useMemo(
+    () =>
+      missingEras(
+        data?.songs ?? [],
+        eras.map((e) => e.song.id),
+        since,
+      ),
+    [data, eras, since],
+  );
+  const add = (era: Era) => {
+    if (eras.length >= MAX_ERAS) {
+      toast(`Up to ${MAX_ERAS} eras: remove one first`, 'information-circle');
+      return;
+    }
+    haptic.tap();
+    setPicks(insertEra(eras, era));
+  };
   const undated = data?.undated ?? 0;
   const findYears = {
     label: 'Find release years online',
@@ -487,9 +537,7 @@ function Evolution({
           label: `${o.title}${o.album && o.albumId !== era.song.albumId ? ` · ${o.album}` : ''}`,
           icon: 'swap-horizontal-outline' as const,
           onPress: () =>
-            setPicks(
-              eras.map((e, k) => (k === i ? { song: o, caption: swapCaption(o, era) } : e)),
-            ),
+            setPicks(eras.map((e, k) => (k === i ? { song: o, caption: swapCaption(o, era) } : e))),
         })),
         {
           label: 'Remove from the evolution',
@@ -527,7 +575,7 @@ function Evolution({
       ) : (
         <FlashList
           data={eras}
-          extraData={data}
+          extraData={[data, initial.fresh]}
           keyExtractor={(e) => String(e.song.id)}
           contentContainerStyle={{ paddingBottom: 250, paddingTop: space.sm }}
           ListHeaderComponent={
@@ -537,21 +585,72 @@ function Evolution({
               style={{ paddingHorizontal: layout.gutter, paddingBottom: space.md }}
             >
               {name}’s story in one mix: a song from each era, oldest first, each blending into the
-              next. Tap a song to swap it for another from the same album or year.
+              next. Tap a song to swap it for another from the same album or year
+              {left.length ? '; add left-out eras below.' : '.'}
+              {initial.fresh.size
+                ? ` Added ${plural(initial.fresh.size, 'new era')} since this evolution was made.`
+                : ''}
               {undated
                 ? ` ${plural(undated, 'song')} ${undated === 1 ? 'has' : 'have'} no year and ${undated === 1 ? 'is' : 'are'} left out.`
                 : ''}
             </Txt>
           }
           ListFooterComponent={
-            undated ? (
-              <Button
-                title={findYears.label}
-                icon={findYears.icon}
-                kind="ghost"
-                onPress={findYears.onPress}
-              />
-            ) : null
+            <>
+              {left.length > 0 && (
+                <View style={{ paddingTop: space.lg }}>
+                  <Txt variant="headline" style={{ paddingHorizontal: layout.gutter }}>
+                    Not in this evolution
+                  </Txt>
+                  <Txt
+                    variant="caption"
+                    tone="tertiary"
+                    style={{ paddingHorizontal: layout.gutter, paddingBottom: space.sm }}
+                  >
+                    Eras left out, removed, or added to your library since. Tap one to add it.
+                  </Txt>
+                  {left.map((e) => (
+                    <Pressable
+                      key={e.song.id}
+                      onPress={() => add(e)}
+                      style={({ pressed }) => [
+                        styles.era,
+                        pressed && { backgroundColor: colors.fill },
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Add ${e.caption}, ${e.song.title}`}
+                    >
+                      <View style={styles.timeline}>
+                        <View style={[styles.dotOpen, { borderColor: colors.textTertiary }]} />
+                      </View>
+                      <Artwork
+                        uri={data?.tracks.get(e.song.id)?.artwork}
+                        size={52}
+                        seed={e.song.album ?? e.song.title}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Txt variant="caption" tone="secondary" style={{ fontWeight: '700' }}>
+                          {e.caption}
+                          {e.isNew ? '  · NEW' : ''}
+                        </Txt>
+                        <Txt variant="callout" numberOfLines={1}>
+                          {e.song.title}
+                        </Txt>
+                      </View>
+                      <Ionicons name="add-circle" size={24} color={colors.accent} />
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+              {!!undated && (
+                <Button
+                  title={findYears.label}
+                  icon={findYears.icon}
+                  kind="ghost"
+                  onPress={findYears.onPress}
+                />
+              )}
+            </>
           }
           renderItem={({ item, index }) => {
             const track = data?.tracks.get(item.song.id);
@@ -571,14 +670,11 @@ function Evolution({
                   )}
                   <View style={[styles.dot, { backgroundColor: colors.accent }]} />
                 </View>
-                <Artwork
-                  uri={track?.artwork}
-                  size={52}
-                  seed={item.song.album ?? item.song.title}
-                />
+                <Artwork uri={track?.artwork} size={52} seed={item.song.album ?? item.song.title} />
                 <View style={{ flex: 1 }}>
                   <Txt variant="caption" tone="accent" style={{ fontWeight: '700' }}>
                     {item.caption}
+                    {initial.fresh.has(item.song.id) ? '  · NEW' : ''}
                   </Txt>
                   <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
                     {item.song.title}
@@ -608,10 +704,7 @@ function Evolution({
             },
           ]}
         >
-          <LengthPicker
-            kind="evolution"
-            durations={eras.map((e) => e.song.duration)}
-          />
+          <LengthPicker kind="evolution" durations={eras.map((e) => e.song.duration)} />
           <Button
             title={
               eras.length < 2
@@ -684,6 +777,7 @@ const styles = StyleSheet.create({
   },
   timeline: { width: 14, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   dot: { width: 10, height: 10, borderRadius: 5 },
+  dotOpen: { width: 10, height: 10, borderRadius: 5, borderWidth: 1.5 },
   lineUp: { position: 'absolute', top: 0, height: '50%', width: 2 },
   lineDown: { position: 'absolute', bottom: 0, height: '50%', width: 2 },
 });

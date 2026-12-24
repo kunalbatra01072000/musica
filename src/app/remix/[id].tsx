@@ -5,11 +5,12 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getTrack, getTracksByIds, type TrackRow } from '@/db/repos/library';
-import { getRemixByTrack } from '@/db/repos/remix';
+import { artistSongsByYear, getRemixByTrack } from '@/db/repos/remix';
 import { useQuery } from '@/hooks/useQuery';
 import { playTracks, seek } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import { useRemixJob } from '@/remix/job';
+import { missingEras } from '@/remix/select';
 import type { TransitionKind } from '@/remix/plan';
 import { startRemix } from '@/remix/start';
 import { chapterIndex } from '@/remix/useRemix';
@@ -55,7 +56,21 @@ export default function RemixScreen() {
         getRemixByTrack(db, trackId),
       ]);
       const sources = remix ? await getTracksByIds(db, remix.plan.order) : [];
-      return { track, remix, sources: new Map<number, TrackRow>(sources.map((t) => [t.id, t])) };
+      // Albums or years of the artist added to the library since this evolution was made.
+      const newEras =
+        remix?.kind === 'evolution' && remix.artistId !== null
+          ? missingEras(
+              await artistSongsByYear(db, remix.artistId),
+              remix.sources,
+              remix.createdAt,
+            ).filter((e) => e.isNew)
+          : [];
+      return {
+        track,
+        remix,
+        newEras,
+        sources: new Map<number, TrackRow>(sources.map((t) => [t.id, t])),
+      };
     },
     [trackId],
   );
@@ -135,18 +150,29 @@ export default function RemixScreen() {
             transitions.
           </Txt>
           {remix?.kind === 'evolution' && remix.artistId !== null && (
-            <Button
-              title="Change songs"
-              icon="swap-horizontal-outline"
-              kind="ghost"
-              disabled={running}
-              onPress={() =>
-                router.push({
-                  pathname: '/remix/new',
-                  params: { artist: String(remix.artistId), ids: remix.sources.join(',') },
-                })
-              }
-            />
+            <>
+              {!!data?.newEras.length && (
+                <Txt variant="subhead" tone="accent" style={{ textAlign: 'center' }}>
+                  New since this remix: {data.newEras.map((e) => e.caption).join(', ')}
+                </Txt>
+              )}
+              <Button
+                title={data?.newEras.length ? 'Add new eras' : 'Change songs'}
+                icon={data?.newEras.length ? 'add-circle-outline' : 'swap-horizontal-outline'}
+                kind={data?.newEras.length ? 'secondary' : 'ghost'}
+                disabled={running}
+                onPress={() =>
+                  router.push({
+                    pathname: '/remix/new',
+                    params: {
+                      artist: String(remix.artistId),
+                      ids: remix.sources.join(','),
+                      since: String(remix.createdAt),
+                    },
+                  })
+                }
+              />
+            </>
           )}
         </View>
 

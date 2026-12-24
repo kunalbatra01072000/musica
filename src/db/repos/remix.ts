@@ -136,13 +136,15 @@ export interface EraSong {
   playCount: number;
   favorite: number;
   duration: number;
+  /** When it joined the library (epoch ms). */
+  addedAt?: number;
 }
 
 /** An artist's songs with a release year (song year, else album year), oldest first. */
 export async function artistSongsByYear(db: Db, artistId: number): Promise<EraSong[]> {
   return db.all<EraSong>(
     `SELECT t.id, t.title, COALESCE(t.year, al.year) AS year, al.title AS album, t.album_id AS albumId,
-       t.play_count AS playCount, t.favorite, t.duration
+       t.play_count AS playCount, t.favorite, t.duration, t.added_at AS addedAt
      FROM tracks t
      LEFT JOIN albums al ON al.id = t.album_id
      WHERE COALESCE(t.year, al.year) IS NOT NULL

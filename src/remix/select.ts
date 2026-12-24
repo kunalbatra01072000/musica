@@ -17,6 +17,21 @@ export const MAX_ERAS = 10;
  * With more eras than fit, keeps the first and last and spreads the rest evenly.
  */
 export function pickEras(songs: EraSong[], max = MAX_ERAS): Era[] {
+  const eras = eraGroups(songs);
+  if (eras.length <= max) return eras.map(({ era }) => era);
+  const picked: typeof eras = [];
+  for (let i = 0; i < max; i++) picked.push(eras[Math.round((i * (eras.length - 1)) / (max - 1))]!);
+  return picked.map(({ era }) => era);
+}
+
+interface EraGroup {
+  era: Era;
+  year: number;
+  songs: EraSong[];
+}
+
+/** Every era of an artist's songs (see pickEras), oldest first. */
+function eraGroups(songs: EraSong[]): EraGroup[] {
   const albumName = (s: EraSong) => (s.album && s.album !== UNKNOWN_ALBUM ? s.album : null);
   const albumYears = new Map<number, number[]>();
   for (const s of songs)
@@ -31,20 +46,48 @@ export function pickEras(songs: EraSong[], max = MAX_ERAS): Era[] {
     const key = isEra(s) ? `a${s.albumId}` : `y${s.year}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
-  const eras = [...groups.values()]
+  return [...groups.values()]
     .map((g) => {
       const year = Math.min(...g.map((s) => s.year));
       const best = [...g].sort(
         (a, b) => b.playCount + b.favorite * 5 - (a.playCount + a.favorite * 5) || a.id - b.id,
       )[0]!;
       const album = isEra(best) ? albumName(best) : null;
-      return { song: best, year, caption: album ? `${year} · ${album}` : String(year) };
+      return {
+        era: { song: best, caption: album ? `${year} · ${album}` : String(year) },
+        year,
+        songs: g,
+      };
     })
-    .sort((a, b) => a.year - b.year || a.caption.localeCompare(b.caption));
-  if (eras.length <= max) return eras.map(({ song, caption }) => ({ song, caption }));
-  const picked: typeof eras = [];
-  for (let i = 0; i < max; i++) picked.push(eras[Math.round((i * (eras.length - 1)) / (max - 1))]!);
-  return picked.map(({ song, caption }) => ({ song, caption }));
+    .sort((a, b) => a.year - b.year || a.era.caption.localeCompare(b.era.caption));
+}
+
+export interface MissingEra extends Era {
+  /** Every song of the era was added after `since` (new albums or years since the remix). */
+  isNew: boolean;
+}
+
+/**
+ * Eras with none of their songs in `picked`: ones left out (more eras than fit, or removed), and
+ * ones added to the library since the evolution was made (`since`, epoch ms).
+ */
+export function missingEras(songs: EraSong[], picked: number[], since?: number): MissingEra[] {
+  const ids = new Set(picked);
+  return eraGroups(songs)
+    .filter((g) => !g.songs.some((s) => ids.has(s.id)))
+    .map((g) => ({
+      ...g.era,
+      isNew: since !== undefined && g.songs.every((s) => (s.addedAt ?? 0) > since),
+    }));
+}
+
+/** Adds an era to an evolution's songs, keeping them oldest first. */
+export function insertEra(eras: Era[], era: Era): Era[] {
+  const year = (e: Era) => Number(/^\d{4}/.exec(e.caption)?.[0] ?? e.song.year);
+  const at = eras.findIndex((e) => year(e) > year(era));
+  const next = [...eras];
+  next.splice(at < 0 ? eras.length : at, 0, { song: era.song, caption: era.caption });
+  return next;
 }
 
 /** An artist qualifies with at least three dated songs over two or more years. */
