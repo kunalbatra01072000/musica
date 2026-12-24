@@ -38,6 +38,7 @@ From the Round 8 emulator audit ("Audit A…", repository probes; nothing was de
 | Review C4, C5 | Search rendered every artist, album and genre result and re-rendered on play/pause; the Songs list redrew all rows on any change | 🔧 | Search sections show the first few with See all (Browse genres too), and each song row follows the player itself. The Songs list redraws rows only when selection or the playing song changes. C6/C7: the queue (150 shown), reorder screens and Stats lists were already capped. |
 | Review E1-E3 | About ten jobs started with the first screen; the edit listeners were never removed | 🔧 | The queue is restored first; listeners, housekeeping (3 s later) and background lookups, analysis and lyrics (5 s later) are loaded and started after the first render, and torn down with the app root. |
 | Review F1 | Genre and mood detection kept running during Studio, transcription and remix rendering | 🔧 | It waits while Studio prepares a song or you sing, a song is transcribed, or a remix is made. |
+| Review C1 | The React Compiler was off, so no component was memoised | 🔧 | Turned on (`experiments.reactCompiler`); its health check compiles all 131 components. Smoke-tested on the emulator (release build): Home, player, synced lyrics, Search, Library. |
 
 ## 2026-12-25 · Round 8 (singles, remix rules, edits that follow through, pins)
 

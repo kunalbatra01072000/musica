@@ -106,6 +106,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
   },
+  // Memoizes components and hooks automatically (JS only; `npx expo lint` checks its rules).
+  experiments: { reactCompiler: true },
   plugins: [
     'expo-router',
     [
