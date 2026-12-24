@@ -365,6 +365,11 @@ export const MIGRATIONS: string[] = [
   // Singles: 1 = a song released on its own (or imported without an album), 0 = an album,
   // NULL = decided from the title and songs (releaseTypeSql).
   `ALTER TABLE albums ADD COLUMN single_pref INTEGER;`,
+  // Pinned to the top of the Library's album and artist lists (when pinned, epoch ms).
+  `
+  ALTER TABLE albums ADD COLUMN pinned_at INTEGER;
+  ALTER TABLE artists ADD COLUMN pinned_at INTEGER;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

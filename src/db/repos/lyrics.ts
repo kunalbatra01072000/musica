@@ -14,21 +14,57 @@ export interface LyricsRow {
   content: string;
 }
 
-export async function setLyrics(db: Db, trackId: number, source: LyricsSource, content: string): Promise<void> {
+// ---------- Change notifications ----------
+
+type LyricsListener = (trackIds: number[]) => void;
+const listeners = new Set<LyricsListener>();
+const changed = new Set<number>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Called (batched, shortly after) with the songs whose lyrics were added, edited or removed, e.g.
+ * so remixes made from them follow. Returns an unsubscribe function.
+ */
+export function onLyricsChanged(fn: LyricsListener): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+function noteChange(trackId: number) {
+  if (!listeners.size) return;
+  changed.add(trackId);
+  // Outside the caller's transaction, and once for a batch (an .lrc folder import).
+  flushTimer ??= setTimeout(() => {
+    flushTimer = null;
+    const ids = [...changed];
+    changed.clear();
+    for (const fn of listeners) fn(ids);
+  }, 400);
+}
+
+export async function setLyrics(
+  db: Db,
+  trackId: number,
+  source: LyricsSource,
+  content: string,
+): Promise<void> {
   const parsed = parseLyrics(content);
   await db.run(
     `INSERT INTO lyrics (track_id, source, synced, content) VALUES (?, ?, ?, ?)
      ON CONFLICT(track_id, source) DO UPDATE SET synced = excluded.synced, content = excluded.content`,
     [trackId, source, parsed.synced ? 1 : 0, content],
   );
+  noteChange(trackId);
 }
 
 export async function removeLyrics(db: Db, trackId: number, source: LyricsSource): Promise<void> {
   await db.run('DELETE FROM lyrics WHERE track_id = ? AND source = ?', [trackId, source]);
+  noteChange(trackId);
 }
 
 export async function removeAllLyrics(db: Db, trackId: number): Promise<void> {
   await db.run('DELETE FROM lyrics WHERE track_id = ?', [trackId]);
+  noteChange(trackId);
 }
 
 /** Your own edits win; then synced over plain; then imported .lrc, online, embedded, generated. */
@@ -176,7 +212,12 @@ const stem = (name: string) => normKey(name.replace(/\.[^.]+$/, ''));
 /** Finds the track an .lrc file belongs to, by original filename, "Artist - Title", or title. */
 export async function matchLyricsFile(db: Db, fileName: string): Promise<number | null> {
   const s = stem(fileName);
-  const rows = await db.all<{ id: number; original_name: string; title: string; artist: string | null }>(
+  const rows = await db.all<{
+    id: number;
+    original_name: string;
+    title: string;
+    artist: string | null;
+  }>(
     `SELECT t.id, t.original_name, t.title, ar.name AS artist FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id`,
   );
   const byFile = rows.find((r) => stem(r.original_name) === s);

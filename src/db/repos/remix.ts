@@ -127,6 +127,18 @@ export async function latestAlbumRemix(db: Db, albumId: number): Promise<Remix |
   return r ? toRemix(r) : null;
 }
 
+/** Remix songs made from any of `songIds`. */
+export async function remixesWithSongs(db: Db, songIds: number[]): Promise<number[]> {
+  if (!songIds.length) return [];
+  const want = new Set(songIds);
+  const rows = await db.all<{ id: number; sources: string }>(
+    'SELECT track_id AS id, sources FROM remixes',
+  );
+  return rows
+    .filter((r) => (JSON.parse(r.sources) as number[]).some((x) => want.has(x)))
+    .map((r) => r.id);
+}
+
 /**
  * Remix songs replaced by a newer one: an artist has one evolution and an album one remix (the
  * latest). Custom mixes are all kept.

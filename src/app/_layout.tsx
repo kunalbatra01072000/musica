@@ -8,6 +8,8 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { openDb } from '@/db/client';
+import { onSongsEdited } from '@/db/repos/library';
+import { onLyricsChanged } from '@/db/repos/lyrics';
 import { handleIncomingFiles } from '@/import/sources';
 import { useImport } from '@/import/queue';
 import { recoverSinglesArtwork } from '@/import/singlesArtwork';
@@ -20,7 +22,9 @@ import { loadOnline, useOnline } from '@/online/settings';
 import { restoreQueue } from '@/player/engine';
 import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
 import { usePlayer } from '@/player/store';
+import { refreshRemixLyrics } from '@/remix/lyrics';
 import { pruneReplacedRemixes } from '@/remix/prune';
+import { bumpLibrary } from '@/store/library';
 import { RemixPill } from '@/remix/ui/RemixProgress';
 import { loadStudioSettings } from '@/studio/model';
 import { cleanupStudioFiles } from '@/studio/prepare';
@@ -46,6 +50,19 @@ export default function RootLayout() {
         void gcArtwork(db).catch(() => {});
         // Covers for songs that became singles (they used to share "Unknown Album").
         void recoverSinglesArtwork().catch(() => {});
+        // Remix lyrics follow their songs' lyrics.
+        onLyricsChanged((ids) => {
+          void refreshRemixLyrics(db, ids)
+            .then((n) => n && bumpLibrary())
+            .catch(() => {});
+        });
+        // Renamed songs are looked up again online (genres, mood, lyrics); their remixes follow.
+        onSongsEdited(({ identity }) => {
+          if (!identity.length) return;
+          startEnrich();
+          void autoLyricsForNewTracks().catch(() => {});
+          void refreshRemixLyrics(db, identity).catch(() => {});
+        });
         // One evolution per artist and one remix per album: older ones are replaced.
         void pruneReplacedRemixes().catch(() => {});
         void restoreQueue().catch(() => {});
@@ -183,14 +200,10 @@ function Shell() {
         </Stack>
         {/* Under the player, so the full-screen player covers it. */}
         {!inEditor && (
-          <RemixPill
-            bottom={bottomOffset + (hasQueue ? layout.miniPlayerHeight + space.sm : 0)}
-          />
+          <RemixPill bottom={bottomOffset + (hasQueue ? layout.miniPlayerHeight + space.sm : 0)} />
         )}
         {!inEditor && <PlayerOverlay bottomOffset={bottomOffset} />}
-        <AlbumDropLayer
-          playerBottom={inEditor ? insets.bottom + space.sm : bottomOffset}
-        />
+        <AlbumDropLayer playerBottom={inEditor ? insets.bottom + space.sm : bottomOffset} />
         <ToastHost bottomOffset={bottomOffset} aboveMiniPlayer={!inEditor} />
         <SheetHost />
         {Platform.OS === 'android' && <AndroidShareReceiver />}

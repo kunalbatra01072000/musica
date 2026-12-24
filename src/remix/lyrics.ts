@@ -1,5 +1,5 @@
-import { getLyrics, type LyricsRow, setLyrics } from '../db/repos/lyrics';
-import { getRemixByTrack } from '../db/repos/remix';
+import { getLyrics, type LyricsRow, removeLyrics, setLyrics } from '../db/repos/lyrics';
+import { getRemixByTrack, remixesWithSongs } from '../db/repos/remix';
 import type { Db } from '../db/types';
 import { type LyricLine, parseLyrics } from '../lyrics/lrc';
 import { type Lane, playTime, type RemixPlan } from './plan';
@@ -61,7 +61,9 @@ export function remixLyrics(
       const end = clip.at + playTime(clip.rate, clip.from, srcEnd);
       // How loud the line is over its first couple of seconds.
       const probe = Math.min(end, time + 2);
-      const vol = (laneAt(clip.vol, time) + laneAt(clip.vol, (time + probe) / 2) + laneAt(clip.vol, probe)) / 3;
+      const vol =
+        (laneAt(clip.vol, time) + laneAt(clip.vol, (time + probe) / 2) + laneAt(clip.vol, probe)) /
+        3;
       if (vol < AUDIBLE) continue;
       placed.push({ time, end, text: l.text.trim(), song: clip.song, vol });
     }
@@ -107,7 +109,19 @@ export async function syncRemixLyrics(db: Db, trackId: number): Promise<LyricsRo
   }
   const title = await db.get<{ title: string }>('SELECT title FROM tracks WHERE id = ?', [trackId]);
   const lrc = remixLyrics(remix.plan, linesByTrack, title?.title);
-  if (!lrc || lrc === current?.content) return current;
+  if (!lrc) {
+    // Its songs lost their lyrics: so does the remix.
+    if (current) await removeLyrics(db, trackId, 'generated');
+    return null;
+  }
+  if (lrc === current?.content) return current;
   await setLyrics(db, trackId, 'generated', lrc);
   return getLyrics(db, trackId);
+}
+
+/** After songs' lyrics change (added, edited, removed): the remixes they're in follow. */
+export async function refreshRemixLyrics(db: Db, songIds: number[]): Promise<number> {
+  const remixes = await remixesWithSongs(db, songIds);
+  for (const id of remixes) await syncRemixLyrics(db, id);
+  return remixes.length;
 }

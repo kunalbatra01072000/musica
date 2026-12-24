@@ -231,6 +231,18 @@ export const TrackItem = memo(function TrackItem({
   );
 });
 
+/** Corner badge on albums and artists pinned to the top of the Library. */
+export function PinBadge({ round = false }: { round?: boolean }) {
+  return (
+    <View
+      style={[styles.pin, round ? { right: -2, top: -2 } : { right: 8, top: 8 }]}
+      accessibilityLabel="Pinned"
+    >
+      <Ionicons name="pin" size={13} color="#fff" />
+    </View>
+  );
+}
+
 /** "Single" / "EP" for releases that aren't albums. */
 export const releaseLabel = (type: AlbumRow['releaseType'] | undefined) =>
   type === 'single' ? 'Single' : type === 'ep' ? 'EP' : null;
@@ -241,10 +253,13 @@ export const AlbumTile = memo(function AlbumTile({
   onPress,
   onLongPress,
   draggable = false,
+  showPin = false,
 }: {
   album: Pick<AlbumRow, 'id' | 'title' | 'albumArtist' | 'artwork' | 'year'> &
-    Partial<Pick<AlbumRow, 'releaseType'>>;
+    Partial<Pick<AlbumRow, 'releaseType' | 'pinnedAt'>>;
   width: number;
+  /** Marks albums pinned to the top of the Library. */
+  showPin?: boolean;
   onPress: () => void;
   onLongPress?: () => void;
   /** Long-press and drag onto the player to queue the album (its list must use useDragLock). */
@@ -258,13 +273,16 @@ export const AlbumTile = memo(function AlbumTile({
       accessibilityLabel={album.title}
       accessibilityHint={draggable ? 'Hold and drag onto the player to queue it' : undefined}
     >
-      <Artwork
-        uri={album.artwork}
-        size={width}
-        seed={album.title}
-        rounded={radius.lg}
-        icon="disc"
-      />
+      <View>
+        <Artwork
+          uri={album.artwork}
+          size={width}
+          seed={album.title}
+          rounded={radius.lg}
+          icon="disc"
+        />
+        {showPin && !!album.pinnedAt && <PinBadge />}
+      </View>
       <View>
         <Txt variant="callout" numberOfLines={1} style={{ fontWeight: '600' }}>
           {album.title}
@@ -373,6 +391,16 @@ export function GenreTile({
 }
 
 const styles = StyleSheet.create({
+  pin: {
+    position: 'absolute',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    transform: [{ rotate: '30deg' }],
+  },
   genreTile: { flex: 1, padding: space.md, justifyContent: 'space-between' },
   row: {
     flexDirection: 'row',

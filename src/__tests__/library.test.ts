@@ -14,6 +14,9 @@ import {
   listGenres,
   listTracks,
   moveTracksToAlbum,
+  onSongsEdited,
+  type SongsEdited,
+  setPinned,
   queryRules,
   recordPlay,
   reorderAlbumTracks,
@@ -36,6 +39,7 @@ import {
 import { addRemix, replacedRemixTracks } from '../db/repos/remix';
 import { featuredInTitle, splitArtists, trackArtists } from '../db/repos/artists';
 import { getLyrics, matchLyricsFile, setLyrics } from '../db/repos/lyrics';
+import { refreshRemixLyrics } from '../remix/lyrics';
 import {
   addToPlaylist,
   createPlaylist,
@@ -911,5 +915,157 @@ describe('remix limits', () => {
     await remix('mix', 2);
     expect((await replacedRemixTracks(db)).sort()).toEqual([oldEvo, oldAlbum].sort());
     expect([newEvo, otherArtist, newAlbum]).not.toContain(oldEvo);
+  });
+});
+
+describe('edits follow through', () => {
+  async function addRemixOf(
+    db: ImportEnv['db'],
+    kind: 'evolution' | 'album',
+    title: string,
+    chapters: { trackId: number; title: string; artist: string; caption?: string }[],
+    albumId: number | null = null,
+  ) {
+    const trackId = await insertTrack(db, {
+      filePath: `music/${title}.m4a`,
+      fileHash: `remix:${title}`,
+      originalName: `remix-${title}.m4a`,
+      format: 'm4a',
+      size: 1,
+      duration: 300,
+      title,
+      artistId: await upsertArtist(db, 'musica'),
+      albumId: (
+        await upsertAlbum(db, { title: 'musica Remixes', albumArtist: 'musica', addedAt: 0 })
+      ).id,
+      addedAt: 0,
+      originalTags: {
+        title,
+        artist: 'musica',
+        album: 'musica Remixes',
+        albumArtist: 'musica',
+        genres: [],
+        trackNo: null,
+        discNo: null,
+        year: null,
+        composer: null,
+      },
+    });
+    await addRemix(db, {
+      trackId,
+      kind,
+      artistId: null,
+      albumId,
+      sources: chapters.map((c) => c.trackId),
+      keepOrder: true,
+      plan: {
+        clips: [],
+        chapters: chapters.map((c, i) => ({ ...c, song: i, at: i * 60, transition: 'start' })),
+      } as never,
+      seed: 1,
+      createdAt: 0,
+    });
+    return trackId;
+  }
+  const chaptersOf = async (db: ImportEnv['db'], trackId: number) =>
+    (
+      JSON.parse(
+        (await db.get<{ plan: string }>('SELECT plan FROM remixes WHERE track_id = ?', [trackId]))!
+          .plan,
+      ) as { chapters: { title: string; caption?: string }[] }
+    ).chapters;
+
+  it('updates remixes and looks renamed songs up again', async () => {
+    const { db, outcomes } = await seed();
+    const [alpha, beta] = [outcomes[0], outcomes[1]].map(
+      (o) => (o as { trackId: number }).trackId,
+    ) as [number, number];
+    const album = (await getTrack(db, alpha))!.albumId!;
+    const evo = await addRemixOf(db, 'evolution', 'Band A: Evolution', [
+      { trackId: alpha, title: 'Alpha', artist: 'Band A', caption: '1994 · First' },
+      { trackId: beta, title: 'Beta', artist: 'Band A', caption: '1994' },
+    ]);
+    const albumRemix = await addRemixOf(
+      db,
+      'album',
+      'First: Album Remix',
+      [
+        { trackId: alpha, title: 'Alpha', artist: 'Band A' },
+        { trackId: beta, title: 'Beta', artist: 'Band A' },
+      ],
+      album,
+    );
+    // What was found online for Alpha under its old title.
+    await db.run(
+      "INSERT INTO track_online (track_id, looked_up_at, status, genres) VALUES (?, 1, 'found', ?)",
+      [alpha, JSON.stringify(['Grunge'])],
+    );
+    await addGenreToTracks(db, [alpha], 'Grunge');
+    await setLyrics(db, alpha, 'online', '[00:01.00]old words');
+    await db.run("INSERT INTO lyrics_online (track_id, tried_at, result) VALUES (?, 1, 'found')", [
+      alpha,
+    ]);
+    const seen: SongsEdited[] = [];
+    const off = onSongsEdited((e) => seen.push(e));
+
+    await updateTracks(db, [alpha], { title: 'Alpha (Remaster)' });
+    expect((await chaptersOf(db, evo))[0]).toMatchObject({
+      title: 'Alpha (Remaster)',
+      caption: '1994 · First',
+    });
+    expect(await db.get('SELECT 1 FROM track_online WHERE track_id = ?', [alpha])).toBeNull();
+    expect(await db.get('SELECT 1 FROM lyrics_online WHERE track_id = ?', [alpha])).toBeNull();
+    expect((await getLyrics(db, alpha))!.source).toBe('embedded');
+    expect((await trackGenres(db, alpha)).map((g) => g.name)).toEqual(['Rock']);
+    expect(seen).toEqual([{ songs: [alpha], identity: [alpha] }]);
+
+    // A new year: the era follows; the song is still the same one online.
+    await db.run(
+      "INSERT INTO track_online (track_id, looked_up_at, status) VALUES (?, 1, 'found')",
+      [beta],
+    );
+    await updateTracks(db, [beta], { year: 1995 });
+    expect((await chaptersOf(db, evo))[1]!.caption).toBe('1995');
+    expect(await db.get('SELECT 1 FROM track_online WHERE track_id = ?', [beta])).not.toBeNull();
+    expect(seen[1]).toEqual({ songs: [beta], identity: [] });
+
+    // A renamed album: its remix and the evolution's era follow.
+    await updateAlbum(db, album, { title: 'Firstborn' });
+    expect((await getTrack(db, albumRemix))!.title).toBe('Firstborn: Album Remix');
+    expect((await chaptersOf(db, evo))[0]!.caption).toBe('1994 · Firstborn');
+    off();
+  });
+
+  it('drops a remix’s lyrics when its songs have none to give', async () => {
+    const { db, outcomes } = await seed();
+    const alpha = (outcomes[0] as { trackId: number }).trackId;
+    const remix = await addRemixOf(db, 'evolution', 'Evo', [
+      { trackId: alpha, title: 'Alpha', artist: 'Band A' },
+    ]);
+    await setLyrics(db, remix, 'generated', '[00:01.00]a\n[00:02.00]b\n[00:03.00]c\n[00:04.00]d');
+    expect(await refreshRemixLyrics(db, [alpha])).toBe(1);
+    expect(await getLyrics(db, remix)).toBeNull();
+  });
+});
+
+describe('pins', () => {
+  it('lists pinned albums and artists first', async () => {
+    const { db } = await seed();
+    const second = (await listAlbums(db)).find((a) => a.title === 'Second')!;
+    await setPinned(db, 'album', second.id, true);
+    expect((await listAlbums(db)).map((a) => [a.title, !!a.pinnedAt])).toEqual([
+      ['Second', true],
+      ['First', false],
+      ['Lost Song', false],
+    ]);
+    const mystery = (await listArtists(db)).find((a) => a.name === 'Mystery Artist')!;
+    await setPinned(db, 'artist', mystery.id, true);
+    expect((await listArtists(db)).map((a) => a.name)).toEqual([
+      'Mystery Artist',
+      'Band A',
+      'Band B',
+    ]);
+    await setPinned(db, 'artist', mystery.id, false);
+    expect((await listArtists(db))[0]!.name).toBe('Band A');
   });
 });

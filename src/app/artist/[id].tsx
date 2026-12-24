@@ -15,7 +15,7 @@ import { pickEras } from '@/remix/select';
 import { bumpLibrary } from '@/store/library';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
-import { openAlbumActions, openImportSheet, openTrackActions } from '@/ui/actions';
+import { openAlbumActions, openImportSheet, openTrackActions, togglePin } from '@/ui/actions';
 import { DragToAlbum, useAlbumDrag } from '@/ui/albumDrag';
 import { pickArtworkImage } from '@/ui/artworkPicker';
 import { AlbumTile, TrackItem } from '@/ui/items';
@@ -230,6 +230,13 @@ export default function ArtistScreen() {
         visible={scrolled}
         right={
           <View style={{ flexDirection: 'row' }}>
+            {artist && (
+              <IconButton
+                name={artist.pinnedAt ? 'pin' : 'pin-outline'}
+                label={artist.pinnedAt ? 'Unpin from Library' : 'Pin to top of Library'}
+                onPress={() => void togglePin('artist', artist.id, !artist.pinnedAt)}
+              />
+            )}
             {artist && (
               <IconButton
                 name="add"

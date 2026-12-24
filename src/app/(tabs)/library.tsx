@@ -38,12 +38,13 @@ import {
   openImportSheet,
   newAlbumFlow,
   newArtistFlow,
+  openArtistActions,
   openTrackActions,
   queueNext,
   toggleFavorite,
 } from '@/ui/actions';
 import { DragToAlbum, useAlbumDrag, useDragLock } from '@/ui/albumDrag';
-import { AlbumTile, GenreTile, ListRow, SwipeRow, TrackItem } from '@/ui/items';
+import { AlbumTile, GenreTile, ListRow, PinBadge, SwipeRow, TrackItem } from '@/ui/items';
 import {
   Artwork,
   Chip,
@@ -420,9 +421,7 @@ function Albums() {
   const show = usePrefs((s) => s.albumShow);
   const { data: all, loading } = useQuery((db) => listAlbums(db, sort), [sort]);
   const data =
-    show === 'all'
-      ? all
-      : all?.filter((a) => (a.releaseType === 'album') === (show === 'albums'));
+    show === 'all' ? all : all?.filter((a) => (a.releaseType === 'album') === (show === 'albums'));
   const tileW = (width - layout.gutter * 2 - space.lg) / 2;
   if (loading) return <RowSkeletons />;
   if (!data?.length)
@@ -468,6 +467,7 @@ function Albums() {
           <AlbumTile
             album={item}
             width={tileW}
+            showPin
             draggable
             onPress={() => router.push(`/album/${item.id}`)}
             onLongPress={() => void openAlbumActions(item)}
@@ -504,11 +504,15 @@ function Artists() {
       renderItem={({ item }) => (
         <ListRow
           title={item.name}
-          subtitle={`${plural(item.albumCount, 'album')} · ${plural(item.trackCount, 'song')}`}
+          subtitle={`${item.pinnedAt ? 'Pinned · ' : ''}${plural(item.albumCount, 'album')} · ${plural(item.trackCount, 'song')}`}
           left={
-            <Artwork uri={item.artwork} size={48} seed={item.name} rounded={24} icon="person" />
+            <View>
+              <Artwork uri={item.artwork} size={48} seed={item.name} rounded={24} icon="person" />
+              {!!item.pinnedAt && <PinBadge round />}
+            </View>
           }
           onPress={() => router.push(`/artist/${item.id}`)}
+          onLongPress={() => openArtistActions(item)}
         />
       )}
     />

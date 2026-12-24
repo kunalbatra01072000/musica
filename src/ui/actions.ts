@@ -4,13 +4,19 @@ import { openDb } from '../db/client';
 import {
   addGenreToTracks,
   albumTracks,
+  type ArtistRow,
+  artistTracks,
   deleteTracks,
+  getAlbum,
+  getTrack,
   getTracksByIds,
   setFavorite,
   setLongForm,
+  setPinned,
   type TrackRow,
 } from '../db/repos/library';
 import { trackArtists } from '../db/repos/artists';
+import { getRemixByTrack } from '../db/repos/remix';
 import { addToPlaylist, createPlaylist, listPlaylists, removeEntries } from '../db/repos/playlists';
 import { attachLyrics, pickAudioFiles, pickFolder, pickLyricsFiles } from '../import/sources';
 import type { ImportDestination } from '../import/destination';
@@ -20,11 +26,13 @@ import { deleteQuietly } from '../lib/paths';
 import { generateLyricsFlow } from '../lyrics/generateFlow';
 import { addToQueue, isRecording, playNext, refreshQueue } from '../player/engine';
 import { startRadio } from '../radio/start';
-import { isRemixTrack } from '../remix/useRemix';
+import { currentTrack, usePlayer } from '../player/store';
+import { chapterIndex, isRemixTrack } from '../remix/useRemix';
 import { useStudio } from '../studio/model';
 import { sing } from '../studio/sing';
 import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
+import { releaseLabel } from './items';
 import { plural } from './primitives';
 import { confirm, showActions, showPrompt, type SheetAction } from './sheets';
 
@@ -132,14 +140,67 @@ export async function goToArtist(t: Pick<TrackRow, 'id' | 'artistId'>, before?: 
   else if (t.artistId) open(t.artistId);
 }
 
-export function openTrackActions(
+interface TrackActionsContext {
+  playlistId?: number;
+  entryId?: number;
+  /** Runs before an action opens another screen (the full player collapses, so you see it). */
+  beforeNavigate?: () => void;
+}
+
+/**
+ * Where "Go to album" and "Go to artist" lead. For a remix: the song playing in it now (its
+ * first song when it isn't playing), and an album remix's album; a custom mix's album stays
+ * "musica Remixes". A single says so.
+ */
+async function goToTargets(t: TrackRow): Promise<{
+  album: { id: number; label: string } | null;
+  artistOf: Pick<TrackRow, 'id' | 'artistId'> | null;
+}> {
+  const db = await openDb();
+  const albumLabel = async (id: number | null) => {
+    const a = id ? await getAlbum(db, id) : null;
+    if (!a) return null;
+    const kind = releaseLabel(a.releaseType) ?? 'album';
+    return { id: a.id, label: `Go to ${kind.toLowerCase() === 'ep' ? 'EP' : kind.toLowerCase()}` };
+  };
+  const remix = isRemixTrack(t) ? await getRemixByTrack(db, t.id) : null;
+  if (!remix) return { album: await albumLabel(t.albumId), artistOf: t.artistId ? t : null };
+  const s = usePlayer.getState();
+  const chapters = remix.plan.chapters;
+  const i =
+    currentTrack(s)?.id === t.id && chapters.length ? chapterIndex(chapters, s.position) : 0;
+  const songId = chapters[i]?.trackId ?? remix.sources[0];
+  const song = songId !== undefined ? await getTrack(db, songId) : null;
+  const albumId =
+    remix.kind === 'album'
+      ? remix.albumId
+      : remix.kind === 'evolution'
+        ? (song?.albumId ?? null)
+        : t.albumId;
+  const album = await albumLabel(albumId);
+  return {
+    album:
+      album && song && albumId === song.albumId
+        ? { ...album, label: `${album.label}: ${song.album}` }
+        : album,
+    artistOf: song ?? (t.artistId ? t : null),
+  };
+}
+
+export function openTrackActions(t: TrackRow, ctx: TrackActionsContext = {}) {
+  if (isRecording(t)) return showTrackActions(t, ctx, { album: null, artistOf: null });
+  void goToTargets(t)
+    .catch(() => ({
+      album: t.albumId ? { id: t.albumId, label: 'Go to album' } : null,
+      artistOf: t,
+    }))
+    .then((targets) => showTrackActions(t, ctx, targets));
+}
+
+function showTrackActions(
   t: TrackRow,
-  ctx: {
-    playlistId?: number;
-    entryId?: number;
-    /** Runs before an action opens another screen (the full player collapses, so you see it). */
-    beforeNavigate?: () => void;
-  } = {},
+  ctx: TrackActionsContext,
+  targets: Awaited<ReturnType<typeof goToTargets>>,
 ) {
   const go = (to: Parameters<typeof router.push>[0]) => {
     ctx.beforeNavigate?.();
@@ -193,17 +254,18 @@ export function openTrackActions(
       onPress: () => void toggleFavorite([t.id], !t.favorite),
     },
   ];
-  if (t.albumId)
+  const { album, artistOf } = targets;
+  if (album)
     actions.push({
-      label: 'Go to album',
+      label: album.label,
       icon: 'disc-outline',
-      onPress: () => go(`/album/${t.albumId}`),
+      onPress: () => go(`/album/${album.id}`),
     });
-  if (t.artistId)
+  if (artistOf)
     actions.push({
       label: 'Go to artist',
       icon: 'person-outline',
-      onPress: () => void goToArtist(t, ctx.beforeNavigate),
+      onPress: () => void goToArtist(artistOf, ctx.beforeNavigate),
     });
   actions.push(
     {
@@ -344,19 +406,64 @@ export function newArtistFlow() {
   });
 }
 
+/** Pins an album or artist to the top of the Library, or unpins it. */
+export async function togglePin(kind: 'album' | 'artist', id: number, pinned: boolean) {
+  await setPinned(await openDb(), kind, id, pinned);
+  bumpLibrary();
+  toast(pinned ? 'Pinned to the top of Library' : 'Unpinned', pinned ? 'pin' : 'pin-outline');
+}
+
+const pinAction = (kind: 'album' | 'artist', id: number, pinnedAt: number | null): SheetAction => ({
+  label: pinnedAt ? 'Unpin' : 'Pin to top of Library',
+  icon: pinnedAt ? 'pin' : 'pin-outline',
+  onPress: () => void togglePin(kind, id, !pinnedAt),
+});
+
+/** Long-press on an artist in the Library. */
+export function openArtistActions(artist: Pick<ArtistRow, 'id' | 'name' | 'artwork' | 'pinnedAt'>) {
+  showActions({
+    title: artist.name,
+    artwork: artist.artwork,
+    seed: artist.name,
+    actions: [
+      pinAction('artist', artist.id, artist.pinnedAt),
+      {
+        label: 'Artist radio',
+        icon: 'radio-outline',
+        onPress: async () => {
+          const tracks = await artistTracks(await openDb(), artist.id);
+          void startRadio({
+            title: artist.name,
+            seedTracks: tracks.slice(0, 12),
+            artistId: artist.id,
+            lead: 1,
+          });
+        },
+      },
+      {
+        label: 'Open artist',
+        icon: 'person-outline',
+        onPress: () => router.push(`/artist/${artist.id}`),
+      },
+    ],
+  });
+}
+
 export async function openAlbumActions(album: {
   id: number;
   title: string;
   albumArtist: string | null;
   artwork: string | null;
 }) {
-  const tracks = await albumTracks(await openDb(), album.id);
+  const db = await openDb();
+  const [tracks, row] = await Promise.all([albumTracks(db, album.id), getAlbum(db, album.id)]);
   showActions({
     title: album.title,
     subtitle: album.albumArtist ?? undefined,
     artwork: album.artwork,
     seed: album.title,
     actions: [
+      pinAction('album', album.id, row?.pinnedAt ?? null),
       { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext(tracks) },
       { label: 'Add to queue', icon: 'list', onPress: () => void queueLast(tracks) },
       {
