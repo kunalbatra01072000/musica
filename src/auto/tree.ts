@@ -4,15 +4,24 @@ import {
   getAlbum,
   getArtist,
   listAlbums,
+  listAlbumsPage,
   listArtists,
+  listArtistsPage,
   listTracks,
   search,
+  type AlbumRow,
+  type ArtistRow,
   type TrackRow,
 } from '../db/repos/library';
 import { getPlaylist, listPlaylists, playlistTracks } from '../db/repos/playlists';
 import type { Db } from '../db/types';
 import { moodFromText } from '../mood/moods';
-import { collectionFromKey, collectionTracks, listCollections, listMoods } from '../playlists/collections';
+import {
+  collectionFromKey,
+  collectionTracks,
+  listCollections,
+  listMoods,
+} from '../playlists/collections';
 
 /** Item shape consumed by modules/musica-auto (Items.kt). */
 export interface AutoItem {
@@ -101,8 +110,88 @@ export async function listTracksFor(
   return { tracks: [], name: '' };
 }
 
-/** Children of a browse node (the root tabs themselves are defined natively). */
-export async function childrenOf(db: Db, parentId: string, now = Date.now()): Promise<AutoItem[]> {
+/** A Media3 browse page (0-based). */
+export interface Page {
+  page: number;
+  pageSize: number;
+}
+
+/** Normalizes a requested page: null when the whole list is wanted. */
+export function pageOf(page?: number, pageSize?: number): Page | null {
+  if (
+    page === undefined ||
+    pageSize === undefined ||
+    !Number.isInteger(page) ||
+    !Number.isInteger(pageSize) ||
+    page < 0 ||
+    pageSize <= 0 ||
+    pageSize >= 2 ** 31 - 1
+  ) {
+    return null;
+  }
+  return { page, pageSize };
+}
+
+const slicePage = <T>(items: T[], page: Page | null) =>
+  page ? items.slice(page.page * page.pageSize, (page.page + 1) * page.pageSize) : items;
+
+const albumItem = (a: AlbumRow): AutoItem => ({
+  id: `album:${a.id}`,
+  title: a.title,
+  subtitle: a.albumArtist,
+  artwork: a.artwork,
+  browsable: true,
+  playable: true,
+  type: 'album',
+  childStyle: 'list',
+});
+
+const artistItem = (a: ArtistRow): AutoItem => ({
+  id: `artist:${a.id}`,
+  title: a.name,
+  subtitle: `${a.trackCount} songs`,
+  artwork: a.artwork,
+  browsable: true,
+  playable: true,
+  type: 'artist',
+  childStyle: 'list',
+});
+
+/**
+ * Children of a browse node (the root tabs themselves are defined natively). With a [page], only
+ * that page is returned (albums and artists are paged in SQL, so big libraries don't make the car
+ * wait on the whole list); track ids keep their index in the full list.
+ */
+export async function childrenOf(
+  db: Db,
+  parentId: string,
+  now = Date.now(),
+  page: Page | null = null,
+): Promise<AutoItem[]> {
+  switch (parentId) {
+    case 'albums':
+      return (
+        page
+          ? await listAlbumsPage(db, 'title', page.pageSize, page.page * page.pageSize)
+          : await listAlbums(db, 'title')
+      ).map(albumItem);
+    case 'artists':
+      return (
+        page
+          ? await listArtistsPage(db, page.pageSize, page.page * page.pageSize)
+          : await listArtists(db)
+      ).map(artistItem);
+  }
+  const { list, index } = parseId(parentId);
+  if (!['home', 'playlists'].includes(parentId) && index === undefined) {
+    const { tracks } = await listTracksFor(db, list, now);
+    const start = page ? page.page * page.pageSize : 0;
+    return slicePage(tracks, page).map((t, i) => trackItem(list, t, start + i));
+  }
+  return slicePage(await browseList(db, parentId, now), page);
+}
+
+async function browseList(db: Db, parentId: string, now: number): Promise<AutoItem[]> {
   switch (parentId) {
     case 'home': {
       const count = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tracks'))?.n ?? 0;
@@ -165,33 +254,8 @@ export async function childrenOf(db: Db, parentId: string, now = Date.now()): Pr
         type: 'playlist',
         childStyle: 'list',
       }));
-    case 'albums':
-      return (await listAlbums(db, 'title')).map((a) => ({
-        id: `album:${a.id}`,
-        title: a.title,
-        subtitle: a.albumArtist,
-        artwork: a.artwork,
-        browsable: true,
-        playable: true,
-        type: 'album',
-        childStyle: 'list',
-      }));
-    case 'artists':
-      return (await listArtists(db)).map((a) => ({
-        id: `artist:${a.id}`,
-        title: a.name,
-        subtitle: `${a.trackCount} songs`,
-        artwork: a.artwork,
-        browsable: true,
-        playable: true,
-        type: 'artist',
-        childStyle: 'list',
-      }));
   }
-  const { list, index } = parseId(parentId);
-  if (index !== undefined) return [];
-  const { tracks } = await listTracksFor(db, list, now);
-  return tracks.map((t, i) => trackItem(list, t, i));
+  return [];
 }
 
 /** Describes a single media ID. */

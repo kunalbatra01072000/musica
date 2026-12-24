@@ -130,7 +130,7 @@ class MusicaStudioModule : Module() {
       work.execute {
         try {
           val x = AudioIO.decodeMono(ctx, uriOf(input), 16000)
-          promise.resolve(Yin.track(x, 16000, maxOf(1, (16000 * hopMs / 1000).toInt())).toList())
+          promise.resolve(Yin.track(x.data, 16000, maxOf(1, (16000 * hopMs / 1000).toInt()), size = x.size).toList())
         } catch (e: Throwable) {
           promise.reject(CodedException(e.message ?: e.toString(), e))
         }

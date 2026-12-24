@@ -67,10 +67,9 @@ enum Features {
   }
 
   static func extract(pcm url: URL, out: URL) throws -> Int {
-    let data = try Data(contentsOf: url)
+    // Mapped and read in place: no heap copy of the decoded song.
+    let data = try Data(contentsOf: url, options: .alwaysMapped)
     let count = data.count / 4
-    var samples = [Float](repeating: 0, count: count)
-    _ = samples.withUnsafeMutableBytes { data.copyBytes(to: $0, count: count * 4) }
 
     var flux: [Float] = []
     var low: [Float] = []
@@ -81,7 +80,8 @@ enum Features {
     let n = count / hop + 1
     let n2 = count / chromaHop + 1
 
-    samples.withUnsafeBufferPointer { pcm in
+    data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+      let pcm = UnsafeBufferPointer(start: raw.baseAddress?.assumingMemoryBound(to: Float.self), count: count)
       // Frame features.
       let bins = nfft / 2 + 1
       let binHz = rate / Double(nfft)

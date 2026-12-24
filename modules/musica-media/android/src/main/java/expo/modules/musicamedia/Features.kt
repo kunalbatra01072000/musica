@@ -4,8 +4,11 @@ import java.io.BufferedOutputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.channels.FileChannel
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln1p
@@ -19,6 +22,9 @@ import kotlin.math.sqrt
  * The per-frame measurements behind remix analysis (src/remix/analyze.ts extractFeatures, which
  * this mirrors exactly): spectral flux, low-band flux, 12 timbre bands and RMS every 256 samples,
  * and chroma every 2048, from 16 kHz mono float PCM. The JS side does the rest.
+ *
+ * The PCM file is memory-mapped and read in place (no heap copy of the decoded song), so long
+ * tracks and mixes don't risk an OOM on low-memory phones.
  *
  * Output (little-endian): int32 samples, int32 n, int32 n2, then float32 flux[n], low[n],
  * bands[n·12], rms[n], chroma[n2·12], weight[n2].
@@ -46,12 +52,12 @@ object Features {
     val re = DoubleArray(n)
     val im = DoubleArray(n)
 
-    fun magnitudes(pcm: FloatArray, centre: Int, out: DoubleArray) {
+    fun magnitudes(pcm: FloatBuffer, len: Int, centre: Int, out: DoubleArray) {
       val start = centre - n / 2
       im.fill(0.0)
       for (i in 0 until n) {
         val s = start + i
-        re[rev[i]] = if (s >= 0 && s < pcm.size) pcm[s] * window[i] else 0.0
+        re[rev[i]] = if (s >= 0 && s < len) pcm.get(s) * window[i] else 0.0
       }
       var size = 2
       while (size <= n) {
@@ -79,12 +85,18 @@ object Features {
   }
 
   fun extract(pcmFile: File, out: File): Int {
-    val bytes = pcmFile.readBytes()
-    val fb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-    val pcm = FloatArray(fb.remaining()).also { fb.get(it) }
+    return RandomAccessFile(pcmFile, "r").use { raf ->
+      val ch = raf.channel
+      val pcm = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+      extract(pcm, out)
+    }
+  }
+
+  private fun extract(pcm: FloatBuffer, out: File): Int {
+    val size = pcm.limit()
 
     // Frame features.
-    val n = pcm.size / HOP + 1
+    val n = size / HOP + 1
     val bins = NFFT / 2 + 1
     val binHz = RATE.toDouble() / NFFT
     val lowBins = (160 / binHz).roundToInt()
@@ -98,7 +110,7 @@ object Features {
     val bands = FloatArray(n * N_BANDS)
     val rms = FloatArray(n)
     for (f in 0 until n) {
-      fft.magnitudes(pcm, f * HOP, mag)
+      fft.magnitudes(pcm, size, f * HOP, mag)
       var fl = 0.0
       var lo = 0.0
       for (k in 1 until bins) {
@@ -122,13 +134,16 @@ object Features {
       }
       var s = 0.0
       val o = f * HOP
-      val m = minOf(HOP, pcm.size - o)
-      for (i in 0 until m) s += pcm[o + i].toDouble() * pcm[o + i]
+      val m = minOf(HOP, size - o)
+      for (i in 0 until m) {
+        val x = pcm.get(o + i).toDouble()
+        s += x * x
+      }
       rms[f] = if (m > 0) sqrt(s / m).toFloat() else 0f
     }
 
     // Chroma.
-    val n2 = pcm.size / CHROMA_HOP + 1
+    val n2 = size / CHROMA_HOP + 1
     val cBins = CHROMA_N / 2 + 1
     val cHz = RATE.toDouble() / CHROMA_N
     val kLo = kotlin.math.ceil(60 / cHz).toInt()
@@ -147,7 +162,7 @@ object Features {
     val weight = FloatArray(n2)
     val acc = DoubleArray(12)
     for (f in 0 until n2) {
-      cfft.magnitudes(pcm, f * CHROMA_HOP, cmag)
+      cfft.magnitudes(pcm, size, f * CHROMA_HOP, cmag)
       acc.fill(0.0)
       var total = 0.0
       for (k in kLo..kHi) {
@@ -161,7 +176,7 @@ object Features {
 
     DataOutputStream(BufferedOutputStream(FileOutputStream(out), 1 shl 16)).use { os ->
       val header = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
-      header.putInt(pcm.size).putInt(n).putInt(n2)
+      header.putInt(size).putInt(n).putInt(n2)
       os.write(header.array())
       val buf = ByteBuffer.allocate(4 * 4096).order(ByteOrder.LITTLE_ENDIAN)
       fun put(a: FloatArray) {
@@ -181,6 +196,6 @@ object Features {
       put(chroma)
       put(weight)
     }
-    return pcm.size
+    return size
   }
 }

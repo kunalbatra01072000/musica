@@ -17,6 +17,7 @@ import { type AutoCommand, type AutoRequest, MusicaAuto } from './native';
 import {
   childrenOf,
   itemFor,
+  pageOf,
   type PlayRequest,
   resolvePlay,
   resolveVoice,
@@ -82,7 +83,7 @@ export async function handleRequest(req: AutoRequest): Promise<unknown> {
   const db = await openDb();
   switch (req.kind) {
     case 'children':
-      return childrenOf(db, req.id ?? '');
+      return childrenOf(db, req.id ?? '', Date.now(), pageOf(req.page, req.pageSize));
     case 'item':
       return itemFor(db, req.id ?? '');
     case 'search':

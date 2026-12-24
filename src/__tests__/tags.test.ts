@@ -1,4 +1,4 @@
-import { memorySource } from '../lib/bytes';
+import { type ByteSource, memorySource } from '../lib/bytes';
 import { readTags } from '../tags';
 import { resolveTcon } from '../tags/genres';
 import {
@@ -26,6 +26,20 @@ describe('resolveTcon', () => {
     ['(13)(17)', ['Pop', 'Rock']],
   ])('%s', (input, expected) => expect(resolveTcon(input)).toEqual(expected));
 });
+
+/** A memory source that records the largest single read. */
+function trackedSource(bytes: Uint8Array): ByteSource & { maxRead: number } {
+  const inner = memorySource(bytes);
+  const src = {
+    size: inner.size,
+    maxRead: 0,
+    read: (offset: number, length: number) => {
+      src.maxRead = Math.max(src.maxRead, length);
+      return inner.read(offset, length);
+    },
+  };
+  return src;
+}
 
 describe('mp3', () => {
   it('reads ID3v2.3 text, genre, track, lyrics, artwork and Xing duration', async () => {
@@ -85,6 +99,43 @@ describe('mp3', () => {
     const { tags } = await readTags(memorySource(new Uint8Array(500).fill(3)), 'mp3');
     expect(tags.title).toBeUndefined();
     expect(tags.genres).toEqual([]);
+  });
+});
+
+describe('id3 with huge artwork', () => {
+  const huge = cat([0xff, 0xd8, 0xff, 0xe0], new Uint8Array(9 * 1024 * 1024));
+  it.each([3, 4] as const)(
+    'v2.%s: skips the oversized picture without reading it and keeps the rest',
+    async (version) => {
+      const tag = id3v2(
+        [
+          textFrame('TIT2', 'Big'),
+          apicFrame(huge, 'image/jpeg', 3),
+          apicFrame(PNG, 'image/png', 0),
+        ],
+        version,
+      );
+      const src = trackedSource(cat(tag, mp3Frames(4)));
+      const { tags } = await readTags(src, 'mp3');
+      expect(tags.title).toBe('Big');
+      expect(tags.picture?.mime).toBe('image/png');
+      expect(tags.picture?.data.length).toBe(PNG.length);
+      expect(src.maxRead).toBeLessThan(1024 * 1024);
+    },
+  );
+
+  it('still reads tags bigger than the old 32 MiB limit', async () => {
+    const pad = cat([0xff, 0xd8, 0xff, 0xe0], new Uint8Array(33 * 1024 * 1024));
+    const tag = id3v2([apicFrame(pad), textFrame('TIT2', 'After art')]);
+    const { tags } = await readTags(memorySource(cat(tag, mp3Frames(4))), 'mp3');
+    expect(tags.title).toBe('After art');
+    expect(tags.picture).toBeUndefined();
+  });
+
+  it('copies the chosen picture out of the tag buffer', async () => {
+    const tag = id3v2([apicFrame(JPEG)]);
+    const { tags } = await readTags(memorySource(cat(tag, mp3Frames(4))), 'mp3');
+    expect(tags.picture?.data.byteLength).toBe(tags.picture?.data.buffer.byteLength);
   });
 });
 
@@ -157,11 +208,40 @@ describe('mp4', () => {
     expect(tags.duration).toBe(261);
     expect(tags.picture?.mime).toBe('image/jpeg');
   });
+
+  it('reads stream info and tags without loading the sample tables', async () => {
+    const bytes = mp4({
+      title: 'Audiobook',
+      artist: 'Narrator',
+      album: 'Book',
+      track: [1, 1],
+      disc: [1, 1],
+      year: '2020',
+      cover: PNG,
+      timescale: 1000,
+      duration: 36_000_000,
+      moovFirst: true,
+      trak: { channels: 2, sampleRate: 44100, tableBytes: 4 * 1024 * 1024 },
+    });
+    const src = trackedSource(bytes);
+    const { tags } = await readTags(src, 'm4a');
+    expect(tags).toMatchObject({
+      title: 'Audiobook',
+      channels: 2,
+      sampleRate: 44100,
+      duration: 36000,
+    });
+    expect(tags.picture?.mime).toBe('image/png');
+    expect(src.maxRead).toBeLessThan(64 * 1024);
+  });
 });
 
 describe('wav', () => {
   it('reads fmt duration and LIST/INFO', async () => {
-    const bytes = wav({ seconds: 3, info: { INAM: 'Tone', IART: 'Lab', IGNR: 'Test', ICRD: '2020' } });
+    const bytes = wav({
+      seconds: 3,
+      info: { INAM: 'Tone', IART: 'Lab', IGNR: 'Test', ICRD: '2020' },
+    });
     const { format, tags } = await readTags(memorySource(bytes), 'wav');
     expect(format).toBe('wav');
     expect(tags).toMatchObject({ title: 'Tone', artist: 'Lab', genres: ['Test'], year: 2020 });

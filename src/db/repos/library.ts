@@ -560,6 +560,29 @@ export function artistTracks(db: Db, artistId: number): Promise<TrackRow[]> {
   );
 }
 
+/** One page of `listAlbums` (Android Auto browses big libraries page by page). */
+export function listAlbumsPage(
+  db: Db,
+  sort: AlbumSort,
+  limit: number,
+  offset: number,
+): Promise<AlbumRow[]> {
+  return db.all<AlbumRow>(
+    `${ALBUM_SELECT} GROUP BY al.id ORDER BY al.pinned_at IS NULL, ${ALBUM_ORDER[sort]}, al.id LIMIT ? OFFSET ?`,
+    [limit, offset],
+  );
+}
+
+/** One page of `listArtists`. */
+export function listArtistsPage(db: Db, limit: number, offset: number): Promise<ArtistRow[]> {
+  return db.all<ArtistRow>(
+    `${ARTIST_SELECT}
+     FROM artists ar JOIN track_artists ta ON ta.artist_id = ar.id JOIN tracks t ON t.id = ta.track_id
+     GROUP BY ar.id ORDER BY ar.pinned_at IS NULL, ar.name COLLATE NOCASE, ar.id LIMIT ? OFFSET ?`,
+    [limit, offset],
+  );
+}
+
 /** Albums containing tracks by the artist, or whose album artist is the artist. */
 export function artistAlbums(db: Db, artistId: number): Promise<AlbumRow[]> {
   return db.all<AlbumRow>(

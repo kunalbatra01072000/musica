@@ -13,15 +13,28 @@ import androidx.media3.session.SessionError
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
-/** Media library for Android Auto. Browsing and playback are served by the app's JS code. */
+/**
+ * Media library for Android Auto. Browsing and playback are served by the app's JS code.
+ *
+ * Browse JSON is parsed into MediaItems on [parseExec], not the main thread, so big lists don't
+ * jank the car UI. Media3 accepts callback futures completed on any thread (it hands results back
+ * to the session's application thread itself); session calls such as notifySearchResultChanged
+ * and the search cache stay on the main thread.
+ */
 @OptIn(UnstableApi::class)
 class MusicaAutoService : MediaLibraryService() {
   private var session: MediaLibrarySession? = null
   private val searchCache = HashMap<String, List<MediaItem>>()
   private val mainExec: Executor by lazy { ContextCompat.getMainExecutor(this) }
+  private val parseExec: ExecutorService = Executors.newSingleThreadExecutor { r ->
+    Thread(r, "musica-auto-parse").apply { isDaemon = true }
+  }
 
   override fun onCreate() {
     super.onCreate()
@@ -48,6 +61,7 @@ class MusicaAutoService : MediaLibraryService() {
       it.release()
     }
     session = null
+    parseExec.shutdown()
     super.onDestroy()
   }
 
@@ -59,8 +73,20 @@ class MusicaAutoService : MediaLibraryService() {
 
   private fun childrenOf(parentId: String, page: Int, pageSize: Int): ListenableFuture<List<MediaItem>> {
     if (parentId == ROOT) return Futures.immediateFuture(rootTabs())
-    val json = AutoBridge.request("children") { putString("id", parentId) }
-    return Futures.transform(json, { paginate(Items.parseList(this, it ?: "[]"), page, pageSize) }, mainExec)
+    // JS returns just the requested page (SQL LIMIT/OFFSET for big lists); see src/auto/tree.ts.
+    val paged = isPaged(page, pageSize)
+    val json = AutoBridge.request("children") {
+      putString("id", parentId)
+      if (paged) {
+        putInt("page", page)
+        putInt("pageSize", pageSize)
+      }
+    }
+    // Media3 rejects a page longer than pageSize, so never pass more on.
+    return Futures.transform(json, {
+      val items = Items.parseList(this, it ?: "[]")
+      if (paged && items.size > pageSize) items.subList(0, pageSize) else items
+    }, parseExec)
   }
 
   private fun rootTabs(): List<MediaItem> = listOf(
@@ -125,7 +151,7 @@ class MusicaAutoService : MediaLibraryService() {
       Futures.transform(
         childrenOf(parentId, page, pageSize),
         { LibraryResult.ofItemList(it ?: emptyList(), params) },
-        mainExec
+        MoreExecutors.directExecutor()
       )
 
     override fun onGetItem(
@@ -141,7 +167,7 @@ class MusicaAutoService : MediaLibraryService() {
       return Futures.transform(json, {
         val item = Items.parseOne(this@MusicaAutoService, it ?: "")
         if (item != null) LibraryResult.ofItem(item, null) else LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-      }, mainExec)
+      }, parseExec)
     }
 
     override fun onSearch(
@@ -150,9 +176,13 @@ class MusicaAutoService : MediaLibraryService() {
       query: String,
       params: LibraryParams?
     ): ListenableFuture<LibraryResult<Void>> {
-      val json = AutoBridge.request("search") { putString("query", query) }
-      json.addListener({
-        val items = Items.parseList(this@MusicaAutoService, runCatching { json.get() }.getOrNull() ?: "[]")
+      val parsed = Futures.transform(
+        AutoBridge.request("search") { putString("query", query) },
+        { Items.parseList(this@MusicaAutoService, it ?: "[]") },
+        parseExec
+      )
+      parsed.addListener({
+        val items = runCatching { parsed.get() }.getOrNull() ?: emptyList()
         searchCache[query] = items
         session.notifySearchResultChanged(browser, query, items.size, params)
       }, mainExec)
@@ -174,13 +204,13 @@ class MusicaAutoService : MediaLibraryService() {
         Futures.transform(
           AutoBridge.request("search") { putString("query", query) },
           { Items.parseList(this@MusicaAutoService, it ?: "[]") },
-          mainExec
+          parseExec
         )
       }
       return Futures.transform(
         items,
         { LibraryResult.ofItemList(paginate(it ?: emptyList(), page, pageSize), params) },
-        mainExec
+        MoreExecutors.directExecutor()
       )
     }
 
@@ -208,8 +238,10 @@ class MusicaAutoService : MediaLibraryService() {
     const val ARTISTS = "artists"
     val TABS = listOf(HOME, PLAYLISTS, ALBUMS, ARTISTS)
 
+    fun isPaged(page: Int, pageSize: Int) = page >= 0 && pageSize > 0 && pageSize != Int.MAX_VALUE
+
     fun <T> paginate(items: List<T>, page: Int, pageSize: Int): List<T> {
-      if (pageSize <= 0 || pageSize == Int.MAX_VALUE) return items
+      if (!isPaged(page, pageSize)) return items
       val from = page.toLong() * pageSize
       if (from >= items.size) return emptyList()
       return items.subList(from.toInt(), minOf(items.size, from.toInt() + pageSize))

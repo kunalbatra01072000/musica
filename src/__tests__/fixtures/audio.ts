@@ -20,7 +20,10 @@ const be24 = (n: number) => [(n >>> 16) & 255, (n >>> 8) & 255, n & 255];
 const syncsafe = (n: number) => [(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127];
 
 export const JPEG = cat([0xff, 0xd8, 0xff, 0xe0], new Uint8Array(60).fill(7));
-export const PNG = cat([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], new Uint8Array(60).fill(9));
+export const PNG = cat(
+  [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  new Uint8Array(60).fill(9),
+);
 
 // ---------- ID3v2 ----------
 type Frame = [string, Uint8Array];
@@ -151,6 +154,8 @@ export function mp4(opts: {
   timescale: number;
   duration: number;
   moovFirst?: boolean;
+  /** Adds an audio track whose sample table is padded to this many bytes. */
+  trak?: { channels: number; sampleRate: number; tableBytes: number };
 }) {
   const mvhd = atom(
     'mvhd',
@@ -174,7 +179,25 @@ export function mp4(opts: {
   if (opts.lyrics) items.push(strItem('\u00a9lyr', opts.lyrics));
   if (opts.cover) items.push(atom('covr', dataAtom(13, opts.cover)));
   const meta = atom('meta', [0, 0, 0, 0], atom('hdlr', new Uint8Array(25)), atom('ilst', ...items));
-  const moov = atom('moov', mvhd, atom('udta', meta));
+  const traks: Uint8Array[] = [];
+  if (opts.trak) {
+    const entry = atom(
+      'mp4a',
+      new Uint8Array(6),
+      be16(1),
+      new Uint8Array(8),
+      be16(opts.trak.channels),
+      be16(16),
+      be16(0),
+      be16(0),
+      be16(opts.trak.sampleRate),
+      be16(0),
+    );
+    const stsd = atom('stsd', [0, 0, 0, 0], be32(1), entry);
+    const stbl = atom('stbl', stsd, atom('stsz', new Uint8Array(opts.trak.tableBytes)));
+    traks.push(atom('trak', atom('tkhd', new Uint8Array(84)), atom('mdia', atom('minf', stbl))));
+  }
+  const moov = atom('moov', mvhd, ...traks, atom('udta', meta));
   const ftyp = atom('ftyp', latin('M4A '), be32(0), latin('M4A isom'));
   const mdat = atom('mdat', new Uint8Array(2000));
   return opts.moovFirst ? cat(ftyp, moov, mdat) : cat(ftyp, mdat, moov);

@@ -269,15 +269,30 @@ object AudioIO {
     return PcmFile(out, rate, channels)
   }
 
-  /** Whole file as mono float at [rate] (for pitch tracking). */
-  fun decodeMono(context: Context, uri: Uri, rate: Int): FloatArray {
-    var out = FloatArray(1 shl 20)
+  /** Mono samples in [data][0, size): the buffer is sized upfront, so it is not trimmed by a copy. */
+  class MonoPcm(val data: FloatArray, val size: Int)
+
+  /**
+   * Whole file as mono float at [rate] (for pitch tracking). The buffer is sized from the track
+   * duration (plus a second of slack) so it isn't grown by doubling, which peaked at about 2x.
+   */
+  fun decodeMono(context: Context, uri: Uri, rate: Int): MonoPcm {
+    val durationUs = try {
+      val (ex, fmt) = extractor(context, uri)
+      ex.release()
+      if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+    } catch (_: Exception) {
+      0L
+    }
+    val cap = rate.toLong() * 60 * 60
+    val estimate = if (durationUs > 0) durationUs * rate / 1_000_000L + rate else 0L
+    var out = FloatArray(if (estimate in 1..cap) estimate.toInt() else 1 shl 20)
     var n = 0
     decode(context, uri, rate, 1) { frame ->
-      if (n == out.size) out = out.copyOf(out.size * 2)
+      if (n == out.size) out = out.copyOf(out.size + maxOf(rate * 10, out.size / 4))
       out[n++] = frame[0]
     }
-    return out.copyOf(n)
+    return MonoPcm(out, n)
   }
 }
 
@@ -439,15 +454,16 @@ object Yin {
     return if (period > 0) rate / period else 0f
   }
 
-  fun track(x: FloatArray, rate: Int, hop: Int, window: Int = 1024): DoubleArray {
-    if (x.size < window) return DoubleArray(0)
-    val out = ArrayList<Double>(x.size / hop + 1)
+  fun track(x: FloatArray, rate: Int, hop: Int, window: Int = 1024, size: Int = x.size): DoubleArray {
+    if (size < window) return DoubleArray(0)
+    val out = DoubleArray((size - window) / hop + 1)
     var start = 0
-    while (start + window <= x.size) {
-      out.add(pitch(x, start, window, rate).toDouble())
+    var i = 0
+    while (start + window <= size) {
+      out[i++] = pitch(x, start, window, rate).toDouble()
       start += hop
     }
-    return out.toDoubleArray()
+    return out
   }
 }
 

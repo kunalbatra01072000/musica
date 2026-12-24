@@ -1,6 +1,7 @@
 import {
   childrenOf,
   itemFor,
+  pageOf,
   parseId,
   resolvePlay,
   resolveVoice,
@@ -142,4 +143,28 @@ describe('auto browse tree', () => {
     expect(await resolveVoice(db, 'zzz')).toBeNull();
   });
 
+  it('pages lists the way Media3 asks, keeping track ids absolute', async () => {
+    const { db, a1 } = await seed();
+    expect(pageOf(undefined, 10)).toBeNull();
+    expect(pageOf(0, 2 ** 31 - 1)).toBeNull();
+    expect(pageOf(0, 0)).toBeNull();
+
+    const albums = await childrenOf(db, 'albums', Date.now(), pageOf(0, 1));
+    expect(albums.map((a) => a.title)).toEqual(['Alpha']);
+    expect((await childrenOf(db, 'albums', Date.now(), pageOf(1, 1))).map((a) => a.title)).toEqual([
+      'Beta',
+    ]);
+    expect(await childrenOf(db, 'albums', Date.now(), pageOf(2, 1))).toEqual([]);
+    expect((await childrenOf(db, 'artists', Date.now(), pageOf(1, 1))).map((a) => a.title)).toEqual(
+      ['Band B'],
+    );
+
+    const home = await childrenOf(db, 'home');
+    const homePage = await childrenOf(db, 'home', Date.now(), pageOf(1, 2));
+    expect(homePage).toEqual(home.slice(2, 4));
+
+    const second = await childrenOf(db, `album:${a1.albumId}`, Date.now(), pageOf(1, 1));
+    expect(second.map((t) => t.title)).toEqual(['Second']);
+    expect((await resolvePlay(db, second[0]!.id))!.index).toBe(1);
+  });
 });

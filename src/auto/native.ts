@@ -14,6 +14,9 @@ export interface AutoRequest {
   kind: 'children' | 'item' | 'search';
   id?: string;
   query?: string;
+  /** Media3 browse page for 'children' (0-based); absent when the whole list is wanted. */
+  page?: number;
+  pageSize?: number;
 }
 
 type Events = {
