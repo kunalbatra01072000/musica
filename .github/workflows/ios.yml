@@ -81,8 +81,17 @@ jobs:
           mkdir -p "$dest/Headers" && cp "$(dirname "$headers")"/*.h "$dest/Headers/"
           find "$dest" -maxdepth 3 | head -30
 
+      # The CocoaPods CDN (raw.githubusercontent.com) sometimes rate-limits runners with 429s.
       - name: Install pods
-        run: cd ios && pod install
+        run: |
+          cd ios
+          for i in 1 2 3; do
+            pod install && exit 0
+            [ "$i" -lt 3 ] || break
+            echo "pod install failed (attempt $i), retrying in $((i * 60))s"
+            sleep $((i * 60))
+          done
+          exit 1
 
       - name: Build (unsigned)
         run: |
