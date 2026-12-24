@@ -23,7 +23,7 @@ import {
 import { getSetting, setSetting } from '../db/repos/settings';
 import { openSource } from '../lib/device';
 import { absUri } from '../lib/paths';
-import { bumpLibrary } from '../store/library';
+import { bumpPlays } from '../store/library';
 import { toast } from '../store/toast';
 import { type Chapter, chapterAt, readChapters } from '../tags/chapters';
 import type { AudioFormat } from '../tags/types';
@@ -437,7 +437,7 @@ function onStatus(s: AudioPlaylistStatus) {
   if (tr && tr.trackId === t.id && !isRecording(t) && tr.sample(s.currentTime, s.playing, s.duration)) {
     const event = openDb().then((db) => recordPlayEvent(db, t.id, false));
     trackerEvents.set(tr, event);
-    void event.then(bumpLibrary).catch(() => undefined);
+    void event.then(bumpPlays).catch(() => undefined);
   }
 
   // End of the native window but more queue (or repeat-all over a windowed queue): continue in JS.

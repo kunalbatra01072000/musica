@@ -99,14 +99,18 @@ export async function overview(db: Db, r: Range): Promise<Overview> {
      FROM pe JOIN tracks t ON t.id = pe.track_id`,
     p,
   );
+  // First-ever play in the range: played in it and never before it (looks only at the range's
+  // plays instead of grouping the whole history).
   const fresh = await db.get<{ tracks: number; artists: number }>(
     `SELECT
-       (SELECT COUNT(*) FROM (SELECT track_id FROM play_events GROUP BY track_id
-          HAVING MIN(played_at) >= ? AND MIN(played_at) < ?)) AS tracks,
-       (SELECT COUNT(*) FROM (SELECT ta.artist_id FROM play_events e JOIN track_artists ta ON ta.track_id = e.track_id
-          GROUP BY ta.artist_id
-          HAVING MIN(e.played_at) >= ? AND MIN(e.played_at) < ?)) AS artists`,
-    [r.from, r.to, r.from, r.to],
+       (SELECT COUNT(DISTINCT e.track_id) FROM play_events e
+          WHERE e.played_at >= ? AND e.played_at < ?
+            AND NOT EXISTS (SELECT 1 FROM play_events p WHERE p.track_id = e.track_id AND p.played_at < ?)) AS tracks,
+       (SELECT COUNT(DISTINCT ta.artist_id) FROM play_events e JOIN track_artists ta ON ta.track_id = e.track_id
+          WHERE e.played_at >= ? AND e.played_at < ?
+            AND NOT EXISTS (SELECT 1 FROM track_artists ta2 JOIN play_events p ON p.track_id = ta2.track_id
+              WHERE ta2.artist_id = ta.artist_id AND p.played_at < ?)) AS artists`,
+    [r.from, r.to, r.from, r.from, r.to, r.from],
   );
   return {
     plays: row?.plays ?? 0,
@@ -203,15 +207,17 @@ export interface MoodShare {
 
 /** Listening time per mood (from the on-device mood analysis, or genres for unanalysed songs). */
 export async function topMoods(db: Db, r: Range): Promise<MoodShare[]> {
+  // One pass over the plays, a column per mood.
+  const sums = await db.get<Record<string, number | null>>(
+    `${PLAYS} SELECT ${MOODS.map((m, i) => `SUM(CASE WHEN ${moodCondition(m)} THEN pe.secs END) AS m${i}`).join(', ')}
+     FROM pe JOIN tracks t ON t.id = pe.track_id`,
+    [r.from, r.to],
+  );
   const rows: { mood: Mood; seconds: number }[] = [];
-  for (const mood of MOODS) {
-    const row = await db.get<{ seconds: number }>(
-      `${PLAYS} SELECT COALESCE(SUM(pe.secs), 0) AS seconds FROM pe JOIN tracks t ON t.id = pe.track_id
-       WHERE ${moodCondition(mood)}`,
-      [r.from, r.to],
-    );
-    if (row?.seconds) rows.push({ mood, seconds: row.seconds });
-  }
+  MOODS.forEach((mood, i) => {
+    const seconds = sums?.[`m${i}`] ?? 0;
+    if (seconds) rows.push({ mood, seconds });
+  });
   const total = rows.reduce((n, m) => n + m.seconds, 0) || 1;
   return rows
     .sort((a, b) => b.seconds - a.seconds)

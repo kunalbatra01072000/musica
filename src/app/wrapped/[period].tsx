@@ -19,7 +19,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { useQuery } from '@/hooks/useQuery';
+import { WITH_PLAYS, useQuery } from '@/hooks/useQuery';
 import { absUri } from '@/lib/paths';
 import { getRecording } from '@/db/repos/studio';
 import type { TrackRow } from '@/db/repos/library';
@@ -198,6 +198,7 @@ export default function Wrapped() {
       };
     },
     [period],
+    { on: WITH_PLAYS },
   );
 
   const stories = useMemo<Story[]>(() => {

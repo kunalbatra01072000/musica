@@ -1,10 +1,10 @@
-import { type ComponentRef, useEffect, useMemo, useRef } from 'react';
+import { type ComponentRef, memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { LONG_FORM_SECONDS, type TrackRow } from '../../db/repos/library';
 import { awaitingAutoLyrics, getLyrics } from '../../db/repos/lyrics';
 import { getRecording } from '../../db/repos/studio';
-import { useQuery } from '../../hooks/useQuery';
+import { useQuery, WITH_LYRICS } from '../../hooks/useQuery';
 import { attachLyrics } from '../../import/sources';
 import { useAutoLyrics } from '../../lyrics/auto';
 import { generatorAvailable, installedModel } from '../../lyrics/generate';
@@ -37,6 +37,7 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
         : { row: null, offset: 0 };
     },
     [trackId, recording, remix],
+    { on: WITH_LYRICS },
   );
   const parsed = useMemo(() => {
     const p = data?.row ? parseLyrics(data.row.content) : null;
@@ -62,6 +63,7 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
           )
         : Promise.resolve(false),
     [trackId, autoOn],
+    { on: WITH_LYRICS },
   );
   if (loading) return <View style={{ flex: 1 }} />;
   if ((recording || remix) && (!parsed || (!parsed.synced && !parsed.text)))
@@ -150,13 +152,16 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
 }
 
 function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
-  const position = usePlayer((s) => s.position);
-  const active = activeLineIndex(lines, position + 0.25);
+  // Re-renders when the active line changes, not on every position tick.
+  const active = usePlayer((s) => activeLineIndex(lines, s.position + 0.25));
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const userScrolledAt = useRef(0);
   // Lines wrap to any height, so scroll targets come from each line's measured position.
   const tops = useRef<number[]>([]);
   const viewport = useRef(0);
+  const onLine = useCallback((index: number, y: number) => {
+    tops.current[index] = y;
+  }, []);
 
   useEffect(() => {
     // Pause auto-follow for a few seconds after the user scrolls.
@@ -179,29 +184,47 @@ function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingVertical: 160, paddingHorizontal: space.xl }}
     >
-      {lines.map((item, index) => {
-        const isActive = index === active;
-        return (
-          <Pressable
-            key={`${index}-${item.time}`}
-            onPress={() => void seek(item.time)}
-            onLayout={(e) => (tops.current[index] = e.nativeEvent.layout.y)}
-            style={styles.line}
-            accessibilityRole="button"
-          >
-            <Txt
-              variant="title"
-              tone="white"
-              style={{ opacity: isActive ? 1 : index < active ? 0.32 : 0.5 }}
-            >
-              {item.text || '♪'}
-            </Txt>
-          </Pressable>
-        );
-      })}
+      {lines.map((item, index) => (
+        <LyricLineRow
+          key={`${index}-${item.time}`}
+          index={index}
+          time={item.time}
+          text={item.text}
+          opacity={index === active ? 1 : index < active ? 0.32 : 0.5}
+          onLine={onLine}
+        />
+      ))}
     </ScrollView>
   );
 }
+
+/** One line; only the lines whose state changes re-render when the song moves on. */
+const LyricLineRow = memo(function LyricLineRow({
+  index,
+  time,
+  text,
+  opacity,
+  onLine,
+}: {
+  index: number;
+  time: number;
+  text: string;
+  opacity: number;
+  onLine: (index: number, y: number) => void;
+}) {
+  return (
+    <Pressable
+      onPress={() => void seek(time)}
+      onLayout={(e) => onLine(index, e.nativeEvent.layout.y)}
+      style={styles.line}
+      accessibilityRole="button"
+    >
+      <Txt variant="title" tone="white" style={{ opacity }}>
+        {text || '♪'}
+      </Txt>
+    </Pressable>
+  );
+});
 
 const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.lg },

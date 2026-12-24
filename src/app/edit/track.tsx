@@ -14,7 +14,7 @@ import {
   updateTracks,
 } from '@/db/repos/library';
 import { getLyrics, removeAllLyrics } from '@/db/repos/lyrics';
-import { useQuery } from '@/hooks/useQuery';
+import { WITH_LYRICS, useQuery } from '@/hooks/useQuery';
 import { storeArtwork } from '@/lib/device';
 import { gcArtwork } from '@/lib/maintenance';
 import { generateLyricsFlow } from '@/lyrics/generateFlow';
@@ -100,7 +100,7 @@ export default function EditTrack() {
     })();
   }, [ids, bulk]);
 
-  const { data: lyricsRow } = useQuery((db) => (bulk || !ids[0] ? Promise.resolve(null) : getLyrics(db, ids[0])), [ids[0], bulk]);
+  const { data: lyricsRow } = useQuery((db) => (bulk || !ids[0] ? Promise.resolve(null) : getLyrics(db, ids[0])), [ids[0], bulk], { on: WITH_LYRICS });
   const lyrics = !lyricsRow ? 'none' : lyricsRow.synced ? 'synced' : 'plain';
 
   const set = (k: keyof Form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));

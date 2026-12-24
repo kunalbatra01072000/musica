@@ -511,10 +511,11 @@ const ALBUM_SELECT = `
   JOIN tracks t ON t.album_id = al.id
   LEFT JOIN artists aa ON aa.id = al.album_artist_id`;
 
-export function listAlbums(db: Db, sort: AlbumSort = 'title'): Promise<AlbumRow[]> {
+export function listAlbums(db: Db, sort: AlbumSort = 'title', limit?: number): Promise<AlbumRow[]> {
   // Pinned albums first (in the same order).
   return db.all<AlbumRow>(
-    `${ALBUM_SELECT} GROUP BY al.id ORDER BY al.pinned_at IS NULL, ${ALBUM_ORDER[sort]}`,
+    `${ALBUM_SELECT} GROUP BY al.id ORDER BY al.pinned_at IS NULL, ${ALBUM_ORDER[sort]}${limit ? ' LIMIT ?' : ''}`,
+    limit ? [limit] : [],
   );
 }
 

@@ -23,7 +23,7 @@ import {
   type TrackRow,
   type TrackSort,
 } from '@/db/repos/library';
-import { useQuery } from '@/hooks/useQuery';
+import { useQuery, WITH_PLAYS } from '@/hooks/useQuery';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import { shufflePlay } from '@/radio/start';
@@ -191,12 +191,16 @@ function Songs() {
   const { data, loading } = useQuery(
     (db) => listTracks(db, sort, { favoritesOnly: lovedOnly }),
     [sort, lovedOnly],
+    // Only the play-ordered sorts change when a song is played.
+    { on: sort === 'playCount' ? WITH_PLAYS : undefined },
   );
   const current = useCurrentTrack();
   const playing = usePlayer((s) => s.playing);
   const [selected, setSelected] = useState<Set<number> | null>(null);
   const lifted = useAlbumDrag((s) => s.lifted);
   const tracks = data ?? [];
+  // Stable unless one of these changes, so FlashList doesn't re-render every row on each render.
+  const extra = useMemo(() => [selected, current?.id, playing], [selected, current?.id, playing]);
 
   useEffect(() => {
     if (!selected) return;
@@ -234,7 +238,7 @@ function Songs() {
       <FlashList
         data={tracks}
         keyExtractor={(t) => String(t.id)}
-        extraData={[selected, current?.id, playing]}
+        extraData={extra}
         scrollEnabled={!lifted}
         contentContainerStyle={{ paddingBottom: pad + (selected ? 80 : 0) }}
         ListHeaderComponent={

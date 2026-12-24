@@ -6,7 +6,7 @@ import { storeArtwork } from '../lib/device';
 import { gcArtwork } from '../lib/maintenance';
 import { deleteQuietly, stagingDir, uuid } from '../lib/paths';
 import { refreshQueue } from '../player/engine';
-import { bumpLibrary } from '../store/library';
+import { bumpLibrary, bumpLibrarySoon } from '../store/library';
 import { toast, useToast } from '../store/toast';
 import { confirm } from '../ui/sheets';
 import type { ArtCandidate } from './artwork';
@@ -96,7 +96,7 @@ export async function runBulk<T>(
           progress: done / items.length,
           message: `${label} · ${done}/${items.length}`,
         });
-      if (done % 5 === 0) bumpLibrary();
+      if (done % 5 === 0) bumpLibrarySoon();
       if (opts.delayMs) await sleep(opts.delayMs);
     }
   } finally {

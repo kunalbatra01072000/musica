@@ -13,7 +13,7 @@ import { getSetting, setSetting } from '../db/repos/settings';
 import { useAnalysis } from '../ml/queue';
 import { loadOnline } from '../online/settings';
 import { currentTrack, usePlayer } from '../player/store';
-import { bumpLibrary } from '../store/library';
+import { bumpLyricsSoon } from '../store/library';
 import { toast, useToast } from '../store/toast';
 import { studioBusy } from '../studio/prepare';
 import {
@@ -166,7 +166,7 @@ export function startAutoLyrics(retryErrors = false): void {
           useAutoLyrics.setState({ currentId: null, progress: 0 });
         }
         useAutoLyrics.setState(await lyricsProgress(db, LONG_FORM_SECONDS, true));
-        bumpLibrary();
+        bumpLyricsSoon();
       }
     } finally {
       loop = null;

@@ -13,12 +13,12 @@ import {
 } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { listGenres, search, type SearchResults } from '@/db/repos/library';
+import { listGenres, search, type SearchResults, type TrackRow } from '@/db/repos/library';
 import { useQuery } from '@/hooks/useQuery';
 import { type Mood, moodFromText, MOODS } from '@/mood/moods';
 import { playMood } from '@/mood/play';
 import { playTracks } from '@/player/engine';
-import { useCurrentTrack, usePlayer } from '@/player/store';
+import { usePlayer } from '@/player/store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type as typeScale } from '@/theme/tokens';
 import { openAlbumActions, openTrackActions } from '@/ui/actions';
@@ -41,9 +41,19 @@ export default function Search() {
   const pad = useBottomPad();
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
-  const current = useCurrentTrack();
-  const playing = usePlayer((s) => s.playing);
   const lifted = useDragLock();
+  // Long sections show their first few until "See all" (they aren't virtualised).
+  const [open, setOpen] = useState<Partial<Record<string, boolean>>>({});
+  const capped = <T,>(key: string, items: T[], cap: number) => ({
+    items: open[key] ? items : items.slice(0, cap),
+    action:
+      items.length > cap
+        ? {
+            label: open[key] ? 'Less' : 'See all',
+            onPress: () => setOpen((o) => ({ ...o, [key]: !o[key] })),
+          }
+        : undefined,
+  });
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q), 140);
@@ -63,6 +73,10 @@ export default function Search() {
       results.genres.length);
   const tileW = (width - layout.gutter * 2 - space.md) / 2;
   const mood = debounced.trim() ? moodFromText(debounced) : null;
+  const browse = capped('browse', genres ?? [], 12);
+  const albums = capped('albums', results?.albums ?? [], 20);
+  const artists = capped('artists', results?.artists ?? [], 6);
+  const genreHits = capped('genres', results?.genres ?? [], 8);
 
   return (
     <View style={{ flex: 1 }}>
@@ -114,9 +128,9 @@ export default function Search() {
             </ScrollView>
             {genres?.length ? (
               <>
-                <SectionHeader title="Browse" />
+                <SectionHeader title="Browse" action={browse.action} />
                 <View style={styles.grid}>
-                  {genres.map((g) => (
+                  {browse.items.map((g) => (
                     <GenreTile
                       key={g.id}
                       name={g.name}
@@ -141,31 +155,27 @@ export default function Search() {
               <>
                 <SectionHeader title="Songs" />
                 {results.tracks.slice(0, 8).map((t, i) => (
-                  <TrackItem
+                  <SearchTrackRow
                     key={t.id}
                     track={t}
-                    active={current?.id === t.id}
-                    playing={playing}
                     onPress={() => {
                       Keyboard.dismiss();
                       void playTracks(results.tracks, i, { context: `“${debounced.trim()}”` });
                     }}
-                    onLongPress={() => openTrackActions(t)}
-                    onMore={() => openTrackActions(t)}
                   />
                 ))}
               </>
             )}
             {results.albums.length > 0 && (
               <>
-                <SectionHeader title="Albums" />
+                <SectionHeader title="Albums" action={albums.action} />
                 <ScrollView
                   horizontal
                   scrollEnabled={!lifted}
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}
                 >
-                  {results.albums.map((a) => (
+                  {albums.items.map((a) => (
                     <AlbumTile
                       key={a.id}
                       album={a}
@@ -180,8 +190,8 @@ export default function Search() {
             )}
             {results.artists.length > 0 && (
               <>
-                <SectionHeader title="Artists" />
-                {results.artists.map((a) => (
+                <SectionHeader title="Artists" action={artists.action} />
+                {artists.items.map((a) => (
                   <ListRow
                     key={a.id}
                     title={a.name}
@@ -196,9 +206,9 @@ export default function Search() {
             )}
             {results.genres.length > 0 && (
               <>
-                <SectionHeader title="Genres" />
+                <SectionHeader title="Genres" action={genreHits.action} />
                 <View style={styles.grid}>
-                  {results.genres.map((g) => (
+                  {genreHits.items.map((g) => (
                     <GenreTile
                       key={g.id}
                       name={g.name}
@@ -214,6 +224,22 @@ export default function Search() {
         )}
       </ScrollView>
     </View>
+  );
+}
+
+/** A song result; it follows the player itself so the screen doesn't re-render on play/pause. */
+function SearchTrackRow({ track, onPress }: { track: TrackRow; onPress: () => void }) {
+  const active = usePlayer((s) => s.queue[s.index]?.id === track.id);
+  const playing = usePlayer((s) => active && s.playing);
+  return (
+    <TrackItem
+      track={track}
+      active={active}
+      playing={playing}
+      onPress={onPress}
+      onLongPress={() => openTrackActions(track)}
+      onMore={() => openTrackActions(track)}
+    />
   );
 }
 

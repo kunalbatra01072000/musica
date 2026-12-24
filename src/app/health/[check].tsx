@@ -18,7 +18,7 @@ import {
   tracksWithoutLyrics,
   untaggedTracks,
 } from '@/health/health';
-import { useQuery } from '@/hooks/useQuery';
+import { WITH_LYRICS, useQuery } from '@/hooks/useQuery';
 import { setAutoLyrics } from '@/lyrics/auto';
 import { withSpeechModel } from '@/lyrics/generateFlow';
 import { applyArtwork, ensureOnline, runBulk } from '@/online/apply';
@@ -240,7 +240,7 @@ const LOADERS: Record<TrackCheckKey, (db: Db) => Promise<TrackRow[]>> = {
 };
 
 function TrackCheck({ check }: { check: TrackCheckKey }) {
-  const { data: tracks } = useQuery(LOADERS[check], [check]);
+  const { data: tracks } = useQuery(LOADERS[check], [check], { on: WITH_LYRICS });
   if (!tracks) return <RowSkeletons count={8} />;
   if (!tracks.length) return <EmptyState icon="checkmark-circle" title="All good" />;
 

@@ -10,7 +10,7 @@ import {
   type PlaylistSummary,
 } from '@/db/repos/playlists';
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
-import { useQuery } from '@/hooks/useQuery';
+import { WITH_PLAYS, useQuery } from '@/hooks/useQuery';
 import { remixAvailable } from '@/remix/job';
 import { useStudio } from '@/studio/model';
 import { space } from '@/theme/tokens';
@@ -95,7 +95,7 @@ export default function Playlists() {
   const pad = useBottomPad();
   const studio = useStudio((s) => s.enabled);
   const lifted = useDragLock();
-  const { data, loading } = useQuery((db) => listPlaylists(db));
+  const { data, loading } = useQuery((db) => listPlaylists(db), [], { on: WITH_PLAYS });
   return (
     <View style={{ flex: 1 }}>
       <ScreenHeader

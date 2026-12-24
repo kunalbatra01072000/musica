@@ -63,6 +63,20 @@ const play = (db: Db, trackId: number, playedAt: number, listened: number | null
   ]);
 
 describe('listening stats', () => {
+  it('counts an artist as new only when none of their songs was played before', async () => {
+    const db = await testDb();
+    const old = await addTrack(db, 'Old', 'Ben', 'Rock');
+    const fresh = await addTrack(db, 'Fresh', 'Ben', 'Rock');
+    const other = await addTrack(db, 'Other', 'Cy', 'Pop');
+    await play(db, old, at(2026, 2, 10), 100);
+    await play(db, fresh, at(2026, 3, 5), 100);
+    await play(db, other, at(2026, 3, 6), 100);
+    await play(db, other, at(2026, 4, 1), 100);
+    const o = await overview(db, periodRange('2026-03')!);
+    expect(o.newTracks).toBe(2);
+    expect(o.newArtists).toBe(1);
+  });
+
   it('summarises plays, top lists and genres for a period', async () => {
     const db = await testDb();
     const a = await addTrack(db, 'Alpha', 'Ana', 'Pop');

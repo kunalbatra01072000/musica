@@ -37,6 +37,7 @@ import {
   updateTracks,
   upsertAlbum,
   upsertArtist,
+  countRules,
 } from '../db/repos/library';
 import { addRemix, listRemixTracks, replacedRemixTracks } from '../db/repos/remix';
 import { featuredInTitle, splitArtists, trackArtists } from '../db/repos/artists';
@@ -554,6 +555,29 @@ describe('collections', () => {
     const a = await collectionTracks(db, mix, 1e12);
     const b = await collectionTracks(db, mix, 1e12 + 1000);
     expect(a.map((t) => t.id)).toEqual(b.map((t) => t.id));
+  });
+
+  it('summarizes each collection like its own track list (count and covers)', async () => {
+    const { db, outcomes } = await seed();
+    await setFavorite(db, [(outcomes[0] as { trackId: number }).trackId], true);
+    const now = 1e12;
+    const cols = await listCollections(db, now);
+    expect(cols.length).toBeGreaterThan(3);
+    for (const c of cols) {
+      const preview = await collectionTracks(db, { ...c, rules: { ...c.rules, limit: 24 } }, now);
+      const covers = [...new Set(preview.map((t) => t.artwork).filter((x): x is string => !!x))];
+      expect({ key: c.key, count: c.count, covers: c.covers }).toEqual({
+        key: c.key,
+        count: await countRules(db, c.rules, now),
+        covers: covers.slice(0, 4),
+      });
+    }
+  });
+
+  it('limits album lists in SQL, keeping the order', async () => {
+    const { db } = await seed();
+    const all = await listAlbums(db, 'addedAt');
+    expect((await listAlbums(db, 'addedAt', 2)).map((a) => a.id)).toEqual(all.slice(0, 2).map((a) => a.id));
   });
 });
 

@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 
 import { openDb } from '@/db/client';
 import { createPlaylist } from '@/db/repos/playlists';
-import { useQuery } from '@/hooks/useQuery';
+import { useQuery, WITH_PLAYS } from '@/hooks/useQuery';
 import { collectionFromKey, collectionTracks } from '@/playlists/collections';
 import { bumpLibrary } from '@/store/library';
 import { toast } from '@/store/toast';
@@ -16,6 +16,7 @@ export default function CollectionDetail() {
   const { data: tracks } = useQuery(
     (db) => (c ? collectionTracks(db, c) : Promise.resolve([])),
     [key],
+    { on: WITH_PLAYS },
   );
 
   if (!c) return <EmptyState icon="sparkles-outline" title="Not found" style={{ flex: 1 }} />;

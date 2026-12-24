@@ -16,7 +16,7 @@ import {
 } from '../db/repos/online';
 import { setAlbumYearIfMissing } from '../db/repos/remix';
 import { getSetting, setSetting } from '../db/repos/settings';
-import { bumpLibrary } from '../store/library';
+import { bumpLibrary, bumpLibrarySoon } from '../store/library';
 import {
   albumFacts,
   artistGenres,
@@ -124,7 +124,7 @@ export function startEnrich(): void {
           useEnrich.setState(await lookupProgress(db));
           if (++sinceBump >= 5) {
             sinceBump = 0;
-            bumpLibrary();
+            bumpLibrarySoon();
           }
         }
       }

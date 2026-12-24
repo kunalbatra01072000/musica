@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { useQuery } from '@/hooks/useQuery';
+import { WITH_PLAYS, useQuery } from '@/hooks/useQuery';
 import { playTracks } from '@/player/engine';
 import {
   activity,
@@ -127,6 +127,7 @@ export default function Stats() {
       };
     },
     [kind],
+    { on: WITH_PLAYS },
   );
 
   const bucket = BUCKET[kind];

@@ -14,7 +14,8 @@ import {
 import { getTracksByIds } from '../db/repos/library';
 import { getSetting, setSetting } from '../db/repos/settings';
 import { onlineGenresFirst } from '../online/enrich';
-import { bumpLibrary } from '../store/library';
+import { heavyJobBusy } from '../lib/heavyJobs';
+import { bumpLibrary, bumpLibrarySoon } from '../store/library';
 import { toast } from '../store/toast';
 import { analysisAvailable, analyzeTrack, ModelUnavailableError } from './analyzer';
 
@@ -90,7 +91,8 @@ export function startAnalysis(retryFailed = false): void {
     let sinceBump = 0;
     try {
       while (!stopRequested) {
-        if (AppState.currentState !== 'active') {
+        // Foreground only, and not while Studio, a transcription or a remix needs the CPU.
+        if (AppState.currentState !== 'active' || heavyJobBusy()) {
           await new Promise((r) => setTimeout(r, 2000));
           continue;
         }
@@ -125,7 +127,7 @@ export function startAnalysis(retryFailed = false): void {
         void refreshAnalysisProgress();
         if (++sinceBump >= 5) {
           sinceBump = 0;
-          bumpLibrary();
+          bumpLibrarySoon();
         }
       }
     } finally {

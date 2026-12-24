@@ -1,7 +1,7 @@
 import type { Db } from '../db/types';
-import { countRules, queryRules, type TrackRow } from '../db/repos/library';
+import { queryRules, type TrackRow } from '../db/repos/library';
 import { type Mood, moodById, MOODS } from '../mood/moods';
-import type { SmartRules } from './rules';
+import { compileRules, type SmartRules } from './rules';
 
 /** Auto-generated "special albums": virtual collections defined as smart rules (no stored rows). */
 export interface Collection {
@@ -145,6 +145,36 @@ export interface CollectionSummary extends Collection {
   covers: string[];
 }
 
+/** Songs looked at for a collection's cover mosaic. */
+const PREVIEW = 24;
+
+/**
+ * Count and covers of a collection in one query: the first `PREVIEW` songs in the collection's
+ * order (covers come from those, as on the collection screen) plus the total number of matches.
+ * Null when it has no songs.
+ */
+async function summarize(db: Db, c: Collection, now: number): Promise<CollectionSummary | null> {
+  const r = compileRules(c.rules, now, c.daily ? daySeed(now) : 0);
+  const rows = await db.all<{ artwork: string | null; n: number }>(
+    `SELECT COALESCE(t.artwork_path, al.artwork_path) AS artwork, COUNT(*) OVER () AS n
+     FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id
+     LEFT JOIN artists aa ON aa.id = al.album_artist_id
+     WHERE ${r.where} ORDER BY ${r.orderBy} LIMIT ${PREVIEW}`,
+    r.params,
+  );
+  const total = rows[0]?.n ?? 0;
+  const count = r.limit ? Math.min(total, r.limit) : total;
+  if (!count) return null;
+  const covers = [...new Set(rows.map((t) => t.artwork).filter((a): a is string => !!a))].slice(0, 4);
+  return { ...c, count, covers };
+}
+
+/** Summaries of `defs`, in order, leaving out empty ones. */
+async function summarizeAll(db: Db, defs: Collection[], now: number): Promise<CollectionSummary[]> {
+  const all = await Promise.all(defs.map((c) => summarize(db, c, now)));
+  return all.filter((c): c is CollectionSummary => !!c);
+}
+
 /** Lists non-empty collections for the Home screen. */
 export async function listCollections(db: Db, now = Date.now()): Promise<CollectionSummary[]> {
   const decades = await db.all<{ d: number }>(
@@ -159,27 +189,12 @@ export async function listCollections(db: Db, now = Date.now()): Promise<Collect
     ...genres.map((g) => genreCollection(g.name)),
     ...decades.map((d) => decadeCollection(d.d)),
   ];
-  const out: CollectionSummary[] = [];
-  for (const c of defs) {
-    const count = await countRules(db, c.rules, now);
-    if (!count) continue;
-    const preview = await collectionTracks(db, { ...c, rules: { ...c.rules, limit: 24 } }, now);
-    out.push({ ...c, count, covers: [...new Set(preview.map((t) => t.artwork).filter((a): a is string => !!a))].slice(0, 4) });
-  }
-  return out;
+  return summarizeAll(db, defs, now);
 }
 
 /** Mood mixes for Home and the car, in MOODS order; moods with no fitting songs are left out. */
 export async function listMoods(db: Db, now = Date.now()): Promise<CollectionSummary[]> {
-  const out: CollectionSummary[] = [];
-  for (const m of MOODS) {
-    const c = moodCollection(m);
-    const count = await countRules(db, c.rules, now);
-    if (!count) continue;
-    const preview = await collectionTracks(db, { ...c, rules: { ...c.rules, limit: 24 } }, now);
-    out.push({ ...c, count, covers: [...new Set(preview.map((t) => t.artwork).filter((a): a is string => !!a))].slice(0, 4) });
-  }
-  return out;
+  return summarizeAll(db, MOODS.map(moodCollection), now);
 }
 
 export function collectionTracks(db: Db, c: Collection, now = Date.now()): Promise<TrackRow[]> {

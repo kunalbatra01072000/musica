@@ -6,7 +6,7 @@ import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native'
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { listAlbums, type AlbumRow } from '@/db/repos/library';
-import { useQuery } from '@/hooks/useQuery';
+import { useQuery, WITH_PLAYS } from '@/hooks/useQuery';
 import { useImport } from '@/import/queue';
 import { listCollections, listMoods } from '@/playlists/collections';
 import { fmtListening, hasWrapped, overview, periodRange, rangeFor } from '@/stats/stats';
@@ -55,18 +55,20 @@ export default function Home() {
   const pad = useBottomPad();
   const lifted = useDragLock();
   const importing = useImport((s) => s.running);
-  const { data: collections, loading } = useQuery((db) => listCollections(db));
+  const { data: collections, loading } = useQuery((db) => listCollections(db), [], {
+    on: WITH_PLAYS,
+  });
   const { data: moods } = useQuery((db) => listMoods(db));
-  const { data: recentAlbums } = useQuery((db) =>
-    listAlbums(db, 'addedAt').then((a) => a.slice(0, 12)),
-  );
+  const { data: recentAlbums } = useQuery((db) => listAlbums(db, 'addedAt', 12));
   const { data: played } = useQuery((db) =>
     db.all<AlbumRow>(
       `SELECT al.id, al.title, aa.name AS albumArtist, al.year, al.artwork_path AS artwork, al.palette,
          MAX(t.last_played_at) AS lp, 0 AS trackCount, 0 AS duration, al.added_at AS addedAt, al.album_artist_id AS albumArtistId
        FROM albums al JOIN tracks t ON t.album_id = al.id LEFT JOIN artists aa ON aa.id = al.album_artist_id
        WHERE t.last_played_at IS NOT NULL GROUP BY al.id ORDER BY lp DESC LIMIT 12`,
-    ),
+      ),
+    [],
+    { on: WITH_PLAYS },
   );
 
   const cardW = (width - layout.gutter * 2 - space.md) / 2;
@@ -79,7 +81,7 @@ export default function Home() {
     const wrapYear = now.getMonth() === 11 ? now.getFullYear() : now.getMonth() === 0 ? now.getFullYear() - 1 : null;
     const wrap = wrapYear && (await hasWrapped(db, periodRange(String(wrapYear))!)) ? wrapYear : null;
     return { week, wrap };
-  });
+  }, [], { on: WITH_PLAYS });
 
   return (
     <ScrollView

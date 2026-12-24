@@ -6,7 +6,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { freeOrphans, fmtMb } from '@/health/actions';
 import { deviceFiles } from '@/health/device';
 import { type CheckKey, healthScore, summarize } from '@/health/health';
-import { useQuery } from '@/hooks/useQuery';
+import { WITH_LYRICS, useQuery } from '@/hooks/useQuery';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
 import { Card, Divider, type IconName, plural, Skeleton, Txt } from '@/ui/primitives';
@@ -27,7 +27,9 @@ interface Row {
 export default function Health() {
   const { colors } = useTheme();
   const pad = useBottomPad();
-  const { data: s, refresh } = useQuery((db) => summarize(db, deviceFiles));
+  const { data: s, refresh } = useQuery((db) => summarize(db, deviceFiles), [], {
+    on: WITH_LYRICS,
+  });
 
   const score = s ? healthScore(s) : 0;
   const scoreColor = score >= 90 ? colors.success : score >= 70 ? '#F76B15' : colors.danger;

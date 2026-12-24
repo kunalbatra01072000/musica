@@ -2,7 +2,7 @@ import type { TrackRow } from '../db/repos/library';
 import { recordLyricsAttempt, recordOnlineLyrics, setLyrics } from '../db/repos/lyrics';
 import type { Db } from '../db/types';
 import { lookUpLyrics } from '../online/lyrics';
-import { bumpLibrary } from '../store/library';
+import { bumpLyricsSoon } from '../store/library';
 
 /**
  * Looks a song's lyrics up online (LRCLIB) and saves them. Songs LRCLIB knows are instrumental
@@ -17,7 +17,7 @@ export async function lyricsFromOnline(
     if (r && r !== 'instrumental') {
       await setLyrics(db, t.id, 'online', r.content);
       await recordOnlineLyrics(db, t.id, 'found');
-      bumpLibrary();
+      bumpLyricsSoon();
       return 'found';
     }
     await recordOnlineLyrics(db, t.id, 'none');

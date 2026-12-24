@@ -5,7 +5,7 @@ import type { TrackRow } from '../db/repos/library';
 import { setLyrics } from '../db/repos/lyrics';
 import { absUri } from '../lib/paths';
 import { MusicaMedia } from '../native/media';
-import { bumpLibrary } from '../store/library';
+import { bumpLyrics } from '../store/library';
 import { type EditLine, toLrc } from './editor';
 import { romanizeHindi } from './hindi';
 
@@ -132,6 +132,9 @@ let running: TranscribeOwner | null = null;
 
 /** True while a background job transcribes. */
 export const autoTranscribing = () => running === 'auto';
+
+/** True while any song is being transcribed (asked for or in the background). */
+export const transcribing = () => running !== null;
 
 /**
  * Frees the speech model (0.5\u20131 GB) once nothing is transcribing. Studio calls this before
@@ -372,7 +375,7 @@ async function transcribeNow(t: TrackRow, onProgress?: (f: number) => void): Pro
     lines = lines.map((l) => ({ ...l, text: romanizeHindi(l.text) }));
   if (lines.length) {
     await setLyrics(await openDb(), t.id, 'generated', toLrc(lines, { title: t.title, artist: t.artist, album: t.album }));
-    bumpLibrary();
+    bumpLyrics();
   }
   return lines.length;
 }

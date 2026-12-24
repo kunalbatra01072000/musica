@@ -19,7 +19,7 @@ export function useRemix(
   track: Pick<TrackRow, 'id' | 'originalName'> | null | undefined,
 ): Remix | null {
   const id = track && isRemixTrack(track) ? track.id : null;
-  const version = useLibraryVersion((s) => s.version);
+  const version = useLibraryVersion((s) => s.library);
   const [loaded, setLoaded] = useState<{ id: number; remix: Remix | null } | null>(null);
   useEffect(() => {
     if (id === null) return;

@@ -5,7 +5,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { openDb } from '@/db/client';
 import { artistAlbums, artistTracks, getArtist, setArtistArtwork } from '@/db/repos/library';
 import { artistSongsByYear, latestEvolution, undatedArtistSongs } from '@/db/repos/remix';
-import { useQuery } from '@/hooks/useQuery';
+import { WITH_PLAYS, useQuery } from '@/hooks/useQuery';
 import type { Palette } from '@/lib/color';
 import { gcArtwork } from '@/lib/maintenance';
 import { playTracks } from '@/player/engine';
@@ -45,7 +45,9 @@ export default function ArtistScreen() {
   const playing = usePlayer((s) => s.playing);
   const { colors } = useTheme();
   const { data: artist, loading } = useQuery((db) => getArtist(db, artistId), [artistId]);
-  const { data: tracks } = useQuery((db) => artistTracks(db, artistId), [artistId]);
+  const { data: tracks } = useQuery((db) => artistTracks(db, artistId), [artistId], {
+    on: WITH_PLAYS,
+  });
   const { data: albums } = useQuery((db) => artistAlbums(db, artistId), [artistId]);
   const { data: evolution } = useQuery(
     async (db) => {

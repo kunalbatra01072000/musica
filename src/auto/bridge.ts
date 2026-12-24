@@ -133,7 +133,9 @@ function start() {
 
   // Refresh the car's lists after library edits (debounced).
   let timer: ReturnType<typeof setTimeout> | undefined;
-  useLibraryVersion.subscribe(() => {
+  useLibraryVersion.subscribe((s, prev) => {
+    // Lyrics don't change what the car lists (plays do: On Repeat, Rewind).
+    if (s.library === prev.library && s.plays === prev.plays) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => auto.notifyLibraryChanged(), 1000);
   });
