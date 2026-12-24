@@ -39,7 +39,8 @@ import { LengthPicker } from '@/remix/ui/LengthPicker';
 import { useStudio } from '@/studio/model';
 import { queuePrepare } from '@/studio/queue';
 import { toast } from '@/store/toast';
-import { showActions } from '@/ui/sheets';
+import { SheetHost, showActions } from '@/ui/sheets';
+import { ToastHost } from '@/ui/ToastHost';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type as typeScale } from '@/theme/tokens';
 import { TrackItem } from '@/ui/items';
@@ -75,12 +76,19 @@ export default function NewRemix() {
     setTimeout(() => void startRemix(req), Platform.OS === 'ios' ? 800 : 300);
   };
 
-  if (running) return <RemixProgress />;
-  if (albumId !== null) return <AlbumRemix albumId={albumId} onStart={start} />;
-  return artistId !== null ? (
-    <Evolution artistId={artistId} preset={ids} onStart={start} />
-  ) : (
-    <PickForRemix preset={ids} onStart={start} />
+  let body;
+  if (running) body = <RemixProgress />;
+  else if (albumId !== null) body = <AlbumRemix albumId={albumId} onStart={start} />;
+  else if (artistId !== null) body = <Evolution artistId={artistId} preset={ids} onStart={start} />;
+  else body = <PickForRemix preset={ids} onStart={start} />;
+  // The maker is a native page sheet on iOS: sheets and toasts must be hosted inside it, or they
+  // can't be shown over it (and a sheet left half-presented behind it blocks every touch).
+  return (
+    <View style={{ flex: 1 }}>
+      {body}
+      <SheetHost />
+      <ToastHost />
+    </View>
   );
 }
 

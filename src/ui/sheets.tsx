@@ -110,10 +110,18 @@ export function SheetHost() {
   const afterDismiss = useRef<(() => void) | null>(null);
   // iOS: keeps the (hidden) Modal mounted until it reports onDismiss.
   const [lingering, setLingering] = useState(false);
+  const showing = useRef(false);
+  useEffect(() => {
+    showing.current = visible !== null;
+  }, [visible]);
 
   useEffect(() => {
     useHosts.setState((s) => ({ ids: [...s.ids, hostId] }));
-    return () => useHosts.setState((s) => ({ ids: s.ids.filter((x) => x !== hostId) }));
+    return () => {
+      useHosts.setState((s) => ({ ids: s.ids.filter((x) => x !== hostId) }));
+      // A sheet left open by a screen that's closing must not be picked up by another host.
+      if (showing.current) useSheet.getState().close();
+    };
   }, [hostId]);
 
   const runAfterDismiss = useCallback(() => {
