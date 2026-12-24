@@ -233,12 +233,17 @@ export const TrackItem = memo(function TrackItem({
 
 /** Corner badge on albums and artists pinned to the top of the Library. */
 export function PinBadge({ round = false }: { round?: boolean }) {
+  const { colors } = useTheme();
   return (
     <View
-      style={[styles.pin, round ? { right: -2, top: -2 } : { right: 8, top: 8 }]}
+      style={[
+        styles.pin,
+        { backgroundColor: colors.accent, borderColor: colors.bg },
+        round ? { right: -4, top: -4 } : { right: 8, top: 8 },
+      ]}
       accessibilityLabel="Pinned"
     >
-      <Ionicons name="pin" size={13} color="#fff" />
+      <Ionicons name="pin" size={14} color="#fff" style={{ transform: [{ rotate: '30deg' }] }} />
     </View>
   );
 }
@@ -393,13 +398,12 @@ export function GenreTile({
 const styles = StyleSheet.create({
   pin: {
     position: 'absolute',
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    transform: [{ rotate: '30deg' }],
+    borderWidth: 2,
   },
   genreTile: { flex: 1, padding: space.md, justifyContent: 'space-between' },
   row: {
