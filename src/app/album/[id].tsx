@@ -9,6 +9,7 @@ import { REMIX_ALBUM, remixAvailable } from '@/remix/job';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius } from '@/theme/tokens';
 import { openAlbumActions, openImportSheet } from '@/ui/actions';
+import { releaseLabel } from '@/ui/items';
 import { Artwork, Button, EmptyState, fmtDuration, IconButton, plural } from '@/ui/primitives';
 import { CollectionScreen } from '@/ui/Screen';
 
@@ -39,7 +40,12 @@ export default function AlbumScreen() {
     );
 
   const meta = album
-    ? [album.year, plural(album.trackCount, 'song'), fmtDuration(album.duration)]
+    ? [
+        releaseLabel(album.releaseType),
+        album.year,
+        plural(album.trackCount, 'song'),
+        fmtDuration(album.duration),
+      ]
         .filter(Boolean)
         .join(' · ')
     : undefined;

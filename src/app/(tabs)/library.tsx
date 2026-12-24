@@ -67,11 +67,23 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'genres', label: 'Genres' },
 ];
 
-const usePrefs = create<{ songSort: TrackSort; albumSort: AlbumSort; lovedOnly: boolean }>(() => ({
+type AlbumShow = 'all' | 'albums' | 'singles';
+const usePrefs = create<{
+  songSort: TrackSort;
+  albumSort: AlbumSort;
+  lovedOnly: boolean;
+  albumShow: AlbumShow;
+}>(() => ({
   songSort: 'title',
   albumSort: 'title',
   lovedOnly: false,
+  albumShow: 'all',
 }));
+const ALBUM_SHOWS: { key: AlbumShow; label: string }[] = [
+  { key: 'all', label: 'Albums, singles & EPs' },
+  { key: 'albums', label: 'Only albums' },
+  { key: 'singles', label: 'Only singles & EPs' },
+];
 
 const SONG_SORTS: { key: TrackSort; label: string }[] = [
   { key: 'title', label: 'Title' },
@@ -120,12 +132,20 @@ export default function Library() {
     else if (tab === 'albums')
       showActions({
         title: 'Sort albums',
-        actions: ALBUM_SORTS.map((s) => ({
-          label: s.label,
-          icon: 'swap-vertical' as IconName,
-          selected: p.albumSort === s.key,
-          onPress: () => usePrefs.setState({ albumSort: s.key }),
-        })),
+        actions: [
+          ...ALBUM_SORTS.map((s) => ({
+            label: s.label,
+            icon: 'swap-vertical' as IconName,
+            selected: p.albumSort === s.key,
+            onPress: () => usePrefs.setState({ albumSort: s.key }),
+          })),
+          ...ALBUM_SHOWS.map((s) => ({
+            label: s.label,
+            icon: (s.key === 'singles' ? 'disc-outline' : 'albums-outline') as IconName,
+            selected: p.albumShow === s.key,
+            onPress: () => usePrefs.setState({ albumShow: s.key }),
+          })),
+        ],
       });
   };
 
@@ -397,11 +417,27 @@ function Albums() {
   const lifted = useDragLock();
   const pad = useBottomPad();
   const sort = usePrefs((s) => s.albumSort);
-  const { data, loading } = useQuery((db) => listAlbums(db, sort), [sort]);
+  const show = usePrefs((s) => s.albumShow);
+  const { data: all, loading } = useQuery((db) => listAlbums(db, sort), [sort]);
+  const data =
+    show === 'all'
+      ? all
+      : all?.filter((a) => (a.releaseType === 'album') === (show === 'albums'));
   const tileW = (width - layout.gutter * 2 - space.lg) / 2;
   if (loading) return <RowSkeletons />;
   if (!data?.length)
-    return (
+    return all?.length ? (
+      <EmptyState
+        icon="disc-outline"
+        title={show === 'singles' ? 'No singles or EPs' : 'No albums, only singles and EPs'}
+        action={{
+          label: 'Show everything',
+          icon: 'albums-outline',
+          onPress: () => usePrefs.setState({ albumShow: 'all' }),
+        }}
+        style={{ marginTop: 60 }}
+      />
+    ) : (
       <EmptyState
         icon="disc-outline"
         title="No albums yet"

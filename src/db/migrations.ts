@@ -1,5 +1,5 @@
 import { linkMissingTrackArtists } from './repos/artists';
-import { fillArtistsFromAlbum } from './repos/library';
+import { fillArtistsFromAlbum, splitUnknownAlbums } from './repos/library';
 import type { Db } from './types';
 
 /**
@@ -362,6 +362,9 @@ export const MIGRATIONS: string[] = [
     result TEXT NOT NULL CHECK (result IN ('found', 'none', 'error'))
   );
   `,
+  // Singles: 1 = a song released on its own (or imported without an album), 0 = an album,
+  // NULL = decided from the title and songs (releaseTypeSql).
+  `ALTER TABLE albums ADD COLUMN single_pref INTEGER;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -385,5 +388,7 @@ export async function migrate(db: Db): Promise<number> {
   await linkMissingTrackArtists(db);
   // Songs without an artist take their album's artist (also fixes songs imported before this).
   await fillArtistsFromAlbum(db);
+  // Songs imported without an album become singles (also those filed under "Unknown Album").
+  await splitUnknownAlbums(db);
   return version;
 }

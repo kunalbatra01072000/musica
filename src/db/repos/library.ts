@@ -51,7 +51,11 @@ export interface AlbumRow {
   trackCount: number;
   duration: number;
   addedAt: number;
+  /** Singles and EPs are listed apart from albums (see RELEASE_TYPE_SQL). */
+  releaseType: ReleaseType;
 }
+
+export type ReleaseType = 'album' | 'single' | 'ep';
 
 export interface ArtistRow {
   id: number;
@@ -102,6 +106,26 @@ export const albumKey = (title: string, albumArtist: string) => `${normKey(title
 export const UNKNOWN_ARTIST = 'Unknown Artist';
 export const UNKNOWN_ALBUM = 'Unknown Album';
 
+/** No album: a song without an album tag (or set to "Unknown Album") is its own single. */
+export const isNoAlbum = (title: string | null | undefined) =>
+  !title?.trim() || normKey(title) === normKey(UNKNOWN_ALBUM);
+
+const lowerTitle = (al: string) => `lower(trim(${al}.title))`;
+/**
+ * Release type of album `al`: the user's choice (single_pref), else "… - EP" / "… - Single"
+ * titles, songs imported without an album, and one-song releases named after their song.
+ */
+export const releaseTypeSql = (al: string) => `CASE
+    WHEN ${al}.single_pref = 0 THEN 'album'
+    WHEN ${lowerTitle(al)} LIKE '% - ep' OR ${lowerTitle(al)} LIKE '%(ep)' OR ${lowerTitle(al)} LIKE '%[ep]' THEN 'ep'
+    WHEN ${al}.single_pref = 1 OR ${lowerTitle(al)} LIKE '% - single' OR ${lowerTitle(al)} LIKE '%(single)'
+      OR ${lowerTitle(al)} LIKE '%[single]' THEN 'single'
+    WHEN (SELECT COUNT(*) FROM tracks x WHERE x.album_id = ${al}.id) = 1
+      AND EXISTS (SELECT 1 FROM tracks x WHERE x.album_id = ${al}.id
+        AND (lower(trim(x.title)) = ${lowerTitle(al)}
+          OR substr(lower(trim(x.title)), 1, length(${lowerTitle(al)}) + 2) = ${lowerTitle(al)} || ' (')) THEN 'single'
+    ELSE 'album' END`;
+
 // ---------- Upserts ----------
 
 export async function upsertArtist(db: Db, name: string): Promise<number> {
@@ -123,6 +147,8 @@ export interface AlbumUpsert {
   albumArtist: string;
   year?: number;
   addedAt: number;
+  /** A new album is a single (a song released on its own, named after it). */
+  single?: boolean;
 }
 
 export async function upsertAlbum(
@@ -141,8 +167,8 @@ export async function upsertAlbum(
   const artistId = await upsertArtist(db, a.albumArtist);
   const original = JSON.stringify({ title: a.title, albumArtist: a.albumArtist, year: a.year ?? null, artwork: null });
   const r = await db.run(
-    'INSERT INTO albums (title, album_artist_id, year, album_key, original_meta, added_at) VALUES (?, ?, ?, ?, ?, ?)',
-    [a.title.trim(), artistId, a.year ?? null, key, original, a.addedAt],
+    'INSERT INTO albums (title, album_artist_id, year, album_key, original_meta, added_at, single_pref) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [a.title.trim(), artistId, a.year ?? null, key, original, a.addedAt, a.single ? 1 : null],
   );
   return { id: r.lastInsertRowId, artwork: null, created: true };
 }
@@ -363,7 +389,8 @@ const ALBUM_ORDER: Record<AlbumSort, string> = {
 const ALBUM_SELECT = `
   SELECT al.id, al.title, aa.name AS albumArtist, al.album_artist_id AS albumArtistId, al.year,
     al.artwork_path AS artwork, al.palette, al.added_at AS addedAt,
-    COUNT(t.id) AS trackCount, COALESCE(SUM(t.duration), 0) AS duration
+    COUNT(t.id) AS trackCount, COALESCE(SUM(t.duration), 0) AS duration,
+    ${releaseTypeSql('al')} AS releaseType
   FROM albums al
   JOIN tracks t ON t.album_id = al.id
   LEFT JOIN artists aa ON aa.id = al.album_artist_id`;
@@ -560,8 +587,15 @@ export async function updateTracks(db: Db, ids: number[], patch: TrackPatch): Pr
       if (patch.album !== undefined || patch.albumArtist !== undefined) {
         // Album artist follows the track artist when they were the same before the edit.
         const followArtist = patch.artist !== undefined && (!cur.albumArtist || cur.albumArtist === cur.artist);
+        // No album: the song is its own single, named after it (as on import).
+        const curSingle =
+          cur.albumId !== null &&
+          (await db.get<{ s: number | null }>('SELECT single_pref AS s FROM albums WHERE id = ?', [cur.albumId]))
+            ?.s === 1;
+        const noAlbum = patch.album !== undefined ? isNoAlbum(patch.album) : !cur.album || isNoAlbum(cur.album);
+        const songTitle = patch.title?.trim() || cur.title;
         const album = await upsertAlbum(db, {
-          title: patch.album?.trim() || cur.album || UNKNOWN_ALBUM,
+          title: noAlbum ? songTitle : patch.album?.trim() || cur.album!,
           albumArtist:
             patch.albumArtist?.trim() ||
             (followArtist ? patch.artist!.trim() : cur.albumArtist) ||
@@ -569,6 +603,7 @@ export async function updateTracks(db: Db, ids: number[], patch: TrackPatch): Pr
             UNKNOWN_ARTIST,
           year: patch.year ?? cur.year ?? undefined,
           addedAt: Date.now(),
+          single: noAlbum || (patch.album === undefined && curSingle),
         });
         if (album.created && cur.albumId) {
           // Carry artwork over to the newly created album.
@@ -693,6 +728,8 @@ export interface AlbumPatch {
   title?: string;
   albumArtist?: string;
   year?: number | null;
+  /** true = a single (or EP), false = an album, null = decide from the title and songs. */
+  single?: boolean | null;
 }
 
 /** Edits an album; if the new title/artist matches another album, the two are merged. */
@@ -768,9 +805,74 @@ async function updateAlbumOnly(db: Db, albumId: number, patch: AlbumPatch): Prom
       await db.run('UPDATE albums SET year = ? WHERE id = ?', [patch.year, target]);
       await db.run('UPDATE tracks SET year = ? WHERE album_id = ?', [patch.year, target]);
     }
+    if (patch.single !== undefined)
+      await db.run('UPDATE albums SET single_pref = ? WHERE id = ?', [
+        patch.single === null ? null : patch.single ? 1 : 0,
+        target,
+      ]);
     await cleanupOrphans(db);
     return target;
   });
+}
+
+/**
+ * Songs filed under "Unknown Album" (imported before singles were supported) each become their
+ * own single, named after the song, with its year. The shared album's cover goes to the song
+ * only when it was the album's one song; otherwise each cover is read again from its file
+ * (singlesMissingArtwork). Returns how many songs moved.
+ */
+export async function splitUnknownAlbums(db: Db): Promise<number> {
+  const albums = await db.all<{ id: number; artwork: string | null; palette: string | null }>(
+    'SELECT id, artwork_path AS artwork, palette FROM albums WHERE album_key LIKE ?',
+    [`${normKey(UNKNOWN_ALBUM)}\u0001%`],
+  );
+  let moved = 0;
+  for (const al of albums) {
+    const songs = await db.all<{
+      id: number;
+      title: string;
+      artist: string | null;
+      albumArtist: string | null;
+      year: number | null;
+      addedAt: number;
+    }>(
+      `SELECT t.id, t.title, ar.name AS artist, aa.name AS albumArtist, t.year, t.added_at AS addedAt
+       FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id
+       LEFT JOIN albums a ON a.id = t.album_id LEFT JOIN artists aa ON aa.id = a.album_artist_id
+       WHERE t.album_id = ?`,
+      [al.id],
+    );
+    await db.tx(async () => {
+      for (const s of songs) {
+        const single = await upsertAlbum(db, {
+          title: s.title,
+          albumArtist: usableAlbumArtist(s.artist) ? s.artist : s.albumArtist || UNKNOWN_ARTIST,
+          year: s.year ?? undefined,
+          addedAt: s.addedAt,
+          single: true,
+        });
+        await db.run('UPDATE tracks SET album_id = ? WHERE id = ?', [single.id, s.id]);
+        if (songs.length === 1 && al.artwork && !single.artwork)
+          await db.run('UPDATE albums SET artwork_path = ?, palette = ? WHERE id = ?', [
+            al.artwork,
+            al.palette,
+            single.id,
+          ]);
+        moved++;
+      }
+      await cleanupOrphans(db);
+    });
+  }
+  return moved;
+}
+
+/** Singles with no cover at all (neither theirs nor their song's): covers to read from the files. */
+export function singlesMissingArtwork(db: Db): Promise<{ albumId: number; filePath: string }[]> {
+  return db.all(
+    `SELECT al.id AS albumId, MIN(t.file_path) AS filePath FROM albums al JOIN tracks t ON t.album_id = al.id
+     WHERE al.single_pref = 1 AND al.artwork_path IS NULL
+     GROUP BY al.id HAVING SUM(t.artwork_path IS NOT NULL) = 0`,
+  );
 }
 
 export async function resetAlbum(db: Db, albumId: number): Promise<number> {

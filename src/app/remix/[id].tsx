@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,6 +12,7 @@ import { useCurrentTrack, usePlayer } from '@/player/store';
 import { useRemixJob } from '@/remix/job';
 import { missingEras } from '@/remix/select';
 import type { TransitionKind } from '@/remix/plan';
+import { replacedBy } from '@/remix/prune';
 import { startRemix } from '@/remix/start';
 import { chapterIndex } from '@/remix/useRemix';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -80,8 +81,12 @@ export default function RemixScreen() {
     isCurrent && chapters.length ? chapterIndex(chapters, s.position) : -1,
   );
 
-  if (!loading && (!data?.track || !data.remix))
+  // A newer evolution or album remix replaced this one: show that instead.
+  const newer = replacedBy.get(trackId);
+  if (!loading && (!data?.track || !data.remix)) {
+    if (newer !== undefined) return <Redirect href={`/remix/${newer}`} />;
     return <EmptyState icon="color-wand-outline" title="Remix not found" style={{ flex: 1 }} />;
+  }
   const track = data?.track;
   const remix = data?.remix;
 
@@ -146,8 +151,9 @@ export default function RemixScreen() {
             />
           </View>
           <Txt variant="caption" tone="tertiary" style={{ textAlign: 'center' }}>
-            Remix again keeps this one and makes a new take: another order, other parts and
-            transitions.
+            {remix?.kind === 'mix'
+              ? 'Remix again keeps this one and makes a new take: another order, other parts and transitions.'
+              : `Remix again makes a new take (other parts and transitions) that replaces this one: ${remix?.kind === 'album' ? 'an album' : 'an artist'} has one ${remix?.kind === 'album' ? 'album remix' : 'evolution'}.`}
           </Txt>
           {remix?.kind === 'evolution' && remix.artistId !== null && (
             <>

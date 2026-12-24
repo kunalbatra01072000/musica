@@ -2,6 +2,7 @@ import type { ByteSource } from '../lib/bytes';
 import {
   findTrackByHash,
   insertTrack,
+  isNoAlbum,
   type OriginalTags,
   type Palette,
   setAlbumArtwork,
@@ -107,11 +108,14 @@ export async function importOne(env: ImportEnv, item: ImportItem): Promise<Impor
 
     const { trackId, albumId, needsArtwork } = await env.db.tx(async () => {
       const artistId = await upsertArtist(env.db, meta.artist);
+      // A song without an album is a single: its own release, named after it.
+      const single = isNoAlbum(tags.album);
       const album = await upsertAlbum(env.db, {
-        title: meta.album,
+        title: single ? meta.title : meta.album,
         albumArtist: meta.albumArtist,
         year: meta.year ?? undefined,
         addedAt: now,
+        single,
       });
       const id = await insertTrack(env.db, {
         filePath: committed!,

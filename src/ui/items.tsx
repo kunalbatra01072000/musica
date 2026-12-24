@@ -231,6 +231,10 @@ export const TrackItem = memo(function TrackItem({
   );
 });
 
+/** "Single" / "EP" for releases that aren't albums. */
+export const releaseLabel = (type: AlbumRow['releaseType'] | undefined) =>
+  type === 'single' ? 'Single' : type === 'ep' ? 'EP' : null;
+
 export const AlbumTile = memo(function AlbumTile({
   album,
   width,
@@ -238,7 +242,8 @@ export const AlbumTile = memo(function AlbumTile({
   onLongPress,
   draggable = false,
 }: {
-  album: Pick<AlbumRow, 'id' | 'title' | 'albumArtist' | 'artwork' | 'year'>;
+  album: Pick<AlbumRow, 'id' | 'title' | 'albumArtist' | 'artwork' | 'year'> &
+    Partial<Pick<AlbumRow, 'releaseType'>>;
   width: number;
   onPress: () => void;
   onLongPress?: () => void;
@@ -265,6 +270,7 @@ export const AlbumTile = memo(function AlbumTile({
           {album.title}
         </Txt>
         <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+          {releaseLabel(album.releaseType) ? `${releaseLabel(album.releaseType)} · ` : ''}
           {album.albumArtist ?? 'Unknown Artist'}
         </Txt>
       </View>

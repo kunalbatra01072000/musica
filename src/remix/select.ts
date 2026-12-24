@@ -32,7 +32,7 @@ interface EraGroup {
 
 /** Every era of an artist's songs (see pickEras), oldest first. */
 function eraGroups(songs: EraSong[]): EraGroup[] {
-  const albumName = (s: EraSong) => (s.album && s.album !== UNKNOWN_ALBUM ? s.album : null);
+  const albumName = (s: EraSong) => (knownAlbum(s) ? s.album : null);
   const albumYears = new Map<number, number[]>();
   for (const s of songs)
     if (albumName(s) && s.albumId !== null)
@@ -53,8 +53,12 @@ function eraGroups(songs: EraSong[]): EraGroup[] {
         (a, b) => b.playCount + b.favorite * 5 - (a.playCount + a.favorite * 5) || a.id - b.id,
       )[0]!;
       const album = isEra(best) ? albumName(best) : null;
+      // A year of singles: "2019 · Single" / "2019 · Singles".
+      const singles = g.every((s) => !!s.single)
+        ? ` · ${g.length === 1 ? 'Single' : 'Singles'}`
+        : '';
       return {
-        era: { song: best, caption: album ? `${year} · ${album}` : String(year) },
+        era: { song: best, caption: album ? `${year} · ${album}` : `${year}${singles}` },
         year,
         songs: g,
       };
@@ -94,7 +98,9 @@ export function insertEra(eras: Era[], era: Era): Era[] {
 export const canEvolve = (songs: EraSong[]) =>
   songs.length >= 3 && new Set(songs.map((s) => s.year)).size >= 2;
 
-const knownAlbum = (s: EraSong) => !!s.album && s.album !== UNKNOWN_ALBUM && s.albumId !== null;
+/** On an album (not a single, nor without one). */
+const knownAlbum = (s: EraSong) =>
+  !!s.album && s.album !== UNKNOWN_ALBUM && s.albumId !== null && !s.single;
 
 /**
  * Songs that can stand in for an era's pick: the artist's other songs from the same album or the
@@ -112,9 +118,13 @@ export function eraAlternatives(songs: EraSong[], pick: EraSong, taken: Set<numb
     );
 }
 
-/** "2012 · Red", or just the year for songs without a known album. */
+/** "2012 · Red", "2019 · Single", or just the year for songs without a known album. */
 export const eraCaption = (song: EraSong) =>
-  knownAlbum(song) ? `${song.year} · ${song.album}` : String(song.year);
+  knownAlbum(song)
+    ? `${song.year} · ${song.album}`
+    : song.single
+      ? `${song.year} · Single`
+      : String(song.year);
 
 /** The caption a swapped-in song shows: its era's when from the same album, else its own. */
 export function swapCaption(song: EraSong, era: Era): string {

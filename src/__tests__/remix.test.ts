@@ -24,6 +24,7 @@ import { remixLyrics } from '../remix/lyrics';
 import {
   albumRemixSongs,
   eraAlternatives,
+  eraCaption,
   insertEra,
   MAX_SONGS,
   missingEras,
@@ -405,6 +406,25 @@ describe('remix song choice', () => {
     const songs = Array.from({ length: 20 }, (_, i) => era(i + 1, 2000 + i, null));
     const eras = pickEras(songs, 5);
     expect(eras.map((e) => e.song.year)).toEqual([2000, 2005, 2010, 2014, 2019]);
+  });
+
+  it('groups singles by year, not as album eras', () => {
+    const single = (id: number, year: number, title: string) => ({
+      ...era(id, year, title),
+      single: 1,
+    });
+    const eras = pickEras([
+      era(1, 2008, 'Fearless'),
+      single(2, 2009, 'Hey'),
+      single(3, 2011, 'Yo'),
+      single(4, 2011, 'Hi'),
+    ]);
+    expect(eras.map((e) => e.caption)).toEqual([
+      '2008 · Fearless',
+      '2009 · Single',
+      '2011 · Singles',
+    ]);
+    expect(eraCaption(single(5, 2013, 'Solo'))).toBe('2013 · Single');
   });
 
   it('lists eras left out of an evolution, new ones flagged, and adds them back in year order', () => {

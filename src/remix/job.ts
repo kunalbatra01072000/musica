@@ -50,6 +50,7 @@ import { syncRemixLyrics } from './lyrics';
 import { albumRemixSongs, pickEras } from './select';
 import { remixLengthScale } from './settings';
 import { planRemix, type RemixPlan, type RemixSong } from './plan';
+import { pruneReplacedRemixes } from './prune';
 
 export const REMIX_ARTIST = 'musica';
 export const REMIX_ALBUM = 'musica Remixes';
@@ -426,6 +427,8 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
     } catch {
       // Lyrics are a bonus; the remix itself is saved.
     }
+    // An artist has one evolution and an album one remix: this one replaces the previous take.
+    if (req.kind !== 'mix') await pruneReplacedRemixes(trackId).catch(() => {});
     bumpLibrary();
     set({ progress: 1 });
     const done = `“${title}” is ready`;

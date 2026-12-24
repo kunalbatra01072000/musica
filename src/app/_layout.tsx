@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { openDb } from '@/db/client';
 import { handleIncomingFiles } from '@/import/sources';
 import { useImport } from '@/import/queue';
+import { recoverSinglesArtwork } from '@/import/singlesArtwork';
 import { clearStaging, gcArtwork } from '@/lib/maintenance';
 import { ensureDirs } from '@/lib/paths';
 import { autoLyricsForNewTracks } from '@/lyrics/auto';
@@ -19,6 +20,7 @@ import { loadOnline, useOnline } from '@/online/settings';
 import { restoreQueue } from '@/player/engine';
 import { PlayerOverlay } from '@/player/ui/PlayerOverlay';
 import { usePlayer } from '@/player/store';
+import { pruneReplacedRemixes } from '@/remix/prune';
 import { RemixPill } from '@/remix/ui/RemixProgress';
 import { loadStudioSettings } from '@/studio/model';
 import { cleanupStudioFiles } from '@/studio/prepare';
@@ -42,6 +44,10 @@ export default function RootLayout() {
         clearStaging();
         const db = await openDb();
         void gcArtwork(db).catch(() => {});
+        // Covers for songs that became singles (they used to share "Unknown Album").
+        void recoverSinglesArtwork().catch(() => {});
+        // One evolution per artist and one remix per album: older ones are replaced.
+        void pruneReplacedRemixes().catch(() => {});
         void restoreQueue().catch(() => {});
         // Fills in missing genres, moods and years from free services (when lookups are on).
         void loadOnline()

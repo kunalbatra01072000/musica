@@ -67,6 +67,9 @@ export default function ArtistScreen() {
     return <EmptyState icon="person-outline" title="Artist not found" style={{ flex: 1 }} />;
   const all = tracks ?? [];
   const name = artist?.name ?? '';
+  // Albums, then singles and EPs (songs released on their own) in their own row.
+  const fullAlbums = (albums ?? []).filter((a) => a.releaseType === 'album');
+  const singles = (albums ?? []).filter((a) => a.releaseType !== 'album');
 
   const setImage = async (art: { path: string; palette: Palette | null } | null) => {
     const db = await openDb();
@@ -119,7 +122,13 @@ export default function ArtistScreen() {
           </Txt>
           {artist && (
             <Txt variant="subhead" tone="secondary">
-              {plural(artist.albumCount, 'album')} · {plural(artist.trackCount, 'song')}
+              {[
+                fullAlbums.length ? plural(fullAlbums.length, 'album') : null,
+                singles.length ? plural(singles.length, 'single') : null,
+                plural(artist.trackCount, 'song'),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </Txt>
           )}
           <PlayShuffle tracks={all} context={name} />
@@ -170,27 +179,33 @@ export default function ArtistScreen() {
           </>
         )}
 
-        {!!albums?.length && (
-          <>
-            <SectionHeader title="Albums" />
-            <ScrollView
-              horizontal
-              scrollEnabled={!lifted}
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}
-            >
-              {albums.map((a) => (
-                <AlbumTile
-                  key={a.id}
-                  album={a}
-                  width={148}
-                  draggable
-                  onPress={() => router.push(`/album/${a.id}`)}
-                  onLongPress={() => void openAlbumActions(a)}
-                />
-              ))}
-            </ScrollView>
-          </>
+        {[
+          { title: 'Albums', list: fullAlbums },
+          { title: 'Singles & EPs', list: singles },
+        ].map(
+          (row) =>
+            !!row.list.length && (
+              <View key={row.title}>
+                <SectionHeader title={row.title} />
+                <ScrollView
+                  horizontal
+                  scrollEnabled={!lifted}
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: layout.gutter, gap: space.md }}
+                >
+                  {row.list.map((a) => (
+                    <AlbumTile
+                      key={a.id}
+                      album={a}
+                      width={148}
+                      draggable
+                      onPress={() => router.push(`/album/${a.id}`)}
+                      onLongPress={() => void openAlbumActions(a)}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            ),
         )}
 
         {all.length > 5 && (

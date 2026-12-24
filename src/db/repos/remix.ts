@@ -1,7 +1,7 @@
 import type { Rhythm } from '../../remix/analyze';
 import type { RemixPlan } from '../../remix/plan';
 import type { Db } from '../types';
-import { TRACK_SELECT, type TrackRow } from './library';
+import { releaseTypeSql, TRACK_SELECT, type TrackRow } from './library';
 
 export type RemixKind = 'mix' | 'evolution' | 'album';
 
@@ -127,6 +127,22 @@ export async function latestAlbumRemix(db: Db, albumId: number): Promise<Remix |
   return r ? toRemix(r) : null;
 }
 
+/**
+ * Remix songs replaced by a newer one: an artist has one evolution and an album one remix (the
+ * latest). Custom mixes are all kept.
+ */
+export async function replacedRemixTracks(db: Db): Promise<number[]> {
+  const rows = await db.all<{ id: number }>(
+    `SELECT r.track_id AS id FROM remixes r
+     WHERE r.kind IN ('evolution', 'album') AND EXISTS (
+       SELECT 1 FROM remixes n WHERE n.kind = r.kind
+         AND ((r.kind = 'evolution' AND n.artist_id = r.artist_id)
+           OR (r.kind = 'album' AND n.album_id = r.album_id))
+         AND (n.created_at > r.created_at OR (n.created_at = r.created_at AND n.id > r.id)))`,
+  );
+  return rows.map((r) => r.id);
+}
+
 export interface EraSong {
   id: number;
   title: string;
@@ -138,13 +154,16 @@ export interface EraSong {
   duration: number;
   /** When it joined the library (epoch ms). */
   addedAt?: number;
+  /** 1 when released as a single (not on an album): it belongs to its year, not an album era. */
+  single?: number;
 }
 
 /** An artist's songs with a release year (song year, else album year), oldest first. */
 export async function artistSongsByYear(db: Db, artistId: number): Promise<EraSong[]> {
   return db.all<EraSong>(
     `SELECT t.id, t.title, COALESCE(t.year, al.year) AS year, al.title AS album, t.album_id AS albumId,
-       t.play_count AS playCount, t.favorite, t.duration, t.added_at AS addedAt
+       t.play_count AS playCount, t.favorite, t.duration, t.added_at AS addedAt,
+       (${releaseTypeSql('al')}) = 'single' AS single
      FROM tracks t
      LEFT JOIN albums al ON al.id = t.album_id
      WHERE COALESCE(t.year, al.year) IS NOT NULL

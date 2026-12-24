@@ -8,6 +8,7 @@ import {
   getAlbum,
   getArtist,
   getTrack,
+  insertTrack,
   listAlbums,
   listArtists,
   listGenres,
@@ -22,11 +23,17 @@ import {
   setArtistArtwork,
   setFavorite,
   setTrackArtwork,
+  singlesMissingArtwork,
+  splitUnknownAlbums,
   trackGenres,
+  UNKNOWN_ALBUM,
   undoAlbumMove,
   updateAlbum,
   updateTracks,
+  upsertAlbum,
+  upsertArtist,
 } from '../db/repos/library';
+import { addRemix, replacedRemixTracks } from '../db/repos/remix';
 import { featuredInTitle, splitArtists, trackArtists } from '../db/repos/artists';
 import { getLyrics, matchLyricsFile, setLyrics } from '../db/repos/lyrics';
 import {
@@ -52,7 +59,11 @@ import { testDb } from './fixtures/db';
 
 type Files = Map<string, Uint8Array>;
 
-function fakeEnv(db: ImportEnv['db'], files: Files, now = 1_700_000_000_000): ImportEnv & { art: string[]; discarded: string[] } {
+function fakeEnv(
+  db: ImportEnv['db'],
+  files: Files,
+  now = 1_700_000_000_000,
+): ImportEnv & { art: string[]; discarded: string[] } {
   let n = 0;
   const art: string[] = [];
   const discarded: string[] = [];
@@ -93,7 +104,19 @@ function fakeEnv(db: ImportEnv['db'], files: Files, now = 1_700_000_000_000): Im
   };
 }
 
-const song = (title: string, artist: string, album: string, opts: { genre?: string; year?: string; track?: string; art?: boolean; lyrics?: string; salt?: number } = {}) =>
+const song = (
+  title: string,
+  artist: string,
+  album: string,
+  opts: {
+    genre?: string;
+    year?: string;
+    track?: string;
+    art?: boolean;
+    lyrics?: string;
+    salt?: number;
+  } = {},
+) =>
   cat(
     id3v2([
       textFrame('TIT2', title),
@@ -111,19 +134,59 @@ const song = (title: string, artist: string, album: string, opts: { genre?: stri
 async function seed() {
   const db = await testDb();
   const files: Files = new Map([
-    ['a.mp3', song('Alpha', 'Band A', 'First', { genre: 'Rock', year: '1994', track: '1', art: true, lyrics: '[00:01.00]Hi' })],
-    ['b.mp3', song('Beta', 'Band A', 'First', { genre: 'Rock', year: '1994', track: '2', art: true, salt: 1 })],
+    [
+      'a.mp3',
+      song('Alpha', 'Band A', 'First', {
+        genre: 'Rock',
+        year: '1994',
+        track: '1',
+        art: true,
+        lyrics: '[00:01.00]Hi',
+      }),
+    ],
+    [
+      'b.mp3',
+      song('Beta', 'Band A', 'First', {
+        genre: 'Rock',
+        year: '1994',
+        track: '2',
+        art: true,
+        salt: 1,
+      }),
+    ],
     ['c.mp3', song('Gamma', 'Band B', 'Second', { genre: 'Jazz', year: '2003', salt: 2 })],
     ['d.mp3', song('Delta', 'Band B', 'Second', { genre: 'Jazz;Rock', year: '2005', salt: 3 })],
-    ['dup.mp3', song('Alpha', 'Band A', 'First', { genre: 'Rock', year: '1994', track: '1', art: true, lyrics: '[00:01.00]Hi' })],
+    [
+      'dup.mp3',
+      song('Alpha', 'Band A', 'First', {
+        genre: 'Rock',
+        year: '1994',
+        track: '1',
+        art: true,
+        lyrics: '[00:01.00]Hi',
+      }),
+    ],
     ['notes.txt', new Uint8Array(10)],
     ['05 - Mystery Artist - Lost Song.mp3', mp3Frames(5)],
   ]);
   const env = fakeEnv(db, files);
   const outcomes = [];
-  for (const name of ['a.mp3', 'b.mp3', 'c.mp3', 'd.mp3', 'dup.mp3', 'notes.txt', '05 - Mystery Artist - Lost Song.mp3'])
+  for (const name of [
+    'a.mp3',
+    'b.mp3',
+    'c.mp3',
+    'd.mp3',
+    'dup.mp3',
+    'notes.txt',
+    '05 - Mystery Artist - Lost Song.mp3',
+  ])
     outcomes.push(await importOne(env, { uri: name, name }));
   return { db, env, outcomes };
+}
+
+/** The seed's two albums, "First" and "Second" (the untagged song is a single between them). */
+async function albumsOf(db: ImportEnv['db']) {
+  return (await listAlbums(db)).filter((a) => a.releaseType === 'album');
 }
 
 describe('migrations', () => {
@@ -136,7 +199,15 @@ describe('migrations', () => {
 describe('import pipeline', () => {
   it('imports, dedupes, skips unsupported files and parses filenames', async () => {
     const { db, env, outcomes } = await seed();
-    expect(outcomes.map((o) => o.status)).toEqual(['added', 'added', 'added', 'added', 'duplicate', 'unsupported', 'added']);
+    expect(outcomes.map((o) => o.status)).toEqual([
+      'added',
+      'added',
+      'added',
+      'added',
+      'duplicate',
+      'unsupported',
+      'added',
+    ]);
     expect(env.discarded).toEqual(['staging/8']);
     // Artwork saved once per album.
     expect(env.art).toHaveLength(1);
@@ -144,9 +215,11 @@ describe('import pipeline', () => {
     const albums = await listAlbums(db);
     expect(albums.map((a) => [a.title, a.trackCount])).toEqual([
       ['First', 2],
+      ['Lost Song', 1],
       ['Second', 2],
-      ['Unknown Album', 1],
     ]);
+    // A song without an album is its own single, named after it.
+    expect(albums.map((a) => a.releaseType)).toEqual(['album', 'single', 'album']);
     expect(albums[0]!.artwork).toBe('artwork/0.jpg');
 
     const lost = (await search(db, 'lost')).tracks[0]!;
@@ -185,9 +258,19 @@ describe('library edits', () => {
   it('edits tracks and resets to original tags', async () => {
     const { db, outcomes } = await seed();
     const id = (outcomes[2] as { trackId: number }).trackId;
-    await updateTracks(db, [id], { title: 'Gamma (Live)', artist: 'Band C', album: 'Live', genres: ['Live', 'Jazz'] });
+    await updateTracks(db, [id], {
+      title: 'Gamma (Live)',
+      artist: 'Band C',
+      album: 'Live',
+      genres: ['Live', 'Jazz'],
+    });
     let t = await getTrack(db, id);
-    expect(t).toMatchObject({ title: 'Gamma (Live)', artist: 'Band C', album: 'Live', albumArtist: 'Band C' });
+    expect(t).toMatchObject({
+      title: 'Gamma (Live)',
+      artist: 'Band C',
+      album: 'Live',
+      albumArtist: 'Band C',
+    });
     expect((await trackGenres(db, id)).map((g) => g.name)).toEqual(['Jazz', 'Live']);
     expect((await search(db, 'live')).tracks.map((x) => x.id)).toEqual([id]);
 
@@ -201,9 +284,17 @@ describe('library edits', () => {
   });
 
   it('gives songs without an artist their album artist (not "Various Artists")', async () => {
-    expect(resolveMetadata({ title: 'A', albumArtist: 'Band A', genres: [] }, 'a.mp3').artist).toBe('Band A');
-    expect(resolveMetadata({ title: 'A', albumArtist: 'Various Artists', genres: [] }, 'X - a.mp3').artist).toBe('X');
-    expect(resolveMetadata({ title: 'A', artist: 'Me', albumArtist: 'Band A', genres: [] }, 'a.mp3').artist).toBe('Me');
+    expect(resolveMetadata({ title: 'A', albumArtist: 'Band A', genres: [] }, 'a.mp3').artist).toBe(
+      'Band A',
+    );
+    expect(
+      resolveMetadata({ title: 'A', albumArtist: 'Various Artists', genres: [] }, 'X - a.mp3')
+        .artist,
+    ).toBe('X');
+    expect(
+      resolveMetadata({ title: 'A', artist: 'Me', albumArtist: 'Band A', genres: [] }, 'a.mp3')
+        .artist,
+    ).toBe('Me');
 
     const { db, outcomes } = await seed();
     const id = (outcomes[2] as { trackId: number }).trackId;
@@ -226,14 +317,17 @@ describe('library edits', () => {
 
   it('renames an album, merges on collision and resets', async () => {
     const { db } = await seed();
-    const [first, second] = await listAlbums(db);
+    const [first, second] = await albumsOf(db);
     await updateAlbum(db, second!.id, { title: 'Second (Deluxe)', year: 2010 });
     expect((await getAlbum(db, second!.id))!.title).toBe('Second (Deluxe)');
     expect((await albumTracks(db, second!.id)).every((t) => t.year === 2010)).toBe(true);
     expect((await search(db, 'deluxe')).tracks).toHaveLength(2);
 
     // Rename "First" so it collides with "Second (Deluxe)" by Band B → merge.
-    const merged = await updateAlbum(db, first!.id, { title: 'Second (Deluxe)', albumArtist: 'Band B' });
+    const merged = await updateAlbum(db, first!.id, {
+      title: 'Second (Deluxe)',
+      albumArtist: 'Band B',
+    });
     expect(merged).toBe(second!.id);
     expect(await albumTracks(db, merged)).toHaveLength(4);
     expect((await getAlbum(db, merged))!.artwork).toBe('artwork/0.jpg');
@@ -247,7 +341,10 @@ describe('library edits', () => {
     const [album] = await listAlbums(db);
     const [a, b] = await albumTracks(db, album!.id);
     await setTrackArtwork(db, [a!.id], 'artwork/song.jpg', { bg: '#111', fg: '#eee' } as never);
-    expect(await getTrack(db, a!.id)).toMatchObject({ artwork: 'artwork/song.jpg', ownArtwork: 'artwork/song.jpg' });
+    expect(await getTrack(db, a!.id)).toMatchObject({
+      artwork: 'artwork/song.jpg',
+      ownArtwork: 'artwork/song.jpg',
+    });
     expect(JSON.parse((await getTrack(db, a!.id))!.palette!)).toEqual({ bg: '#111', fg: '#eee' });
     expect(await getTrack(db, b!.id)).toMatchObject({ artwork: album!.artwork, ownArtwork: null });
 
@@ -257,7 +354,7 @@ describe('library edits', () => {
 
   it('moves songs into another album and undoes it, restoring emptied albums', async () => {
     const { db } = await seed();
-    const [first, second] = await listAlbums(db);
+    const [first, second] = await albumsOf(db);
     const firstTracks = await albumTracks(db, first!.id);
     const ids = firstTracks.map((t) => t.id);
 
@@ -269,21 +366,32 @@ describe('library edits', () => {
 
     await undoAlbumMove(db, previous);
     const restored = await getAlbum(db, first!.id);
-    expect(restored).toMatchObject({ title: 'First', albumArtist: 'Band A', artwork: 'artwork/0.jpg', trackCount: 2 });
-    expect((await albumTracks(db, second!.id)).map((t) => t.title).sort()).toEqual(['Delta', 'Gamma']);
+    expect(restored).toMatchObject({
+      title: 'First',
+      albumArtist: 'Band A',
+      artwork: 'artwork/0.jpg',
+      trackCount: 2,
+    });
+    expect((await albumTracks(db, second!.id)).map((t) => t.title).sort()).toEqual([
+      'Delta',
+      'Gamma',
+    ]);
   });
 
   it('moves songs into a new album named by the user', async () => {
     const { db } = await seed();
     const lost = (await listTracks(db)).find((t) => t.title === 'Lost Song')!;
     const { albumId } = await moveTracksToAlbum(db, [lost.id], { newTitle: ' Found ' });
-    expect(await getAlbum(db, albumId)).toMatchObject({ title: 'Found', albumArtist: 'Mystery Artist' });
+    expect(await getAlbum(db, albumId)).toMatchObject({
+      title: 'Found',
+      albumArtist: 'Mystery Artist',
+    });
     expect((await listAlbums(db)).map((a) => a.title)).not.toContain('Unknown Album');
   });
 
   it('reorders album songs and resets the order', async () => {
     const { db } = await seed();
-    const [, second] = await listAlbums(db);
+    const [, second] = await albumsOf(db);
     const [delta, gamma] = await albumTracks(db, second!.id);
     expect([delta!.title, gamma!.title]).toEqual(['Delta', 'Gamma']);
     await reorderAlbumTracks(db, [
@@ -318,18 +426,25 @@ describe('library edits', () => {
     const band = (await listArtists(db)).find((a) => a.name === 'Band A')!;
     expect(band).toMatchObject({ artwork: 'artwork/0.jpg', ownArtwork: null });
     await setArtistArtwork(db, band.id, 'artwork/band.jpg', null);
-    expect(await getArtist(db, band.id)).toMatchObject({ artwork: 'artwork/band.jpg', ownArtwork: 'artwork/band.jpg' });
+    expect(await getArtist(db, band.id)).toMatchObject({
+      artwork: 'artwork/band.jpg',
+      ownArtwork: 'artwork/band.jpg',
+    });
     await setArtistArtwork(db, band.id, null, null);
     expect((await getArtist(db, band.id))!.artwork).toBe('artwork/0.jpg');
 
     const pid = await createPlaylist(db, 'Mix', 'manual');
     await updatePlaylist(db, pid, { artwork: 'artwork/mix.jpg' });
-    expect((await listPlaylists(db)).find((p) => p.id === pid)!.covers).toEqual(['artwork/mix.jpg']);
+    expect((await listPlaylists(db)).find((p) => p.id === pid)!.covers).toEqual([
+      'artwork/mix.jpg',
+    ]);
   });
 
   it('bulk-assigns genres, favorites, plays and deletes', async () => {
     const { db, outcomes } = await seed();
-    const ids = outcomes.filter((o) => o.status === 'added').map((o) => (o as { trackId: number }).trackId);
+    const ids = outcomes
+      .filter((o) => o.status === 'added')
+      .map((o) => (o as { trackId: number }).trackId);
     await addGenreToTracks(db, ids.slice(0, 2), 'Classics');
     expect((await listGenres(db)).find((g) => g.name === 'Classics')?.trackCount).toBe(2);
     await setFavorite(db, [ids[0]!], true);
@@ -348,7 +463,10 @@ describe('search', () => {
   it('matches prefixes across fields, ignoring diacritics', async () => {
     const { db } = await seed();
     expect((await search(db, 'gam')).tracks.map((t) => t.title)).toEqual(['Gamma']);
-    expect((await search(db, 'band b jazz')).tracks.map((t) => t.title).sort()).toEqual(['Delta', 'Gamma']);
+    expect((await search(db, 'band b jazz')).tracks.map((t) => t.title).sort()).toEqual([
+      'Delta',
+      'Gamma',
+    ]);
     expect((await search(db, 'band')).artists).toHaveLength(2);
     expect((await search(db, 'sec')).albums.map((a) => a.title)).toEqual(['Second']);
     expect(await search(db, '  ')).toEqual({ tracks: [], albums: [], artists: [], genres: [] });
@@ -364,7 +482,13 @@ describe('smart rules', () => {
         match: 'all',
         rules: [
           { field: 'genre', op: 'is', value: 'rock' },
-          { match: 'any', rules: [{ field: 'year', op: 'lt', value: 2000 }, { field: 'title', op: 'startsWith', value: 'Del' }] },
+          {
+            match: 'any',
+            rules: [
+              { field: 'year', op: 'lt', value: 2000 },
+              { field: 'title', op: 'startsWith', value: 'Del' },
+            ],
+          },
         ],
       },
       sort: { field: 'year', dir: 'desc' },
@@ -378,17 +502,27 @@ describe('smart rules', () => {
     const { db, outcomes } = await seed();
     const id = (outcomes[1] as { trackId: number }).trackId;
     await recordPlay(db, id, true, Date.now());
-    const recent = await queryRules(db, { root: { match: 'all', rules: [{ field: 'lastPlayedAt', op: 'inLast', value: 7 }] } });
+    const recent = await queryRules(db, {
+      root: { match: 'all', rules: [{ field: 'lastPlayedAt', op: 'inLast', value: 7 }] },
+    });
     expect(recent.map((r) => r.id)).toEqual([id]);
-    const never = await queryRules(db, { root: { match: 'all', rules: [{ field: 'lastPlayedAt', op: 'never' }] } });
+    const never = await queryRules(db, {
+      root: { match: 'all', rules: [{ field: 'lastPlayedAt', op: 'never' }] },
+    });
     expect(never).toHaveLength(4);
-    const favs = await queryRules(db, { root: { match: 'all', rules: [{ field: 'favorite', op: 'isTrue' }] } });
+    const favs = await queryRules(db, {
+      root: { match: 'all', rules: [{ field: 'favorite', op: 'isTrue' }] },
+    });
     expect(favs).toEqual([]);
   });
 
   it('rejects invalid rules', async () => {
     const { db } = await seed();
-    await expect(queryRules(db, { root: { match: 'all', rules: [{ field: 'year', op: 'contains', value: 'x' }] } })).rejects.toThrow();
+    await expect(
+      queryRules(db, {
+        root: { match: 'all', rules: [{ field: 'year', op: 'contains', value: 'x' }] },
+      }),
+    ).rejects.toThrow();
   });
 });
 
@@ -398,7 +532,16 @@ describe('collections', () => {
     await setFavorite(db, [(outcomes[0] as { trackId: number }).trackId], true);
     const cols = await listCollections(db);
     const keys = cols.map((c) => c.key);
-    expect(keys).toEqual(expect.arrayContaining(['recently-added', 'favorites', 'never-played', 'decade-1990', 'decade-2000', 'genre-Rock']));
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        'recently-added',
+        'favorites',
+        'never-played',
+        'decade-1990',
+        'decade-2000',
+        'genre-Rock',
+      ]),
+    );
     expect(keys).not.toContain('most-played');
     expect(cols.find((c) => c.key === 'decade-1990')!.count).toBe(2);
     const mix = collectionFromKey('genre-Rock')!;
@@ -411,7 +554,9 @@ describe('collections', () => {
 describe('playlists', () => {
   it('manages manual and smart playlists', async () => {
     const { db, outcomes } = await seed();
-    const ids = outcomes.filter((o) => o.status === 'added').map((o) => (o as { trackId: number }).trackId);
+    const ids = outcomes
+      .filter((o) => o.status === 'added')
+      .map((o) => (o as { trackId: number }).trackId);
     const pid = await createPlaylist(db, 'Road Trip', 'manual');
     await addToPlaylist(db, pid, [ids[2]!, ids[0]!, ids[0]!]);
     let entries = await manualEntries(db, pid);
@@ -420,10 +565,19 @@ describe('playlists', () => {
     entries = await manualEntries(db, pid);
     expect(entries.map((e) => e.title)).toEqual(['Alpha', 'Alpha', 'Gamma']);
 
-    const sid = await createPlaylist(db, 'Jazz', 'smart', { root: { match: 'all', rules: [{ field: 'genre', op: 'is', value: 'Jazz' }] } });
-    expect((await playlistTracks(db, (await getPlaylist(db, sid))!)).map((t) => t.title).sort()).toEqual(['Delta', 'Gamma']);
+    const sid = await createPlaylist(db, 'Jazz', 'smart', {
+      root: { match: 'all', rules: [{ field: 'genre', op: 'is', value: 'Jazz' }] },
+    });
+    expect(
+      (await playlistTracks(db, (await getPlaylist(db, sid))!)).map((t) => t.title).sort(),
+    ).toEqual(['Delta', 'Gamma']);
     const list = await listPlaylists(db);
-    expect(list.map((p) => [p.name, p.trackCount])).toEqual(expect.arrayContaining([['Road Trip', 3], ['Jazz', 2]]));
+    expect(list.map((p) => [p.name, p.trackCount])).toEqual(
+      expect.arrayContaining([
+        ['Road Trip', 3],
+        ['Jazz', 2],
+      ]),
+    );
   });
 });
 
@@ -432,7 +586,9 @@ describe('lyrics + settings', () => {
     const { db, outcomes } = await seed();
     const c = (outcomes[2] as { trackId: number }).trackId;
     expect(await matchLyricsFile(db, 'c.lrc')).toBe(c);
-    expect(await matchLyricsFile(db, 'Band B - Delta.lrc')).toBe((outcomes[3] as { trackId: number }).trackId);
+    expect(await matchLyricsFile(db, 'Band B - Delta.lrc')).toBe(
+      (outcomes[3] as { trackId: number }).trackId,
+    );
     expect(await matchLyricsFile(db, 'nothing.lrc')).toBeNull();
     await setLyrics(db, c, 'embedded', 'plain words');
     await setLyrics(db, c, 'lrc', '[00:02.00]timed');
@@ -474,18 +630,27 @@ describe('import destinations', () => {
   it('places imported songs into an album, an artist or a playlist', async () => {
     const { db, env, outcomes } = await seed();
     const lost = outcomes[6] as { status: 'added'; trackId: number };
-    const [, second] = await listAlbums(db);
+    const [, second] = await albumsOf(db);
 
     // Album: the song joins it and is credited to the album's artist too; an album without a cover
     // adopts the song's.
-    expect(await placeImported(db, lost.trackId, { kind: 'album', albumId: second!.id, name: 'Second' })).toBe(true);
-    expect((await getTrack(db, lost.trackId))!).toMatchObject({ album: 'Second', artist: 'Mystery Artist, Band B' });
-    await placeImported(db, (outcomes[0] as { trackId: number }).trackId, { kind: 'album', albumId: second!.id, name: 'Second' });
+    expect(
+      await placeImported(db, lost.trackId, { kind: 'album', albumId: second!.id, name: 'Second' }),
+    ).toBe(true);
+    expect((await getTrack(db, lost.trackId))!).toMatchObject({
+      album: 'Second',
+      artist: 'Mystery Artist, Band B',
+    });
+    await placeImported(db, (outcomes[0] as { trackId: number }).trackId, {
+      kind: 'album',
+      albumId: second!.id,
+      name: 'Second',
+    });
     expect((await getAlbum(db, second!.id))!.artwork).toBe('artwork/0.jpg');
     // A song with no artist takes the album's.
     const gamma = (outcomes[2] as { trackId: number }).trackId;
     await updateTracks(db, [gamma], { artist: '' });
-    const [first] = await listAlbums(db);
+    const [first] = await albumsOf(db);
     await placeImported(db, gamma, { kind: 'album', albumId: first!.id, name: 'First' });
     expect((await getTrack(db, gamma))!.artist).toBe('Band A');
 
@@ -497,14 +662,19 @@ describe('import destinations', () => {
     // Playlist: a re-imported duplicate is added once.
     const pid = await createPlaylist(db, 'Mix', 'manual');
     const dup = await importOne(env, { uri: 'dup.mp3', name: 'dup.mp3' });
-    expect(dup).toMatchObject({ status: 'duplicate', trackId: (outcomes[0] as { trackId: number }).trackId });
+    expect(dup).toMatchObject({
+      status: 'duplicate',
+      trackId: (outcomes[0] as { trackId: number }).trackId,
+    });
     const dest = { kind: 'playlist' as const, playlistId: pid, name: 'Mix' };
     await placeImported(db, (dup as { trackId: number }).trackId, dest);
     await placeImported(db, (dup as { trackId: number }).trackId, dest);
     expect(await manualEntries(db, pid)).toHaveLength(1);
 
     // Gone destinations are reported.
-    expect(await placeImported(db, lost.trackId, { kind: 'album', albumId: 9999, name: 'x' })).toBe(false);
+    expect(await placeImported(db, lost.trackId, { kind: 'album', albumId: 9999, name: 'x' })).toBe(
+      false,
+    );
   });
 
   it('creates a new album or artist on the first imported song', async () => {
@@ -533,7 +703,10 @@ describe('multiple artists', () => {
     expect(splitArtists('A (ft. B, C)')).toEqual(['A', 'B', 'C']);
     expect(splitArtists('Simon & Garfunkel')).toEqual(['Simon & Garfunkel']);
     expect(splitArtists('AC/DC')).toEqual(['AC/DC']);
-    expect(splitArtists('Tyler, The Creator, Kali Uchis')).toEqual(['Tyler, The Creator', 'Kali Uchis']);
+    expect(splitArtists('Tyler, The Creator, Kali Uchis')).toEqual([
+      'Tyler, The Creator',
+      'Kali Uchis',
+    ]);
     expect(splitArtists(' a ,A,  ')).toEqual(['a']);
     expect(featuredInTitle('Waitin for You ft. Sirah (Official Video)')).toEqual(['Sirah']);
     expect(featuredInTitle('Kingdom Come (feat. Iggy Azalea)')).toEqual(['Iggy Azalea']);
@@ -542,25 +715,201 @@ describe('multiple artists', () => {
 
   it('lists each credited artist separately and keeps the credit for display', async () => {
     const db = await testDb();
-    const env = fakeEnv(db, new Map([
-      ['duet.mp3', song('Duet ft. Guest', 'Ana, Ben', 'Pair')],
-      ['solo.mp3', song('Solo', 'Ana', 'Pair', { salt: 1 })],
-    ]));
+    const env = fakeEnv(
+      db,
+      new Map([
+        ['duet.mp3', song('Duet ft. Guest', 'Ana, Ben', 'Pair')],
+        ['solo.mp3', song('Solo', 'Ana', 'Pair', { salt: 1 })],
+      ]),
+    );
     const [duet] = await Promise.all([importOne(env, { uri: 'duet.mp3', name: 'duet.mp3' })]);
     await importOne(env, { uri: 'solo.mp3', name: 'solo.mp3' });
     const id = (duet as { trackId: number }).trackId;
     expect((await getTrack(db, id))!.artist).toBe('Ana, Ben');
     const artists = await listArtists(db);
-    expect(artists.map((a) => [a.name, a.trackCount])).toEqual([['Ana', 2], ['Ben', 1], ['Guest', 1]]);
+    expect(artists.map((a) => [a.name, a.trackCount])).toEqual([
+      ['Ana', 2],
+      ['Ben', 1],
+      ['Guest', 1],
+    ]);
     const ben = artists.find((a) => a.name === 'Ben')!;
     expect((await artistTracks(db, ben.id)).map((t) => t.title)).toEqual(['Duet ft. Guest']);
     expect((await trackArtists(db, id)).map((a) => a.name)).toEqual(['Ana', 'Ben', 'Guest']);
     // Smart rules match any credited artist.
-    const rows = await queryRules(db, { root: { match: 'all', rules: [{ field: 'artist', op: 'is', value: 'ben' }] } });
+    const rows = await queryRules(db, {
+      root: { match: 'all', rules: [{ field: 'artist', op: 'is', value: 'ben' }] },
+    });
     expect(rows.map((t) => t.id)).toEqual([id]);
 
     // Editing the credit relinks, and artists left without songs disappear.
     await updateTracks(db, [id], { artist: 'Ana', title: 'Duet' });
     expect((await listArtists(db)).map((a) => a.name)).toEqual(['Ana']);
+  });
+});
+
+describe('singles', () => {
+  it('files songs without an album as singles and tells singles and EPs from albums', async () => {
+    const db = await testDb();
+    const bare = (title: string, year: string, salt: number) =>
+      cat(
+        id3v2([
+          textFrame('TIT2', title),
+          textFrame('TPE1', 'Ana'),
+          textFrame('TYER', year),
+          apicFrame(JPEG),
+        ]),
+        mp3Frames(10, 2000 + salt),
+      );
+    const files: Files = new Map([
+      ['solo.mp3', bare('Solo', '2019', 1)],
+      ['duo.mp3', bare('Duo', '2021', 2)],
+      ['ep.mp3', song('One', 'Ana', 'Night - EP', { salt: 3 })],
+      ['wave.mp3', song('Wave (feat. Bo)', 'Ana', 'Wave', { salt: 4 })],
+      ['home.mp3', song('Home', 'Ana', 'Home Album', { salt: 5 })],
+    ]);
+    const env = fakeEnv(db, files);
+    const ids: Record<string, number> = {};
+    for (const name of [...files.keys()]) {
+      const out = await importOne(env, { uri: name, name });
+      if (out.status === 'added') ids[name] = out.trackId;
+    }
+    const types = () =>
+      listAlbums(db).then((l) => Object.fromEntries(l.map((a) => [a.title, a.releaseType])));
+    expect(await types()).toEqual({
+      Solo: 'single',
+      Duo: 'single',
+      'Night - EP': 'ep',
+      Wave: 'single',
+      'Home Album': 'album',
+    });
+    // Each single has its own cover and year (they used to share one "Unknown Album").
+    expect(env.art).toHaveLength(2);
+    const solo = (await listAlbums(db)).find((a) => a.title === 'Solo')!;
+    expect(solo).toMatchObject({ year: 2019, artwork: 'artwork/0.jpg' });
+
+    // Reset to original keeps a song without an album a single.
+    await updateTracks(db, [ids['solo.mp3']!], { album: 'Greatest Hits' });
+    expect((await getTrack(db, ids['solo.mp3']!))!.album).toBe('Greatest Hits');
+    await resetTracks(db, [ids['solo.mp3']!]);
+    expect((await getTrack(db, ids['solo.mp3']!))!.album).toBe('Solo');
+    expect((await types()).Solo).toBe('single');
+
+    // The user has the last word.
+    const wave = (await listAlbums(db)).find((a) => a.title === 'Wave')!;
+    await updateAlbum(db, wave.id, { single: false });
+    expect((await types()).Wave).toBe('album');
+  });
+
+  it('splits songs filed under "Unknown Album" into singles named after them', async () => {
+    const db = await testDb();
+    let n = 0;
+    const add = async (title: string, albumId: number, year: number) =>
+      insertTrack(db, {
+        filePath: `music/${++n}.mp3`,
+        fileHash: `h${n}`,
+        originalName: `${title}.mp3`,
+        format: 'mp3',
+        size: 1,
+        duration: 200,
+        title,
+        artistId: await upsertArtist(db, 'Ana'),
+        albumId,
+        year,
+        addedAt: n,
+        originalTags: {
+          title,
+          artist: 'Ana',
+          album: UNKNOWN_ALBUM,
+          albumArtist: 'Ana',
+          genres: [],
+          trackNo: null,
+          discNo: null,
+          year,
+          composer: null,
+        },
+      });
+    const shared = await upsertAlbum(db, {
+      title: UNKNOWN_ALBUM,
+      albumArtist: 'Ana',
+      year: 2015,
+      addedAt: 0,
+    });
+    await db.run("UPDATE albums SET artwork_path = 'artwork/first.jpg' WHERE id = ?", [shared.id]);
+    const a = await add('Early', shared.id, 2015);
+    const b = await add('Late', shared.id, 2020);
+    const lone = await upsertAlbum(db, { title: UNKNOWN_ALBUM, albumArtist: 'Bo', addedAt: 0 });
+    await db.run("UPDATE albums SET artwork_path = 'artwork/bo.jpg' WHERE id = ?", [lone.id]);
+    const c = await add('Only', lone.id, 2018);
+
+    expect(await splitUnknownAlbums(db)).toBe(3);
+    expect(await splitUnknownAlbums(db)).toBe(0);
+    const albums = await listAlbums(db);
+    expect(albums.map((x) => [x.title, x.year, x.releaseType])).toEqual([
+      ['Early', 2015, 'single'],
+      ['Late', 2020, 'single'],
+      ['Only', 2018, 'single'],
+    ]);
+    expect((await getTrack(db, a))!.album).toBe('Early');
+    // A shared cover belonged to one of the songs: the others read theirs from their files.
+    expect((await getTrack(db, c))!.artwork).toBe('artwork/bo.jpg');
+    expect((await singlesMissingArtwork(db)).map((s) => s.albumId)).toEqual([
+      (await getTrack(db, a))!.albumId,
+      (await getTrack(db, b))!.albumId,
+    ]);
+  });
+});
+
+describe('remix limits', () => {
+  it('keeps one evolution per artist and one remix per album, and every custom mix', async () => {
+    const db = await testDb();
+    const artistId = await upsertArtist(db, 'Ana');
+    const album = await upsertAlbum(db, { title: 'LP', albumArtist: 'Ana', addedAt: 0 });
+    let n = 0;
+    const remix = async (kind: 'mix' | 'evolution' | 'album', at: number, artist = artistId) => {
+      const trackId = await insertTrack(db, {
+        filePath: `music/r${++n}.m4a`,
+        fileHash: `r${n}`,
+        originalName: 'r.m4a',
+        format: 'm4a',
+        size: 1,
+        duration: 200,
+        title: `Remix ${n}`,
+        artistId,
+        albumId: album.id,
+        addedAt: at,
+        originalTags: {
+          title: 'r',
+          artist: 'Ana',
+          album: 'LP',
+          albumArtist: 'Ana',
+          genres: [],
+          trackNo: null,
+          discNo: null,
+          year: null,
+          composer: null,
+        },
+      });
+      await addRemix(db, {
+        trackId,
+        kind,
+        artistId: kind === 'evolution' ? artist : null,
+        albumId: kind === 'album' ? album.id : null,
+        sources: [],
+        keepOrder: false,
+        plan: {} as never,
+        seed: 1,
+        createdAt: at,
+      });
+      return trackId;
+    };
+    const oldEvo = await remix('evolution', 1);
+    const newEvo = await remix('evolution', 2);
+    const otherArtist = await remix('evolution', 1, await upsertArtist(db, 'Bo'));
+    const oldAlbum = await remix('album', 1);
+    const newAlbum = await remix('album', 3);
+    await remix('mix', 1);
+    await remix('mix', 2);
+    expect((await replacedRemixTracks(db)).sort()).toEqual([oldEvo, oldAlbum].sort());
+    expect([newEvo, otherArtist, newAlbum]).not.toContain(oldEvo);
   });
 });

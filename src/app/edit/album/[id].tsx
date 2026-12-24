@@ -1,6 +1,6 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, StyleSheet, Switch, View } from 'react-native';
 
 import { openDb } from '@/db/client';
 import {
@@ -37,7 +37,8 @@ export default function EditAlbum() {
   const [artist, setArtist] = useState('');
   const [year, setYear] = useState('');
   const [artwork, setArtwork] = useState<string | null>(null);
-  const [initial, setInitial] = useState({ title: '', artist: '', year: '' });
+  const [single, setSingle] = useState(false);
+  const [initial, setInitial] = useState({ title: '', artist: '', year: '', single: false });
   const [songs, setSongs] = useState<TrackRow[]>([]);
   const [initialOrder, setInitialOrder] = useState('');
   const [saving, setSaving] = useState(false);
@@ -52,11 +53,13 @@ export default function EditAlbum() {
         title: a.title,
         artist: a.albumArtist ?? '',
         year: a.year ? String(a.year) : '',
+        single: a.releaseType !== 'album',
       };
       setInitial(i);
       setTitle(i.title);
       setArtist(i.artist);
       setYear(i.year);
+      setSingle(i.single);
       setArtwork(a.artwork);
       setSongs(tracks);
       setInitialOrder(tracks.map((t) => t.id).join(','));
@@ -82,13 +85,15 @@ export default function EditAlbum() {
   const orderChanged = songs.map((t) => t.id).join(',') !== initialOrder;
 
   const save = async () => {
-    const patch: { title?: string; albumArtist?: string; year?: number | null } = {};
+    const patch: { title?: string; albumArtist?: string; year?: number | null; single?: boolean } =
+      {};
     if (title !== initial.title && title.trim()) patch.title = title;
     if (artist !== initial.artist && artist.trim()) patch.albumArtist = artist;
     if (year !== initial.year) {
       const n = parseInt(year, 10);
       patch.year = Number.isFinite(n) ? n : null;
     }
+    if (single !== initial.single) patch.single = single;
     if (!Object.keys(patch).length && !orderChanged) return router.back();
     setSaving(true);
     try {
@@ -144,6 +149,22 @@ export default function EditAlbum() {
       <Field label="Title" value={title} onChangeText={setTitle} />
       <Field label="Album artist" value={artist} onChangeText={setArtist} />
       <Field label="Year" value={year} onChangeText={setYear} keyboardType="number-pad" />
+      <View style={styles.switchRow}>
+        <View style={{ flex: 1 }}>
+          <Txt variant="callout" style={{ fontWeight: '600' }}>
+            Single or EP
+          </Txt>
+          <Txt variant="subhead" tone="secondary">
+            Released on its own, not on an album. Listed under Singles & EPs.
+          </Txt>
+        </View>
+        <Switch
+          value={single}
+          onValueChange={setSingle}
+          trackColor={{ true: colors.accent }}
+          accessibilityLabel="Single or EP"
+        />
+      </View>
       <Button
         title="Find artwork online"
         kind="secondary"
@@ -240,6 +261,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: radius.full,
   },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   sectionHead: {
     flexDirection: 'row',
     alignItems: 'baseline',
