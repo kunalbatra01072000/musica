@@ -1,5 +1,5 @@
 import { openDb } from '../db/client';
-import { deleteTracks } from '../db/repos/library';
+import { deleteTracks, onRemixesReplaced } from '../db/repos/library';
 import { replacedRemixTracks } from '../db/repos/remix';
 import { deleteQuietly } from '../lib/paths';
 import { gcArtwork } from '../lib/maintenance';
@@ -8,6 +8,17 @@ import { bumpLibrary } from '../store/library';
 
 /** Remix song → the remix that replaced it, so an open page of the old one can follow. */
 export const replacedBy = new Map<number, number>();
+
+// Album remixes an edit replaced (two albums merged): their files go too, and the queue follows.
+onRemixesReplaced(({ ids, paths, by }) => {
+  if (by !== null) for (const id of ids) replacedBy.set(id, by);
+  paths.forEach(deleteQuietly);
+  void openDb()
+    .then(gcArtwork)
+    .catch(() => {});
+  bumpLibrary();
+  void refreshQueue().catch(() => {});
+});
 
 /**
  * Deletes evolution and album remixes replaced by a newer one (one per artist / album), with

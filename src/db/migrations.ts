@@ -1,5 +1,6 @@
 import { linkMissingTrackArtists } from './repos/artists';
-import { fillArtistsFromAlbum, splitUnknownAlbums } from './repos/library';
+import { fillArtistsFromAlbum, splitSharedSingles, splitUnknownAlbums } from './repos/library';
+import { getSetting, setSetting } from './repos/settings';
 import type { Db } from './types';
 
 /**
@@ -370,6 +371,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE albums ADD COLUMN pinned_at INTEGER;
   ALTER TABLE artists ADD COLUMN pinned_at INTEGER;
   `,
+  // An artist's albums (artist pages, album-artist joins).
+  `CREATE INDEX albums_artist ON albums(album_artist_id);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -389,11 +392,28 @@ export async function migrate(db: Db): Promise<number> {
     });
     version++;
   }
-  // Keeps the per-artist links complete (fills them in after upgrading to schema 6).
-  await linkMissingTrackArtists(db);
-  // Songs without an artist take their album's artist (also fixes songs imported before this).
-  await fillArtistsFromAlbum(db);
-  // Songs imported without an album become singles (also those filed under "Unknown Album").
-  await splitUnknownAlbums(db);
+  await repair(db);
   return version;
+}
+
+/** Bump when a repair below is added or changed, so every library runs them once more. */
+export const REPAIRS_VERSION = 1;
+const REPAIRS_KEY = 'repairs_version';
+
+/**
+ * One-off fixes for libraries from older versions. They run once per library (also once for a
+ * restored backup from before they existed), not on every launch.
+ */
+async function repair(db: Db): Promise<void> {
+  const done = await getSetting(db, REPAIRS_KEY, 0);
+  if (done >= REPAIRS_VERSION) return;
+  // Fills in the per-artist links (after upgrading to schema 6).
+  await linkMissingTrackArtists(db);
+  // Songs without an artist take their album's artist.
+  await fillArtistsFromAlbum(db);
+  // Songs filed under "Unknown Album" become singles.
+  await splitUnknownAlbums(db);
+  // Same-titled songs without an album that ended up sharing one single get their own again.
+  await splitSharedSingles(db);
+  await setSetting(db, REPAIRS_KEY, REPAIRS_VERSION);
 }

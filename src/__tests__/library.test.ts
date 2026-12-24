@@ -27,7 +27,9 @@ import {
   setFavorite,
   setTrackArtwork,
   singlesMissingArtwork,
+  splitSharedSingles,
   splitUnknownAlbums,
+  onRemixesReplaced,
   trackGenres,
   UNKNOWN_ALBUM,
   undoAlbumMove,
@@ -36,7 +38,7 @@ import {
   upsertAlbum,
   upsertArtist,
 } from '../db/repos/library';
-import { addRemix, replacedRemixTracks } from '../db/repos/remix';
+import { addRemix, listRemixTracks, replacedRemixTracks } from '../db/repos/remix';
 import { featuredInTitle, splitArtists, trackArtists } from '../db/repos/artists';
 import { getLyrics, matchLyricsFile, setLyrics } from '../db/repos/lyrics';
 import { refreshRemixLyrics } from '../remix/lyrics';
@@ -51,7 +53,7 @@ import {
   updatePlaylist,
 } from '../db/repos/playlists';
 import { getSetting, setSetting } from '../db/repos/settings';
-import { migrate, SCHEMA_VERSION } from '../db/migrations';
+import { migrate, REPAIRS_VERSION, SCHEMA_VERSION } from '../db/migrations';
 import { placeImported } from '../import/destination';
 import { importOne, type ImportEnv, metaFromFilename, resolveMetadata } from '../import/pipeline';
 import { moveAlbumSong } from '../lib/albumOrder';
@@ -1067,5 +1069,267 @@ describe('pins', () => {
     ]);
     await setPinned(db, 'artist', mystery.id, false);
     expect((await listArtists(db))[0]!.name).toBe('Band A');
+  });
+});
+
+describe('songs without an album', () => {
+  const bare = (title: string, artist: string, year: string, salt: number) =>
+    cat(
+      id3v2([textFrame('TIT2', title), textFrame('TPE1', artist), textFrame('TYER', year)]),
+      mp3Frames(10, 3000 + salt),
+    );
+  const importAll = async (db: Awaited<ReturnType<typeof testDb>>, files: Files) => {
+    const env = fakeEnv(db, files);
+    const out: Record<string, number> = {};
+    for (const name of [...files.keys()]) {
+      const r = await importOne(env, { uri: name, name });
+      if (r.status === 'added') out[name] = r.trackId;
+    }
+    return { out, env };
+  };
+
+  it('gives same-titled songs their own single each (exact copies stay deduplicated)', async () => {
+    const db = await testDb();
+    const files: Files = new Map([
+      ['solo.mp3', bare('Solo', 'Ana', '2021', 1)],
+      ['solo-live.mp3', bare('Solo', 'Ana', '2022', 2)],
+    ]);
+    const { out, env } = await importAll(db, files);
+    const a = (await getTrack(db, out['solo.mp3']!))!;
+    const b = (await getTrack(db, out['solo-live.mp3']!))!;
+    expect(a.albumId).not.toBe(b.albumId);
+    expect(
+      (await listAlbums(db)).map((x) => [x.title, x.year, x.trackCount, x.releaseType]),
+    ).toEqual([
+      ['Solo', 2021, 1, 'single'],
+      ['Solo', 2022, 1, 'single'],
+    ]);
+    files.set('copy.mp3', bare('Solo', 'Ana', '2021', 1));
+    expect((await importOne(env, { uri: 'copy.mp3', name: 'copy.mp3' })).status).toBe('duplicate');
+  });
+
+  it("follows the song's title, artist and year unless the release was renamed", async () => {
+    const db = await testDb();
+    const { out } = await importAll(
+      db,
+      new Map([
+        ['solo.mp3', bare('Solo', 'Ana', '2021', 1)],
+        ['album.mp3', song('Solo', 'Ana', 'Solo', { salt: 9 })],
+      ]),
+    );
+    const id = out['solo.mp3']!;
+    const albumId = (await getTrack(db, id))!.albumId!;
+    await updateTracks(db, [id], { title: 'Renamed Solo', artist: 'Bo', year: 2025 });
+    expect(await getAlbum(db, albumId)).toMatchObject({
+      title: 'Renamed Solo',
+      albumArtist: 'Bo',
+      year: 2025,
+      releaseType: 'single',
+    });
+    expect((await listArtists(db)).map((a) => a.name)).toEqual(['Ana', 'Bo']);
+
+    // A release title of its own stays; the year still follows.
+    await updateAlbum(db, albumId, { title: 'Bo Sessions' });
+    await updateTracks(db, [id], { title: 'Again', year: 2026 });
+    expect(await getAlbum(db, albumId)).toMatchObject({ title: 'Bo Sessions', year: 2026 });
+
+    // Reset to original: the same single, named after the song again.
+    await resetTracks(db, [id]);
+    expect(await getAlbum(db, albumId)).toMatchObject({
+      title: 'Solo',
+      albumArtist: 'Ana',
+      year: 2021,
+      releaseType: 'single',
+    });
+    // Editing only the year of the single doesn't merge it into the album also called Solo.
+    expect(await updateAlbum(db, albumId, { year: 2020 })).toBe(albumId);
+    expect((await listAlbums(db)).filter((a) => a.title === 'Solo')).toHaveLength(2);
+  });
+
+  it('splits singles that same-titled songs ended up sharing', async () => {
+    const db = await testDb();
+    const shared = await upsertAlbum(db, {
+      title: 'Solo',
+      albumArtist: 'Ana',
+      year: 2022,
+      addedAt: 0,
+      single: true,
+    });
+    const mixed = await upsertAlbum(db, {
+      title: 'Wave',
+      albumArtist: 'Ana',
+      addedAt: 0,
+      single: true,
+    });
+    let n = 0;
+    const add = async (title: string, albumId: number, year: number, album = '') =>
+      insertTrack(db, {
+        filePath: `music/${++n}.mp3`,
+        fileHash: `s${n}`,
+        originalName: 'x.mp3',
+        format: 'mp3',
+        size: 1,
+        duration: 200,
+        title,
+        artistId: await upsertArtist(db, 'Ana'),
+        albumId,
+        year,
+        addedAt: n,
+        originalTags: {
+          title,
+          artist: 'Ana',
+          album,
+          albumArtist: 'Ana',
+          genres: [],
+          trackNo: null,
+          discNo: null,
+          year,
+          composer: null,
+        },
+      });
+    const first = await add('Solo', shared.id, 2021);
+    const second = await add('Solo', shared.id, 2022);
+    // Put together on purpose (another title): left alone.
+    await add('Wave', mixed.id, 2020);
+    await add('Wave (Remix)', mixed.id, 2020);
+
+    expect(await splitSharedSingles(db)).toBe(1);
+    expect(await splitSharedSingles(db)).toBe(0);
+    expect((await getTrack(db, first))!.albumId).toBe(shared.id);
+    expect((await getAlbum(db, shared.id))!.year).toBe(2021);
+    const own = (await getTrack(db, second))!;
+    expect(own.albumId).not.toBe(shared.id);
+    expect(await getAlbum(db, own.albumId!)).toMatchObject({
+      title: 'Solo',
+      year: 2022,
+      releaseType: 'single',
+    });
+    expect((await singlesMissingArtwork(db)).map((s) => s.albumId)).toContain(own.albumId);
+  });
+});
+
+describe('album merges', () => {
+  it('keep one album remix (and every custom mix), deleting the replaced one', async () => {
+    const db = await testDb();
+    const artistId = await upsertArtist(db, 'Ana');
+    const lp = await upsertAlbum(db, { title: 'LP', albumArtist: 'Ana', addedAt: 0 });
+    const lp2 = await upsertAlbum(db, { title: 'LP 2', albumArtist: 'Ana', addedAt: 0 });
+    const remixes = await upsertAlbum(db, { title: 'Remixes', albumArtist: 'Ana', addedAt: 0 });
+    let n = 0;
+    const track = (title: string, albumId: number) =>
+      insertTrack(db, {
+        filePath: `music/m${++n}.mp3`,
+        fileHash: `m${n}`,
+        originalName: 'm.mp3',
+        format: 'mp3',
+        size: 1,
+        duration: 200,
+        title,
+        artistId,
+        albumId,
+        addedAt: n,
+        originalTags: {
+          title,
+          artist: 'Ana',
+          album: 'LP',
+          albumArtist: 'Ana',
+          genres: [],
+          trackNo: null,
+          discNo: null,
+          year: null,
+          composer: null,
+        },
+      });
+    const a = await track('A', lp.id);
+    const b = await track('B', lp2.id);
+    const remix = async (
+      kind: 'album' | 'mix',
+      albumId: number | null,
+      title: string,
+      at: number,
+    ) => {
+      const trackId = await track(title, remixes.id);
+      await addRemix(db, {
+        trackId,
+        kind,
+        artistId: null,
+        albumId,
+        sources: [a, b],
+        keepOrder: true,
+        plan: { clips: [], chapters: [] } as never,
+        seed: 1,
+        createdAt: at,
+      });
+      return trackId;
+    };
+    const older = await remix('album', lp.id, 'LP: Album Remix', 1);
+    const newer = await remix('album', lp2.id, 'LP 2: Album Remix', 2);
+    const mix = await remix('mix', null, 'My Mix', 0);
+    const seen: { ids: number[]; paths: string[]; by: number | null }[] = [];
+    const off = onRemixesReplaced((e) => seen.push(e));
+    try {
+      // Renaming LP to LP 2 merges them (db.tx in the test db throws if it nests).
+      expect(await updateAlbum(db, lp.id, { title: 'LP 2' })).toBe(lp2.id);
+    } finally {
+      off();
+    }
+    expect((await listRemixTracks(db)).map((t) => t.id).sort()).toEqual([mix, newer].sort());
+    expect(await replacedRemixTracks(db)).toEqual([]);
+    expect(await getTrack(db, older)).toBeNull();
+    expect(seen).toEqual([{ ids: [older], paths: ['music/m3.mp3'], by: newer }]);
+    expect((await getTrack(db, newer))!.title).toBe('LP 2: Album Remix');
+  });
+});
+
+describe('search names', () => {
+  it('finds albums, artists and genres regardless of accents', async () => {
+    const db = await testDb();
+    const env = fakeEnv(
+      db,
+      new Map([['f.mp3', song('Formation', 'Beyoncé', 'Lemonade', { genre: 'Música Latina' })]]),
+    );
+    await importOne(env, { uri: 'f.mp3', name: 'f.mp3' });
+    const r = await search(db, 'beyonce');
+    expect(r.artists.map((x) => x.name)).toEqual(['Beyoncé']);
+    expect(r.albums.map((x) => x.title)).toEqual(['Lemonade']);
+    expect((await search(db, 'MUSICA')).genres.map((g) => g.name)).toEqual(['Música Latina']);
+    expect((await search(db, 'lemonade')).albums).toHaveLength(1);
+  });
+});
+
+describe('launch repairs', () => {
+  it('run once per library', async () => {
+    const db = await testDb();
+    expect(await getSetting(db, 'repairs_version', 0)).toBe(REPAIRS_VERSION);
+    const unknown = await upsertAlbum(db, { title: UNKNOWN_ALBUM, albumArtist: 'Ana', addedAt: 0 });
+    const id = await insertTrack(db, {
+      filePath: 'music/u.mp3',
+      fileHash: 'u',
+      originalName: 'u.mp3',
+      format: 'mp3',
+      size: 1,
+      duration: 200,
+      title: 'Lost',
+      artistId: await upsertArtist(db, 'Ana'),
+      albumId: unknown.id,
+      addedAt: 0,
+      originalTags: {
+        title: 'Lost',
+        artist: 'Ana',
+        album: UNKNOWN_ALBUM,
+        albumArtist: 'Ana',
+        genres: [],
+        trackNo: null,
+        discNo: null,
+        year: null,
+        composer: null,
+      },
+    });
+    await migrate(db);
+    expect((await getTrack(db, id))!.album).toBe(UNKNOWN_ALBUM);
+    await setSetting(db, 'repairs_version', 0);
+    await migrate(db);
+    expect((await getTrack(db, id))!.album).toBe('Lost');
+    expect(await getSetting(db, 'repairs_version', 0)).toBe(REPAIRS_VERSION);
   });
 });

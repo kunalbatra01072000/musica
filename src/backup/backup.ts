@@ -6,7 +6,7 @@ import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 
 import { closeDb, dbFilePath, openDb } from '../db/client';
 import { SCHEMA_VERSION } from '../db/migrations';
-import { cleanupOrphans, countTracks } from '../db/repos/library';
+import { cleanupOrphans, countTracks, deleteTrackRows } from '../db/repos/library';
 import { useImport } from '../import/queue';
 import { openSource } from '../lib/device';
 import { decodeUtf8, encodeUtf8 } from '../lib/text';
@@ -298,7 +298,7 @@ export async function restoreBackup(zipUri: string, onProgress?: Progress): Prom
       .map((r) => r.id);
     if (missingIds.length) {
       await db.tx(async () => {
-        for (const id of missingIds) await db.run('DELETE FROM tracks WHERE id = ?', [id]);
+        await deleteTrackRows(db, missingIds);
         await cleanupOrphans(db);
       });
     }

@@ -108,14 +108,15 @@ export async function importOne(env: ImportEnv, item: ImportItem): Promise<Impor
 
     const { trackId, albumId, needsArtwork } = await env.db.tx(async () => {
       const artistId = await upsertArtist(env.db, meta.artist);
-      // A song without an album is a single: its own release, named after it.
+      // A song without an album is a single: its own release, named after it (never shared with
+      // another song of the same title).
       const single = isNoAlbum(tags.album);
       const album = await upsertAlbum(env.db, {
         title: single ? meta.title : meta.album,
         albumArtist: meta.albumArtist,
         year: meta.year ?? undefined,
         addedAt: now,
-        single,
+        own: single,
       });
       const id = await insertTrack(env.db, {
         filePath: committed!,
