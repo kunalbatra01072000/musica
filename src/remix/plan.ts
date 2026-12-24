@@ -2,15 +2,13 @@ import type { Rhythm, Segment } from './analyze';
 
 /**
  * Turns analysed songs into a remix plan: running order, which part of each song plays, tempo
- * rides and key shifts so neighbours lock together, and DJ transitions (bass-swap blends, filter
+ * rides so neighbours lock together (keys are never moved: it changes how singers sound), and DJ transitions (bass-swap blends, filter
  * sweeps, echo-outs, mashup bridges with separated parts, risers). Pure and deterministic for a
  * seed; the native renderer (MusicaStudio.renderMix) plays the plan.
  */
 export const PLAN_VERSION = 1;
 /** Most a song is sped up / slowed down for a beat-matched transition (each side). */
 export const MAX_STRETCH = 0.08;
-/** Most a song's key is moved to fit its neighbour (semitones). */
-export const MAX_SHIFT = 2;
 
 export interface RemixSong {
   id: number;
@@ -60,7 +58,6 @@ export interface Clip {
   at: number;
   /** Playback speed by source position: [source s, rate], linear in between. */
   rate: [number, number][];
-  semitones: number;
   /** Loudness match (linear). */
   gain: number;
   vol: Lane;
@@ -307,18 +304,10 @@ function prepare(songs: RemixSong[]): Prep[] {
 
 // ---------- Ordering ----------
 
-function keyFit(a: Prep, b: Prep, shiftA = 0): { shift: number; dist: number } {
-  if (a.keyConf < 0.15 || b.keyConf < 0.15) return { shift: 0, dist: 1 };
-  const plain = keyDistance((a.key + shiftA + 12) % 12, a.minor, b.key, b.minor);
-  // Moving a key changes how the singer sounds: only when they clash and the key is a sure read.
-  if (plain <= 1 || b.keyConf < 0.3) return { shift: 0, dist: plain };
-  let best = { shift: 0, dist: plain, cost: plain };
-  for (let s = -MAX_SHIFT; s <= MAX_SHIFT; s++) {
-    const dist = keyDistance((a.key + shiftA + 12) % 12, a.minor, (b.key + s + 12) % 12, b.minor);
-    const cost = dist + 0.6 * Math.abs(s);
-    if (cost < best.cost) best = { shift: s, dist, cost };
-  }
-  return { shift: best.shift, dist: best.dist };
+/** How far apart two songs' keys are (1 when unsure). Clashing keys get gentler transitions. */
+function keyFit(a: Prep, b: Prep): number {
+  if (a.keyConf < 0.15 || b.keyConf < 0.15) return 1;
+  return keyDistance(a.key, a.minor, b.key, b.minor);
 }
 
 function similarity(a: Prep, b: Prep): number | null {
@@ -340,7 +329,7 @@ function pairCost(a: Prep, b: Prep): number {
   const { gap } = tempoMatch(a.bpm, b.bpm);
   const tempo =
     a.grid && b.grid ? (beatMatchable(gap) ? gap / Math.log(1 + 2 * MAX_STRETCH) : 2 + gap) : 1;
-  const key = keyFit(a, b).dist * 0.35;
+  const key = keyFit(a, b) * 0.35;
   const energy = Math.abs(a.intensity - b.intensity) * 0.5;
   const sim = similarity(a, b);
   return tempo + key + energy + (sim === null ? 0.3 : (1 - sim) * 0.6);
@@ -575,7 +564,6 @@ function chooseWindow(
 interface Placed {
   p: Prep;
   w: Window;
-  shift: number;
   /** Rate breakpoints by source time. */
   rate: [number, number][];
   /** Timeline time of source position `barStart(w.in)`. */
@@ -601,7 +589,6 @@ function emptyClip(pl: Placed, part: Part, from: number, to: number): Clip {
     to: r3(to),
     at: r3(timeAt(pl, from)),
     rate: pl.rate,
-    semitones: pl.shift,
     gain: r3(pl.p.gain),
     vol: [],
     hp: [],
@@ -647,17 +634,13 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
   const seq = order.map((i) => preps[i]!);
   const n = seq.length;
 
-  // Keys and transitions along the order.
-  const shifts: number[] = [0];
+  // Transitions along the order.
   const transitions: Transition[] = [];
   const kinds: TransitionKind[] = [];
   for (let i = 1; i < n; i++) {
     const a = seq[i - 1]!;
     const b = seq[i]!;
-    const fit = keyFit(a, b, shifts[i - 1]!);
-    const t = chooseTransition(a, b, fit.dist, kinds, random, Math.min(1, scale));
-    // Only shift keys where the songs actually overlap.
-    shifts.push(t.barsA > 0 && t.kind !== 'fade' ? fit.shift : 0);
+    const t = chooseTransition(a, b, keyFit(a, b), kinds, random, Math.min(1, scale));
     transitions.push(t);
     kinds.push(t.kind);
   }
@@ -676,7 +659,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     );
     const rIn = tin && tin.barsB > 0 ? tin.rateB : 1;
     const rOut = tout && tout.barsA > 0 ? tout.rateA : 1;
-    return { p, w, shift: shifts[i]!, rate: rateCurve(p, w, rIn, rOut), anchor: 0 };
+    return { p, w, rate: rateCurve(p, w, rIn, rOut), anchor: 0 };
   });
 
   // Timeline anchors.

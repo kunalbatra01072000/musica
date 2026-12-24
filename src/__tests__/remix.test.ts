@@ -12,7 +12,6 @@ import {
 import {
   camelot,
   keyDistance,
-  MAX_SHIFT,
   MAX_STRETCH,
   planRemix,
   playTime,
@@ -202,13 +201,13 @@ describe('remix planning', () => {
 
   const songs = [song(1, 124, 0), song(2, 120, 7), song(3, 128, 9, true), song(4, 122, 2)];
 
-  it('is deterministic for a seed and keeps stretches and key moves small', () => {
+  it('is deterministic for a seed and keeps stretches small and keys as they are', () => {
     const a = planRemix(songs, { seed: 7, keepOrder: false, kind: 'mix' });
     expect(planRemix(songs, { seed: 7, keepOrder: false, kind: 'mix' })).toEqual(a);
     expect(a.order).toHaveLength(4);
     for (const c of a.clips) {
       for (const [, r] of c.rate) expect(Math.abs(r - 1)).toBeLessThanOrEqual(MAX_STRETCH + 1e-3);
-      expect(Math.abs(c.semitones)).toBeLessThanOrEqual(MAX_SHIFT);
+      expect(c).not.toHaveProperty('semitones');
     }
     const at = a.chapters.map((c) => c.at);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
