@@ -31,7 +31,7 @@ jest.mock('../db/client', () => ({
 }));
 
 // eslint-disable-next-line import/first
-import { pause, playCurrentFrom, playTracks } from '../player/engine';
+import { clearQueue, pause, playCurrentFrom, playTracks } from '../player/engine';
 // eslint-disable-next-line import/first
 import { usePlayer } from '../player/store';
 
@@ -58,5 +58,35 @@ describe('playCurrentFrom (remix page Play)', () => {
     expect(mockNative.add).toHaveBeenCalled();
     expect(mockNative.playing).toBe(true);
     expect(usePlayer.getState().position).toBe(47);
+  });
+});
+
+describe('lock screen session (Android Media3 crash)', () => {
+  const songs = [1, 2, 3].map((id) => ({ ...remix, id, title: `Song ${id}` }) as TrackRow);
+
+  it('switches controls on once and then only updates the metadata when the queue is replaced', async () => {
+    await playTracks([remix], 0);
+    jest.clearAllMocks();
+    // A restored one-item queue replaced by the third song of a list.
+    await playTracks(songs, 2);
+    expect(mockNative.setActiveForLockScreen).not.toHaveBeenCalled();
+    expect(mockNative.updateLockScreenMetadata).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Song 3' }),
+    );
+  });
+
+  it('switches them on again after the queue was cleared, or for long-form options', async () => {
+    await playTracks([remix], 0);
+    clearQueue();
+    jest.clearAllMocks();
+    await playTracks(songs, 0);
+    expect(mockNative.setActiveForLockScreen).toHaveBeenCalledTimes(1);
+    jest.clearAllMocks();
+    await playTracks([{ ...remix, id: 9, longForm: 1 } as TrackRow], 0);
+    expect(mockNative.setActiveForLockScreen).toHaveBeenCalledWith(
+      true,
+      expect.anything(),
+      expect.objectContaining({ showSeekForward: true }),
+    );
   });
 });

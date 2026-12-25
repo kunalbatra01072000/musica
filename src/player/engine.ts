@@ -67,6 +67,13 @@ let restored = false;
 let tracked: TrackRow | null = null;
 /** Whether the lock screen currently shows ±seek buttons (long-form). */
 let lockLongForm = false;
+/**
+ * Lock screen controls are on. On Android every setActiveForLockScreen makes expo-audio release its
+ * Media3 session and build a new one (asynchronously, on the main thread); doing that while the
+ * native list is being replaced crashed Media3 ("Invalid PlayerInfo update"). So it's called only
+ * to switch the controls on or change their options; otherwise only the metadata is updated.
+ */
+let lockActive = false;
 const chapterCache = new Map<number, Chapter[]>();
 let prefsLoaded: Promise<void> | null = null;
 
@@ -105,8 +112,12 @@ function lockMeta(t: TrackRow) {
  */
 function lockScreen(p: AudioPlaylist, t: TrackRow, activate: boolean) {
   const meta = lockMeta(t);
-  const show = (m: typeof meta) =>
-    activate ? p.setActiveForLockScreen(true, m, lockOptions(lockLongForm)) : p.updateLockScreenMetadata(m);
+  const show = (m: typeof meta) => {
+    if (activate) {
+      p.setActiveForLockScreen(true, m, lockOptions(lockLongForm));
+      lockActive = true;
+    } else p.updateLockScreenMetadata(m);
+  };
   try {
     show(meta);
   } catch {
@@ -203,6 +214,7 @@ async function rebuildImpl(index: number, opts: { play: boolean; position?: numb
   if (!queue.length) {
     p.clear();
     p.clearLockScreenControls();
+    lockActive = false;
     winStart = winLen = 0;
     return;
   }
@@ -220,8 +232,9 @@ async function rebuildImpl(index: number, opts: { play: boolean; position?: numb
   set({ index: idx, position, duration: t.duration });
   startTracking(t, position);
   if (position) await p.seekTo(position);
+  const activate = !lockActive || !!t.longForm !== lockLongForm;
   lockLongForm = !!t.longForm;
-  lockScreen(p, t, true);
+  lockScreen(p, t, activate);
   onTrackStart(t);
   if (resumed) toast(`Resuming at ${clock(resumed)}`, 'play-circle');
   if (opts.play) p.play();
@@ -782,6 +795,7 @@ export function clearQueue(): void {
   playlist?.pause();
   playlist?.clear();
   playlist?.clearLockScreenControls();
+  lockActive = false;
   winStart = winLen = 0;
   finishTracking();
   set({
