@@ -73,6 +73,21 @@ export interface MissingEra extends Era {
 }
 
 /**
+ * A saved evolution's songs as eras, oldest first, one per era: songs whose years were edited
+ * since it was made can land in the same era (or out of order), so it's re-grouped by the
+ * current years, keeping the most played of an era's songs.
+ */
+export function keptEras(songs: EraSong[], picked: number[]): Era[] {
+  const ids = new Set(picked);
+  return eraGroups(songs).flatMap((g) => {
+    const mine = g.songs
+      .filter((s) => ids.has(s.id))
+      .sort((a, b) => b.playCount + b.favorite * 5 - (a.playCount + a.favorite * 5) || a.id - b.id);
+    return mine.length ? [{ song: mine[0]!, caption: g.era.caption }] : [];
+  });
+}
+
+/**
  * Eras with none of their songs in `picked`: ones left out (more eras than fit, or removed), and
  * ones added to the library since the evolution was made (`since`, epoch ms).
  */
@@ -86,10 +101,22 @@ export function missingEras(songs: EraSong[], picked: number[], since?: number):
     }));
 }
 
+/** An era's year: the one its caption starts with ("2012 · Red"), else its song's. */
+const eraYear = (e: Era) => Number(/^\d{4}/.exec(e.caption)?.[0] ?? e.song.year);
+
+/**
+ * Eras oldest first (stable, so same-year eras keep their order). An evolution's saved order can
+ * go stale when its songs' years are edited later.
+ */
+export const sortEras = (eras: Era[]): Era[] =>
+  eras
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => eraYear(a.e) - eraYear(b.e) || a.i - b.i)
+    .map(({ e }) => e);
+
 /** Adds an era to an evolution's songs, keeping them oldest first. */
 export function insertEra(eras: Era[], era: Era): Era[] {
-  const year = (e: Era) => Number(/^\d{4}/.exec(e.caption)?.[0] ?? e.song.year);
-  const at = eras.findIndex((e) => year(e) > year(era));
+  const at = eras.findIndex((e) => eraYear(e) > eraYear(era));
   const next = [...eras];
   next.splice(at < 0 ? eras.length : at, 0, { song: era.song, caption: era.caption });
   return next;

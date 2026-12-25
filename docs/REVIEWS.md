@@ -8,6 +8,12 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v13 from `474005e` (run 51851486515, build 14) with Rounds 8–14 (voice assistant Phases 1–3, AirPlay, genre and mood pills, Retest fixes): `musica-v13-ios-release.ipa`; Android `musica-v13-android-release.apk` (arm64), both in the project session's `files\builds` folder.
 
+## 2026-12-26 · Round 15 (iPhone build 14 feedback)
+
+| #     | Review                                                                                                                       | Status | What changed |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------- | ------ | ------------ |
+| R15.1 | Katy Perry's evolution, Change songs: years scrambled (2008, 2019, 2024, 2024, 2024, 2013, 2017), three entries from 2024 | 🔧     | Cause (screenshot and a copy of the iPhone's library): the evolution was made when Firework, The One That Got Away and Part Of Me were dated 2010–2012; they are now 2024 (their files' tags). Change songs kept the evolution's saved order and its songs one by one, and only placed new eras by year. It now re-groups the saved songs by their current years: oldest first, one song per era (the most played of the evolution's songs in it; the others stay available to swap in), then adds new eras. A swap that changes a song's year re-sorts the list too. On the iPhone's library it now reads 2008 · one of the boys, 2013 · prism, 2017 · Witness, 2019 · smile (new), 2024. |
+
 ## 2026-12-26 · Round 14 (voice assistant, Phase 3: conversation)
 
 | #     | Review | Status | What changed |

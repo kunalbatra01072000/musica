@@ -13,12 +13,7 @@ import {
   listTracks,
   type TrackRow,
 } from '@/db/repos/library';
-import {
-  artistSongsByYear,
-  type EraSong,
-  remixTrackIds,
-  undatedArtistSongs,
-} from '@/db/repos/remix';
+import { artistSongsByYear, remixTrackIds, undatedArtistSongs } from '@/db/repos/remix';
 import { preparedTrackIds } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
 import { findReleaseYears } from '@/online/findYears';
@@ -26,12 +21,13 @@ import {
   albumRemixSongs,
   type Era,
   eraAlternatives,
-  eraCaption,
   insertEra,
+  keptEras,
   MAX_ERAS,
   MAX_SONGS,
   missingEras,
   pickEras,
+  sortEras,
   swapCaption,
 } from '@/remix/select';
 import { type RemixRequest, useRemixJob } from '@/remix/job';
@@ -469,14 +465,8 @@ function Evolution({
       .map(Number)
       .filter((n) => n > 0);
     if (!ids.length) return { eras: data.eras, fresh: none };
-    const byId = new Map(data.songs.map((x) => [x.id, x]));
-    const kept = ids
-      .map((id) => byId.get(id))
-      .filter((x): x is EraSong => !!x)
-      .map(
-        (song) =>
-          data.eras.find((e) => e.song.id === song.id) ?? { song, caption: eraCaption(song) },
-      );
+    // Re-grouped by the songs' current years, which may have been edited since it was made.
+    const kept = keptEras(data.songs, ids);
     if (kept.length < 2) return { eras: data.eras, fresh: none };
     let eras = kept;
     const fresh = new Set<number>();
@@ -537,7 +527,9 @@ function Evolution({
           label: `${o.title}${o.album && o.albumId !== era.song.albumId ? ` · ${o.album}` : ''}`,
           icon: 'swap-horizontal-outline' as const,
           onPress: () =>
-            setPicks(eras.map((e, k) => (k === i ? { song: o, caption: swapCaption(o, era) } : e))),
+            setPicks(
+              sortEras(eras.map((e, k) => (k === i ? { song: o, caption: swapCaption(o, era) } : e))),
+            ),
         })),
         {
           label: 'Remove from the evolution',

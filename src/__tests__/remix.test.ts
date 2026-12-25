@@ -28,7 +28,9 @@ import {
   insertEra,
   MAX_SONGS,
   missingEras,
+  keptEras,
   pickEras,
+  sortEras,
   swapCaption,
 } from '../remix/select';
 import { defaultStop, lengthStops } from '../remix/length';
@@ -491,6 +493,32 @@ describe('remix song choice', () => {
       '2012 · Red',
       '2014 · 1989',
     ]);
+  });
+
+  it('re-groups a saved evolution by its songs’ current years: in order, one song per era', () => {
+    // Katy Perry's evolution on the iPhone: made when Firework, The One That Got Away and Part Of
+    // Me were dated 2010–2012; their files' tags (2024) later replaced that, so the saved order
+    // read 2008, 2024, 2024, 2024, 2013, 2017. "teenage dreams" spans 2010–2024, so it goes by year.
+    const songs = [
+      era(182, 2008, 'one of the boys'),
+      era(254, 2010, 'teenage dreams'),
+      era(261, 2024, 'teenage dreams', 3),
+      era(253, 2024, 'teenage dreams', 7),
+      era(264, 2024, 'teenage dreams', 1),
+      era(283, 2013, 'prism'),
+      era(90, 2017, 'Witness'),
+      era(366, 2020, 'smiles'),
+      era(368, 2019, 'smiles'),
+    ];
+    const kept = keptEras(songs, [182, 261, 253, 264, 283, 90]);
+    expect(kept.map((e) => [e.song.id, e.caption])).toEqual([
+      [182, '2008 · one of the boys'],
+      [283, '2013 · prism'],
+      [90, '2017 · Witness'],
+      [253, '2024'],
+    ]);
+    const swapped = sortEras(kept.map((e, i) => (i === 0 ? { ...e, caption: '2025' } : e)));
+    expect(swapped.map((e) => e.caption.slice(0, 4))).toEqual(['2013', '2017', '2024', '2025']);
   });
 
   it('mixes an album’s full songs in album order', () => {
