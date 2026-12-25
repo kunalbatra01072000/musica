@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getTrack, getTracksByIds, type TrackRow } from '@/db/repos/library';
 import { artistSongsByYear, getRemixByTrack } from '@/db/repos/remix';
 import { useQuery } from '@/hooks/useQuery';
-import { playTracks, seek } from '@/player/engine';
+import { playCurrentFrom, playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import { useRemixJob } from '@/remix/job';
 import { missingEras } from '@/remix/select';
@@ -92,7 +92,7 @@ export default function RemixScreen() {
 
   const playAt = (at: number) => {
     if (!track) return;
-    if (isCurrent) void seek(at);
+    if (isCurrent) void playCurrentFrom(at);
     else void playTracks([track], 0, { context: 'Remix', position: at });
   };
   const remixAgain = () => {

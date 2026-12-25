@@ -538,6 +538,23 @@ export async function togglePlay(): Promise<void> {
   }
 }
 
+/**
+ * Plays the current song from `at` seconds, whether it was paused, finished or only restored
+ * (no native list yet after a relaunch). Seeking alone doesn't resume.
+ */
+export async function playCurrentFrom(at: number): Promise<void> {
+  if (restoring) await restoring;
+  const p = await ensurePlaylist();
+  const s = get();
+  if (!s.queue.length) return;
+  if (!inSync() || p.trackCount === 0) {
+    await rebuild(s.index, { play: true, position: at });
+    return;
+  }
+  await seek(at);
+  if (!p.playing) p.play();
+}
+
 export async function pause(): Promise<void> {
   cancelFade();
   playlist?.pause();
@@ -858,10 +875,11 @@ async function persist() {
       .catch(() => undefined);
 }
 
-// Save progress periodically while playing.
-setInterval(() => {
+// Save progress periodically while playing. (unref: Node, i.e. tests, needn't wait for it.)
+const saveTicker: { unref?: () => void } = setInterval(() => {
   if (get().playing) persistSoon();
 }, 15_000);
+saveTicker.unref?.();
 
 /** Restores the last queue (paused) once per JS runtime (app start, or Android Auto boot). */
 export function restoreQueue(): Promise<void> {

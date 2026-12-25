@@ -42,6 +42,7 @@ From the Round 8 emulator audit ("Audit A…", repository probes; nothing was de
 | Review F1 | Genre and mood detection kept running during Studio, transcription and remix rendering | 🔧 | It waits while Studio prepares a song or you sing, a song is transcribed, or a remix is made. |
 | Review C1 | The React Compiler was off, so no component was memoised | 🧪 | Turned on (`experiments.reactCompiler`); its health check compiles all 131 components. Smoke-tested on the emulator (release build): Home, player, synced lyrics, Search, Library. |
 | Retest | Android: tapping a song without a cover (new imports, mostly) selected it but did not play | 🧪 | Found while retesting v10 on the emulator (it dates from the lock screen fallback cover, Round 1). The fallback cover was a bundled resource name that Android rejects as a URL, which stopped playback before it started. The fallback is only used when it is a URL, and a rejected cover no longer stops playback. Checked on the emulator: such songs play and move on to the next one. |
+| iPhone v10 | Play on an evolution's page did nothing (during and after making the remix) | 🔧 | When the remix was already the current song but paused (as after making it, or after a relaunch), Play and the tracklist only moved the position without resuming, and after a relaunch not even that. They now resume from that point, loading the song first if needed. Not related to Round 9 or the Android cover fix. |
 
 ## 2026-12-25 · Round 8 (singles, remix rules, edits that follow through, pins)
 
