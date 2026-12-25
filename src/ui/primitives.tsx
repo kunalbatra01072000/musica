@@ -105,6 +105,8 @@ export const haptic = {
   impact: () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}),
   success: () =>
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}),
+  warning: () =>
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {}),
 };
 
 export function PressableScale({

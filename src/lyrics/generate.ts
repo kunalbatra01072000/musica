@@ -106,7 +106,7 @@ interface WhisperModule {
   initWhisper(options: { filePath: string }): Promise<WhisperContext>;
   toggleNativeLog(enabled: boolean): Promise<void>;
 }
-let ctx: { kind: ModelKind; context: WhisperContext } | null = null;
+let ctx: { kind: ModelKind | 'voice'; context: WhisperContext } | null = null;
 let nativeLogRouted = false;
 let current: { stop: () => Promise<void> } | null = null;
 /** Jobs numbered up to here were stopped; checked between steps, as Whisper may not have started. */
@@ -399,6 +399,91 @@ export function transcribeWords(audioUri: string, onProgress?: (f: number) => vo
         .filter(([, , w]) => /[\p{L}\p{N}]/u.test(w) && !/^[[(*{]/.test(w));
     } finally {
       running = null;
+    }
+  });
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+// ---------- Voice commands ----------
+
+/**
+ * The voice assistant's own small model (multilingual, quantized), used only on phones without
+ * on-device speech recognition. The lyrics models work too, just slower.
+ */
+export const VOICE_MODEL = {
+  file: 'ggml-base-q5_1.bin',
+  url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin',
+  mb: 57,
+};
+const voiceFile = () => new File(modelsDir(), VOICE_MODEL.file);
+
+/** A model voice commands can use: the voice model, else a lyrics model. */
+export const voiceModelReady = () => voiceFile().exists || installedModel() !== null;
+
+export async function downloadVoiceModel(onProgress?: (f: number) => void): Promise<void> {
+  const dir = modelsDir();
+  dir.create({ idempotent: true, intermediates: true });
+  const part = new File(dir, `${VOICE_MODEL.file}.part`);
+  if (part.exists) part.delete();
+  await File.downloadFileAsync(VOICE_MODEL.url, part, {
+    idempotent: true,
+    onProgress: (p) => {
+      if (p.totalBytes > 0) onProgress?.(p.bytesWritten / p.totalBytes);
+    },
+  });
+  const dest = voiceFile();
+  if (dest.exists) dest.delete();
+  part.moveSync(dest);
+}
+
+let voiceRelease: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * What was said in a short recording (any format; decoded to 16 kHz here). `prompt` nudges Whisper
+ * toward the library's spellings. A background lyrics job is stopped (it retries later); while a
+ * song you asked for is being transcribed this throws `TranscribeError('busy')` instead.
+ */
+export function transcribeCommand(audioUri: string, prompt: string): Promise<string> {
+  if (running === 'manual') return Promise.reject(new TranscribeError('busy'));
+  if (running === 'auto') cancelGeneration();
+  if (voiceRelease) clearTimeout(voiceRelease);
+  const run = queue.then(async () => {
+    running = 'manual';
+    const wav = new File(Paths.cache, 'voice.wav');
+    const path = (f: File) => f.uri.replace(/^file:\/\//, '');
+    try {
+      const media = MusicaMedia;
+      const kind: ModelKind | 'voice' | null = voiceFile().exists ? 'voice' : installedModel();
+      if (!media || !kind) throw new TranscribeError('Speech model not installed');
+      const n = await media.decodePcm(audioUri, wav.uri, 0, 0, 'wav');
+      if (!n) return '';
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { initWhisper, toggleNativeLog } = require('whisper.rn/index') as WhisperModule;
+      if (!nativeLogRouted) {
+        nativeLogRouted = true;
+        await toggleNativeLog(true).catch(() => {});
+      }
+      if (!ctx || ctx.kind !== kind) {
+        const old = ctx;
+        ctx = null;
+        await old?.context.release().catch(() => {});
+        const file = kind === 'voice' ? voiceFile() : modelFile(kind);
+        ctx = { kind, context: await initWhisper({ filePath: path(file) }) };
+      }
+      const res = await runJob(
+        ctx.context.transcribe(path(wav), { language: 'en', prompt, temperatureInc: 0, bestOf: 1 }),
+      );
+      return res.segments
+        .map((s) => s.text.replace(NOTE_EDGES, '').trim())
+        .filter((t) => t && !ANNOTATION.test(t))
+        .join(' ')
+        .trim();
+    } finally {
+      running = null;
+      if (wav.exists) wav.delete();
+      // Keep the model loaded for a follow-up command, then give the memory back.
+      voiceRelease = setTimeout(() => void releaseSpeechModel(), 60_000);
     }
   });
   queue = run.catch(() => undefined);

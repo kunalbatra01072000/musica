@@ -141,6 +141,8 @@ describe('auto browse tree', () => {
     expect((await resolveVoice(db, 'band b'))!.context).toBe('Band B');
     expect((await resolveVoice(db, ''))!.shuffle).toBe(true);
     expect(await resolveVoice(db, 'zzz')).toBeNull();
+    // Misheard: no search hit, but it sounds like "Second".
+    expect((await resolveVoice(db, 'secnd'))!.tracks.map((t) => t.title)).toEqual(['Second']);
   });
 
   it('pages lists the way Media3 asks, keeping track ids absolute', async () => {

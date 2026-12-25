@@ -3,6 +3,7 @@ import {
   artistTracks,
   getAlbum,
   getArtist,
+  getTracksByIds,
   listAlbums,
   listAlbumsPage,
   listArtists,
@@ -16,6 +17,7 @@ import {
 import { getPlaylist, listPlaylists, playlistTracks } from '../db/repos/playlists';
 import type { Db } from '../db/types';
 import { moodFromText } from '../mood/moods';
+import { decide, rank, voiceIndex } from '../voice/resolve';
 import {
   collectionFromKey,
   collectionTracks,
@@ -355,5 +357,15 @@ export async function resolveVoice(db: Db, query: string): Promise<PlayRequest |
   if (r.tracks.length) return { tracks: r.tracks, index: 0, shuffle: false, context: `“${q}”` };
   if (r.albums[0]) return resolvePlay(db, `album:${r.albums[0].id}`);
   if (r.artists[0]) return resolvePlay(db, `artist:${r.artists[0].id}`);
+  // Misheard names ("are jeet sing"): the voice assistant's sound-alike matching.
+  const d = decide(rank(await voiceIndex(db), q, 'any'));
+  if (d.kind === 'match') {
+    const e = d.entity;
+    const id = { song: '', remix: '', album: 'album', artist: 'artist', playlist: 'pl', genre: '' }[e.kind];
+    if (id) return resolvePlay(db, `${id}:${e.id}`);
+    if (e.kind === 'genre') return resolvePlay(db, `col:genre-${encodeURIComponent(e.name)}`);
+    const tracks = await getTracksByIds(db, [e.id]);
+    if (tracks.length) return { tracks, index: 0, shuffle: false, context: e.name };
+  }
   return null;
 }

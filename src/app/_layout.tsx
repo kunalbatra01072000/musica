@@ -22,6 +22,7 @@ import { layout, space } from '@/theme/tokens';
 import { AlbumDropLayer } from '@/ui/albumDrag';
 import { SheetHost } from '@/ui/sheets';
 import { ToastHost } from '@/ui/ToastHost';
+import { MIC_SIZE, VoiceAssistant } from '@/voice/ui/VoiceAssistant';
 
 void SplashScreen.preventAutoHideAsync();
 SplashScreen.setOptions({ fade: true, duration: 250 });
@@ -76,6 +77,10 @@ function Shell() {
     (segments[0] === 'remix' && (segments as string[])[1] === 'new');
   const bottomOffset = insets.bottom + (inTabs ? layout.tabBarHeight : 0) + space.sm;
   const hasQueue = usePlayer((s) => s.queue.length > 0);
+  const aboveMini = bottomOffset + (hasQueue ? layout.miniPlayerHeight + space.sm : 0);
+  // The voice assistant's mic floats above the tab bar; pills and toasts go above it.
+  const showVoice = inTabs && !inEditor;
+  const micRoom = showVoice ? MIC_SIZE + space.sm : 0;
 
   const navTheme = useMemo(() => {
     const base = isDark ? DarkTheme : DefaultTheme;
@@ -146,12 +151,11 @@ function Shell() {
           <Stack.Screen name="remix/[id]" />
         </Stack>
         {/* Under the player, so the full-screen player covers it. */}
-        {!inEditor && (
-          <RemixPill bottom={bottomOffset + (hasQueue ? layout.miniPlayerHeight + space.sm : 0)} />
-        )}
+        {!inEditor && <RemixPill bottom={aboveMini + micRoom} />}
+        {showVoice && <VoiceAssistant bottom={aboveMini} />}
         {!inEditor && <PlayerOverlay bottomOffset={bottomOffset} />}
         <AlbumDropLayer playerBottom={inEditor ? insets.bottom + space.sm : bottomOffset} />
-        <ToastHost bottomOffset={bottomOffset} aboveMiniPlayer={!inEditor} />
+        <ToastHost bottomOffset={bottomOffset + micRoom} aboveMiniPlayer={!inEditor} />
         <SheetHost />
         {Platform.OS === 'android' && <AndroidShareReceiver />}
       </View>

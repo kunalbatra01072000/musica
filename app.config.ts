@@ -38,6 +38,9 @@ const NOW_PLAYING_WIDGET = {
  */
 const WIDGETS_PLUGIN = { ios: IOS_WIDGET, enableAndroid: true, widgets: [NOW_PLAYING_WIDGET] };
 
+const MIC_PERMISSION =
+  'musica uses the microphone when you talk to the voice assistant, and when you sing in Studio to hear you and record you.';
+
 const AUDIO_UTIS = [
   'public.audio',
   'public.mp3',
@@ -94,8 +97,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     predictiveBackGestureEnabled: false,
     permissions: ['android.permission.POST_NOTIFICATIONS'],
-    // Not needed: files come in via the system pickers (SAF). The mic (Studio karaoke) is
-    // requested only when you sing.
+    // Not needed: files come in via the system pickers (SAF). The mic (voice assistant, Studio
+    // karaoke) is requested only when you first use it.
     blockedPermissions: ['android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE'],
     intentFilters: [
       {
@@ -114,8 +117,18 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-audio',
       {
         enableBackgroundPlayback: true,
-        microphonePermission: 'musica uses the microphone when you sing in Studio, to hear you and record you.',
+        microphonePermission: MIC_PERMISSION,
         recordAudioAndroid: true,
+      },
+    ],
+    [
+      // Voice assistant. Speech recognition on iOS needs only its usage string (no entitlement),
+      // so the app stays installable with a free Apple ID.
+      'expo-speech-recognition',
+      {
+        microphonePermission: MIC_PERMISSION,
+        speechRecognitionPermission:
+          'musica turns what you say to the voice assistant into text on this iPhone, to play your music.',
       },
     ],
     ['expo-sqlite', { enableFTS: true }],

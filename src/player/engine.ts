@@ -314,6 +314,8 @@ function onTrackStart(t: TrackRow) {
 /** A second player that plays the end of the outgoing track while the playlist fades in the next. */
 let fade: { tail: AudioPlayer; timer?: ReturnType<typeof setInterval>; startedAt: number } | null = null;
 let prep: { trackId: number; tail: AudioPlayer } | null = null;
+/** Playback level: 1, or lower while the voice assistant listens. */
+let duck = 1;
 
 function releaseTail(tail: AudioPlayer) {
   try {
@@ -332,7 +334,7 @@ function cancelFade() {
     releaseTail(fade.tail);
     fade = null;
   }
-  if (playlist && playlist.volume < 1) playlist.volume = 1;
+  if (playlist && playlist.volume !== duck) playlist.volume = duck;
 }
 
 function checkCrossfade(s: AudioPlaylistStatus, state: PlayerState) {
@@ -354,7 +356,7 @@ function checkCrossfade(s: AudioPlaylistStatus, state: PlayerState) {
     if (prep) releaseTail(prep.tail);
     // Load the outgoing track a few seconds early so the handover is instant.
     const tail = createAudioPlayer(source(cur), { updateInterval: 1000, keepAudioSessionActive: true });
-    tail.volume = 1;
+    tail.volume = duck;
     void tail.seekTo(Math.max(0, s.duration - secs)).catch(() => undefined);
     prep = { trackId: cur.id, tail };
   }
@@ -384,13 +386,13 @@ async function startFade(remaining: number) {
   current.timer = setInterval(() => {
     const k = (Date.now() - start) / ms;
     const [out, inc] = fadeGains(k);
-    tail.volume = out;
-    if (playlist) playlist.volume = inc;
+    tail.volume = out * duck;
+    if (playlist) playlist.volume = inc * duck;
     if (k >= 1 && fade === current) {
       clearInterval(current.timer);
       releaseTail(tail);
       fade = null;
-      if (playlist) playlist.volume = 1;
+      if (playlist) playlist.volume = duck;
     }
   }, 50);
 }
@@ -562,6 +564,12 @@ export async function pause(): Promise<void> {
  */
 export async function restoreAudioMode(): Promise<void> {
   await applyPlaybackSession().catch(() => undefined);
+}
+
+/** Lowers the music (e.g. to 0.2) while the voice assistant listens; 1 puts it back. */
+export function duckPlayback(level: number): void {
+  duck = level;
+  if (playlist && !fade) playlist.volume = level;
 }
 
 /** Starts or continues playback (no-op when already playing). */
