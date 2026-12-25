@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -27,12 +28,22 @@ import {
   type SortField,
   validateRules,
 } from '@/playlists/rules';
+import {
+  decadePresets,
+  hasSuggestions,
+  type Preset,
+  PRESETS,
+  type SuggestField,
+  valueSuggestions,
+} from '@/playlists/suggest';
+import { useQuery } from '@/hooks/useQuery';
+import { genreIcon } from '@/ui/tagIcons';
 import { bumpLibrary } from '@/store/library';
 import { toast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type as typeScale } from '@/theme/tokens';
 import { Field } from '@/ui/Field';
-import { Button, Card, Chip, IconButton, plural, Txt } from '@/ui/primitives';
+import { Button, Card, Chip, type IconName, IconButton, plural, Txt } from '@/ui/primitives';
 import { SheetHost, showActions } from '@/ui/sheets';
 import { ToastHost } from '@/ui/ToastHost';
 
@@ -55,7 +66,15 @@ const defaultRule = (field: RuleField = 'genre'): Rule => {
     field,
     op: OPS_BY_KIND[kind][0]!,
     value:
-      kind === 'date' ? 30 : kind === 'number' ? 0 : kind === 'bool' ? undefined : kind === 'mood' ? MOODS[0]!.id : '',
+      kind === 'date'
+        ? 30
+        : kind === 'number'
+          ? 0
+          : kind === 'bool'
+            ? undefined
+            : kind === 'mood'
+              ? MOODS[0]!.id
+              : '',
   };
 };
 
@@ -239,6 +258,7 @@ function RuleCard({
 }) {
   const { colors } = useTheme();
   const kind = FIELD_KIND[rule.field];
+  const [focused, setFocused] = useState(false);
   const pickField = () =>
     showActions({
       title: 'Field',
@@ -264,10 +284,14 @@ function RuleCard({
     value: string | number | undefined,
     set: (v: string) => void,
     placeholder: string,
+    track = false,
   ) => (
     <TextInput
       value={value === undefined ? '' : String(value)}
       onChangeText={set}
+      onFocus={track ? () => setFocused(true) : undefined}
+      onBlur={track ? () => setFocused(false) : undefined}
+      accessibilityLabel={`${FIELD_LABEL[rule.field]} value`}
       placeholder={placeholder}
       placeholderTextColor={colors.textTertiary}
       keyboardType={kind === 'text' ? 'default' : 'number-pad'}
@@ -313,7 +337,14 @@ function RuleCard({
           {input(
             rule.value,
             (v) => onChange({ value: asValue(v) }),
-            kind === 'date' ? 'Days' : kind === 'number' ? 'Value' : 'Text',
+            kind === 'date'
+              ? 'Days'
+              : kind === 'number'
+                ? 'Value'
+                : hasSuggestions(rule.field)
+                  ? `Type or pick ${FIELD_LABEL[rule.field].toLowerCase()}`
+                  : 'Text',
+            true,
           )}
           {rule.op === 'between' && (
             <>
@@ -334,7 +365,91 @@ function RuleCard({
           )}
         </View>
       )}
+      {kind === 'text' &&
+        hasSuggestions(rule.field) &&
+        (focused || !String(rule.value ?? '').trim()) && (
+          <ValueHints
+            field={rule.field}
+            text={String(rule.value ?? '')}
+            selected={String(rule.value ?? '')}
+            onPick={(value) => {
+              Keyboard.dismiss();
+              onChange({ value });
+            }}
+          />
+        )}
+      {(kind === 'number' || kind === 'date') && rule.op !== 'never' && (
+        <PresetChips rule={rule} onPick={(p) => onChange(p)} />
+      )}
     </Card>
+  );
+}
+
+/** Values from your library for a text rule, filtered by what you typed. */
+function ValueHints({
+  field,
+  text,
+  selected,
+  onPick,
+}: {
+  field: SuggestField;
+  text: string;
+  selected: string;
+  onPick: (value: string) => void;
+}) {
+  const { data } = useQuery((db) => valueSuggestions(db, field, text), [field, text]);
+  if (!data?.length) return null;
+  const icon: IconName =
+    field === 'artist' || field === 'albumArtist'
+      ? 'person-outline'
+      : field === 'album'
+        ? 'disc-outline'
+        : field === 'composer'
+          ? 'create-outline'
+          : field === 'format'
+            ? 'document-outline'
+            : 'pricetag-outline';
+  return (
+    <View style={styles.moods} accessibilityLabel="Suggestions">
+      {data.map((s) => (
+        <Chip
+          key={s.value}
+          label={`${s.value} · ${s.songs}`}
+          icon={field === 'genre' ? genreIcon(s.value) : icon}
+          active={s.value === selected}
+          onPress={() => onPick(s.value)}
+        />
+      ))}
+    </View>
+  );
+}
+
+/** One-tap values for numbers and dates (decades of your songs for Year). */
+function PresetChips({ rule, onPick }: { rule: Rule; onPick: (p: Partial<Rule>) => void }) {
+  const isYear = rule.field === 'year';
+  const { data: decades } = useQuery(
+    (db) => (isYear ? decadePresets(db) : Promise.resolve([])),
+    [isYear],
+  );
+  const presets: Preset[] = isYear ? (decades ?? []) : (PRESETS[rule.field] ?? []);
+  if (!presets.length) return null;
+  return (
+    <View style={styles.moods}>
+      {presets.map((p) => {
+        const active =
+          rule.value === p.value && (p.op ? rule.op === p.op && rule.value2 === p.value2 : true);
+        return (
+          <Chip
+            key={p.label}
+            label={p.label}
+            active={active}
+            onPress={() =>
+              onPick(p.op ? { op: p.op, value: p.value, value2: p.value2 } : { value: p.value })
+            }
+          />
+        );
+      })}
+    </View>
   );
 }
 
