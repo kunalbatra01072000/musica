@@ -409,6 +409,19 @@ function radio(s: string): VoiceCommand | null {
     )
   )
     return { intent: 'radio' };
+  // "play more like this", "more like that", "some more": songs like the playing one.
+  if (
+    /^(?:play |give me |start |put on )?(?:some |a few )?more(?: songs| music| tracks| stuff)?(?: (?:like|of) (?:this|that|it|these|this one|that one|this song|that song|the current song))?$/.test(
+      s,
+    )
+  )
+    return { intent: 'radio' };
+  if (
+    /^(?:aisa|aise|aese|aesa|isi tarah ka|isi tarah ke|iske jaisa|iske jaise|is jaisa|is jaise)(?: kuch)?(?: aur)?(?: (?:gaane|gane|gaana|gana|songs|music))?(?: aur)?(?: (?:chalao|bajao|sunao|lagao|play karo))?$/.test(
+      s,
+    )
+  )
+    return { intent: 'radio' };
   if ((m = s.match(/^(?:start |play )?(?:a |the )?radio (?:for|from|of|based on|like|with) (.+)$/)))
     return withQuery(m[1]!);
   if (

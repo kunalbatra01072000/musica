@@ -217,5 +217,18 @@
   ["haan kar do", { "intent": "yes" }],
   ["no thanks", { "intent": "no" }],
   ["never mind", { "intent": "no" }],
-  ["stop", { "intent": "pause" }]
+  ["stop", { "intent": "pause" }],
+
+  ["play more like this", { "intent": "radio" }],
+  ["more like this", { "intent": "radio" }],
+  ["more like that one", { "intent": "radio" }],
+  ["play some more", { "intent": "radio" }],
+  ["play something like this", { "intent": "radio" }],
+  ["play songs like this one", { "intent": "radio" }],
+  ["aisa aur chalao", { "intent": "radio" }],
+  ["aise aur gaane chalao", { "intent": "radio" }],
+  ["isi tarah ke gaane", { "intent": "radio" }],
+  ["isi tarah ke gaane chalao", { "intent": "radio" }],
+  ["iske jaisa kuch aur bajao", { "intent": "radio" }],
+  ["play more by him", { "intent": "playThis", "what": "artist" }]
 ]
