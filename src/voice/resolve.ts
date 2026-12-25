@@ -17,6 +17,8 @@ export interface Entity {
   plays: number;
   /** Albums: song count (a single plays like its song). */
   count?: number;
+  /** Smart playlists pick their own songs (nothing can be added). */
+  smart?: boolean;
   /** `scoped` names count only when asked for this kind ("play the Arijit Singh remix"). */
   names: { p: Prepared; weight: number; scoped?: boolean }[];
   /** The name without "(From …)", "feat. …" (folded): the same thing under another kind. */
@@ -36,6 +38,7 @@ export interface EntityRow {
   artist?: string | null;
   plays?: number | null;
   count?: number | null;
+  smart?: boolean;
   /** Other names this can be asked for by ("Arijit Singh evolution"). */
   alts?: string[];
   /** Names that count only when this kind is asked for (a remix by its artist's name). */
@@ -57,6 +60,7 @@ export function makeEntity(r: EntityRow): Entity {
     artist: r.artist ?? null,
     plays: r.plays ?? 0,
     count: r.count ?? undefined,
+    smart: r.smart ?? false,
     names,
     core: prepare(core || r.name).folded,
     artistP: r.artist ? prepare(r.artist) : null,
@@ -160,7 +164,15 @@ export async function loadEntities(db: Db): Promise<EntityRow[]> {
        FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id
        WHERE t.id NOT IN (SELECT track_id FROM remixes)`,
     ),
-    db.all<{ id: number; name: string; artist: string | null; plays: number; kind: string; artistName: string | null; albumTitle: string | null }>(
+    db.all<{
+      id: number;
+      name: string;
+      artist: string | null;
+      plays: number;
+      kind: string;
+      artistName: string | null;
+      albumTitle: string | null;
+    }>(
       `SELECT t.id, t.title AS name, ar.name AS artist, t.play_count AS plays, r.kind,
          ra.name AS artistName, ral.title AS albumTitle
        FROM remixes r JOIN tracks t ON t.id = r.track_id
@@ -179,7 +191,7 @@ export async function loadEntities(db: Db): Promise<EntityRow[]> {
        FROM artists ar JOIN track_artists ta ON ta.artist_id = ar.id JOIN tracks t ON t.id = ta.track_id
        GROUP BY ar.id`,
     ),
-    db.all<{ id: number; name: string }>('SELECT id, name FROM playlists'),
+    db.all<{ id: number; name: string; type: string }>('SELECT id, name, type FROM playlists'),
     db.all<{ id: number; name: string; plays: number }>(
       `SELECT g.id, g.name, SUM(t.play_count) AS plays
        FROM genres g JOIN track_genres tg ON tg.genre_id = g.id JOIN tracks t ON t.id = tg.track_id
@@ -201,10 +213,22 @@ export async function loadEntities(db: Db): Promise<EntityRow[]> {
   };
   return [
     ...songs.map((r) => ({ ...r, kind: 'song' as const })),
-    ...remixes.map((r) => ({ id: r.id, name: r.name, artist: r.artist, plays: r.plays, kind: 'remix' as const, ...remixNames(r) })),
+    ...remixes.map((r) => ({
+      id: r.id,
+      name: r.name,
+      artist: r.artist,
+      plays: r.plays,
+      kind: 'remix' as const,
+      ...remixNames(r),
+    })),
     ...albums.map((r) => ({ ...r, kind: 'album' as const })),
     ...artists.map((r) => ({ ...r, kind: 'artist' as const })),
-    ...playlists.map((r) => ({ ...r, kind: 'playlist' as const })),
+    ...playlists.map((r) => ({
+      id: r.id,
+      name: r.name,
+      smart: r.type === 'smart',
+      kind: 'playlist' as const,
+    })),
     ...genres.map((r) => ({ ...r, kind: 'genre' as const })),
   ];
 }

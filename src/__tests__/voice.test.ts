@@ -39,13 +39,21 @@ const LIBRARY: EntityRow[] = [
   { kind: 'artist', id: 2, name: 'Ed Sheeran', plays: 30 },
   { kind: 'artist', id: 3, name: 'Coldplay', plays: 3 },
   { kind: 'playlist', id: 1, name: 'Gym', plays: 0 },
-  { kind: 'remix', id: 20, name: 'Arijit Singh: Evolution', artist: 'musica', alts: ['Arijit Singh evolution', 'Arijit Singh remix'], scoped: ['Arijit Singh'] },
+  {
+    kind: 'remix',
+    id: 20,
+    name: 'Arijit Singh: Evolution',
+    artist: 'musica',
+    alts: ['Arijit Singh evolution', 'Arijit Singh remix'],
+    scoped: ['Arijit Singh'],
+  },
   { kind: 'genre', id: 1, name: 'Rock', plays: 4 },
 ];
 
 describe('voice resolver', () => {
   const index = new VoiceIndex(LIBRARY);
-  const pick = (q: string, kinds: Parameters<typeof rank>[2] = 'any', by?: string) => decide(rank(index, q, kinds, by));
+  const pick = (q: string, kinds: Parameters<typeof rank>[2] = 'any', by?: string) =>
+    decide(rank(index, q, kinds, by));
   const matched = (q: string, kinds: Parameters<typeof rank>[2] = 'any', by?: string) => {
     const d = pick(q, kinds, by);
     return d.kind === 'match' ? `${d.entity.kind}:${d.entity.id}` : d.kind;
@@ -81,7 +89,12 @@ describe('voice index from the library', () => {
   it('loads songs, albums, artists, playlists and genres', async () => {
     const db = await testDb();
     const artistId = await upsertArtist(db, 'Arijit Singh');
-    const al = await upsertAlbum(db, { title: 'Aashiqui 2', albumArtist: 'Arijit Singh', year: 2013, addedAt: 1 });
+    const al = await upsertAlbum(db, {
+      title: 'Aashiqui 2',
+      albumArtist: 'Arijit Singh',
+      year: 2013,
+      addedAt: 1,
+    });
     const id = await insertTrack(db, {
       filePath: 'music/a.mp3',
       fileHash: 'a',

@@ -47,3 +47,14 @@ export const usePlayer = create<PlayerState>(() => ({
 
 export const currentTrack = (s: PlayerState): TrackRow | undefined => s.queue[s.index];
 export const useCurrentTrack = () => usePlayer(currentTrack);
+
+export type PlayerPanel = 'art' | 'lyrics' | 'queue';
+
+/** Requests to open the full player on a panel (the voice assistant's "show lyrics"). */
+export const usePlayerOpen = create<{ seq: number; panel: PlayerPanel }>(() => ({
+  seq: 0,
+  panel: 'art',
+}));
+
+export const openPlayer = (panel: PlayerPanel) =>
+  usePlayerOpen.setState((s) => ({ seq: s.seq + 1, panel }));

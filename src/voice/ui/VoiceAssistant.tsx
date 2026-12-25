@@ -25,6 +25,7 @@ import {
   acceptVoiceDownload,
   choose,
   closeVoice,
+  confirmVoice,
   holdVoice,
   runText,
   startTyping,
@@ -84,7 +85,9 @@ function MicButton() {
         accessibilityRole="button"
         accessibilityLabel={listening ? 'Stop listening' : 'Voice assistant'}
         accessibilityHint={
-          listening ? undefined : 'Say what to play, like “play Kesariya”. Long press to type instead'
+          listening
+            ? undefined
+            : 'Say what to play, like “play Kesariya”. Long press to type instead'
         }
         style={({ pressed }) => [
           styles.mic,
@@ -194,6 +197,20 @@ function VoiceCard() {
                 </Txt>
               )}
             </View>
+            {s.result.action && (
+              <Pressable
+                hitSlop={10}
+                accessibilityRole="button"
+                onPress={() => {
+                  s.result?.action?.run();
+                  closeVoice();
+                }}
+              >
+                <Txt variant="callout" tone="accent" style={{ fontWeight: '700' }}>
+                  {s.result.action.label}
+                </Txt>
+              </Pressable>
+            )}
             {s.result.undo && (
               <Pressable
                 hitSlop={10}
@@ -243,6 +260,41 @@ function VoiceCard() {
           </>
         );
         break;
+      case 'confirm':
+        body = s.confirm && (
+          <>
+            <View style={styles.row}>
+              <View style={[styles.iconBox, { backgroundColor: colors.accentSoft }]}>
+                <Ionicons
+                  name={s.confirm.icon}
+                  size={22}
+                  color={s.confirm.destructive ? colors.danger : colors.accent}
+                />
+              </View>
+              <Txt variant="headline" style={{ flex: 1 }} numberOfLines={3}>
+                {s.confirm.title}
+              </Txt>
+            </View>
+            {!!s.confirm.message && (
+              <Txt variant="callout" tone="secondary">
+                {s.confirm.message}
+              </Txt>
+            )}
+            <View style={styles.row}>
+              <View style={styles.grow}>
+                <Button title="Cancel" kind="secondary" onPress={close} />
+              </View>
+              <View style={styles.grow}>
+                <Button
+                  title={s.confirm.label}
+                  kind={s.confirm.destructive ? 'danger' : 'primary'}
+                  onPress={() => void confirmVoice()}
+                />
+              </View>
+            </View>
+          </>
+        );
+        break;
       case 'error':
         body = (
           <View style={styles.row}>
@@ -262,13 +314,16 @@ function VoiceCard() {
               once ({VOICE_MODEL_MB} MB); after that, everything you say stays on this phone.
             </Txt>
             <View style={styles.row}>
-              <Button title="Not now" kind="secondary" onPress={close} style={{ flex: 1 }} />
-              <Button
-                title={`Download ${VOICE_MODEL_MB} MB`}
-                icon="cloud-download"
-                onPress={() => void acceptVoiceDownload()}
-                style={{ flex: 1 }}
-              />
+              <View style={styles.grow}>
+                <Button title="Not now" kind="secondary" onPress={close} />
+              </View>
+              <View style={styles.grow}>
+                <Button
+                  title={`Download ${VOICE_MODEL_MB} MB`}
+                  icon="cloud-download"
+                  onPress={() => void acceptVoiceDownload()}
+                />
+              </View>
             </View>
           </>
         );
@@ -364,6 +419,7 @@ const styles = StyleSheet.create({
   cardBody: { flex: 1, gap: space.sm },
   cardActions: { gap: space.md, alignItems: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  grow: { flex: 1 },
   iconBox: {
     width: 48,
     height: 48,

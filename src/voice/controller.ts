@@ -1,7 +1,12 @@
 import { requestRecordingPermissionsAsync } from 'expo-audio';
 
 import { openDb } from '../db/client';
-import { downloadVoiceModel, generatorAvailable, VOICE_MODEL, voiceModelReady } from '../lyrics/generate';
+import {
+  downloadVoiceModel,
+  generatorAvailable,
+  VOICE_MODEL,
+  voiceModelReady,
+} from '../lyrics/generate';
 import { offlineRecognizer, Speech } from '../native/speech';
 import { duckPlayback, restoreAudioMode } from '../player/engine';
 import { haptic } from '../ui/primitives';
@@ -16,6 +21,8 @@ import {
   offlineLanguage,
 } from './listen';
 import { coreTitle } from './phonetic';
+import { loadVoicePrefs, useVoicePrefs } from './prefs';
+import { say, stopSpeaking } from './speak';
 import { voiceIndex } from './resolve';
 import { IDLE, useVoice } from './store';
 
@@ -29,6 +36,8 @@ const RESULT_MS = 5000;
 const ERROR_MS = 4000;
 
 let session: Listening | null = null;
+/** What "Confirm" on the card runs. */
+let pending: (() => Promise<Outcome>) | null = null;
 let dismissTimer: ReturnType<typeof setTimeout> | undefined;
 
 const set = (s: Partial<typeof IDLE>) => useVoice.setState(s);
@@ -43,7 +52,14 @@ export function closeVoice(): void {
   if (dismissTimer) clearTimeout(dismissTimer);
   session?.cancel();
   session = null;
+  pending = null;
+  stopSpeaking();
   if (useVoice.getState().phase !== 'downloading') useVoice.setState(IDLE);
+}
+
+/** Spoken replies (Settings → Voice assistant), off by default. */
+function speak(text: string | null | undefined) {
+  if (text && useVoicePrefs.getState().spoken) say(text);
 }
 
 /** "Type instead": the same commands from the keyboard (also a long press on the mic). */
@@ -61,6 +77,7 @@ export function holdVoice(): void {
 
 function showError(message: string) {
   haptic.warning();
+  speak(message);
   set({ phase: 'error', error: message, level: 0 });
   dismissLater(ERROR_MS);
 }
@@ -112,7 +129,10 @@ async function listen(kind: 'system' | 'whisper'): Promise<Heard> {
     return heard;
   }
   const names = await libraryNames(40).catch(() => []);
-  session = listenWhisper(names.length ? `Play ${names.join(', ')}.` : 'Play the next song.', handlers);
+  session = listenWhisper(
+    names.length ? `Play ${names.join(', ')}.` : 'Play the next song.',
+    handlers,
+  );
   return session.done;
 }
 
@@ -126,13 +146,32 @@ function show(o: Outcome) {
   switch (o.kind) {
     case 'done':
       haptic.success();
+      speak(o.result.title);
       set({ phase: 'result', result: o.result, level: 0 });
       dismissLater(o.result.undo ? RESULT_MS + 2000 : RESULT_MS);
       return;
     case 'choose':
       haptic.tap();
+      speak(o.prompt);
       set({ phase: 'choose', prompt: o.prompt, options: o.options, level: 0 });
       dismissLater(15000);
+      return;
+    case 'confirm':
+      haptic.tap();
+      speak(o.title);
+      pending = o.run;
+      set({
+        phase: 'confirm',
+        level: 0,
+        confirm: {
+          title: o.title,
+          message: o.message,
+          label: o.confirm,
+          icon: o.icon,
+          destructive: o.destructive,
+        },
+      });
+      dismissLater(30000);
       return;
     case 'error':
       showError(o.message);
@@ -150,9 +189,25 @@ async function act(text: string, cmd: VoiceCommand) {
 
 /** Runs typed text as a command (same as saying it). */
 export async function runText(text: string): Promise<void> {
+  void loadVoicePrefs();
   if (dismissTimer) clearTimeout(dismissTimer);
   set({ ...IDLE, phase: 'thinking', transcript: text });
   await act(text, parseCommand(text));
+}
+
+/** "Confirm" on the card. */
+export async function confirmVoice(): Promise<void> {
+  const run = pending;
+  pending = null;
+  if (!run) return closeVoice();
+  if (dismissTimer) clearTimeout(dismissTimer);
+  set({ phase: 'thinking', confirm: null });
+  try {
+    show(await run());
+  } catch (e) {
+    console.warn('[voice] confirmed command failed', e);
+    showError('Something went wrong. Try again');
+  }
 }
 
 /** Runs a choice from the "Which one?" card. */
@@ -176,6 +231,8 @@ export async function toggleVoice(): Promise<void> {
   }
   if (phase === 'thinking' || phase === 'downloading') return;
   if (dismissTimer) clearTimeout(dismissTimer);
+  stopSpeaking();
+  void loadVoicePrefs();
   const kind = engine();
   if (!kind) return showError('Voice needs the latest musica build');
   if (kind === 'offer') {

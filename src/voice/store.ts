@@ -10,6 +10,17 @@ export interface VoiceResult {
   artwork?: string | null;
   /** Puts the queue back the way it was. */
   undo?: () => void;
+  /** A follow-up button ("Open"). */
+  action?: { label: string; run: () => void };
+}
+
+/** A question before a long-running, privacy or destructive command. */
+export interface VoiceConfirm {
+  title: string;
+  message?: string;
+  label: string;
+  icon: IconName;
+  destructive?: boolean;
 }
 
 export interface VoiceOption {
@@ -23,7 +34,17 @@ export interface VoiceOption {
  * idle → (typing or) listening → thinking → result / choose / error. `offer` asks before downloading the
  * speech model (phones without on-device recognition).
  */
-export type VoicePhase = 'idle' | 'typing' | 'listening' | 'thinking' | 'result' | 'choose' | 'error' | 'offer' | 'downloading';
+export type VoicePhase =
+  | 'idle'
+  | 'typing'
+  | 'listening'
+  | 'thinking'
+  | 'result'
+  | 'choose'
+  | 'confirm'
+  | 'error'
+  | 'offer'
+  | 'downloading';
 
 export interface VoiceState {
   phase: VoicePhase;
@@ -34,6 +55,7 @@ export interface VoiceState {
   result: VoiceResult | null;
   prompt: string | null;
   options: VoiceOption[];
+  confirm: VoiceConfirm | null;
   error: string | null;
   /** Download progress 0–1 while the speech model downloads. */
   progress: number;
@@ -46,6 +68,7 @@ export const IDLE: VoiceState = {
   result: null,
   prompt: null,
   options: [],
+  confirm: null,
   error: null,
   progress: 0,
 };

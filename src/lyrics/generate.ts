@@ -421,6 +421,12 @@ const voiceFile = () => new File(modelsDir(), VOICE_MODEL.file);
 /** A model voice commands can use: the voice model, else a lyrics model. */
 export const voiceModelReady = () => voiceFile().exists || installedModel() !== null;
 
+export const voiceModelInstalled = () => voiceFile().exists;
+
+export function deleteVoiceModel(): void {
+  if (voiceFile().exists) voiceFile().delete();
+}
+
 export async function downloadVoiceModel(onProgress?: (f: number) => void): Promise<void> {
   const dir = modelsDir();
   dir.create({ idempotent: true, intermediates: true });

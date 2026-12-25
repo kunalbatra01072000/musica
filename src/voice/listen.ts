@@ -20,7 +20,8 @@ export interface ListenHandlers {
   onLevel(level: number): void;
 }
 
-export type ListenError = 'no-speech' | 'not-allowed' | 'unavailable' | 'busy' | 'failed' | 'cancelled';
+export type ListenError =
+  'no-speech' | 'not-allowed' | 'unavailable' | 'busy' | 'failed' | 'cancelled';
 
 export interface Heard {
   /** Transcripts, best first (empty when nothing was understood). */
@@ -129,7 +130,12 @@ export function listenSystem(contextualStrings: string[], h: ListenHandlers): Li
       // Keeps the music on its route (AirPlay, Bluetooth speakers) while the mic is on.
       iosCategory: {
         category: 'playAndRecord',
-        categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'allowBluetoothA2DP', 'allowAirPlay'],
+        categoryOptions: [
+          'defaultToSpeaker',
+          'allowBluetooth',
+          'allowBluetoothA2DP',
+          'allowAirPlay',
+        ],
         mode: 'default',
       },
       volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
@@ -196,7 +202,11 @@ export function listenWhisper(prompt: string, h: ListenHandlers): Listening {
   let finished = false;
   let cancelled = false;
   const done = (async (): Promise<Heard> => {
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: 'doNotMix' });
+    await setAudioModeAsync({
+      allowsRecording: true,
+      playsInSilentMode: true,
+      interruptionMode: 'doNotMix',
+    });
     // A plain recorder (not the hook): this runs outside React. The rule can't see native classes.
     // eslint-disable-next-line import/namespace
     const rec = new AudioModule.AudioRecorder(RECORDING);

@@ -45,7 +45,7 @@ import { ChaptersPanel, SkipButton, SpeedButton, useCurrentChapter } from './Lon
 import { QueuePanel } from './QueuePanel';
 import { Scrubber } from './Scrubber';
 import { TagPills } from './TagPills';
-import { useCurrentTrack, usePlayer } from '../store';
+import { useCurrentTrack, usePlayer, usePlayerOpen } from '../store';
 
 type Panel = 'art' | 'lyrics' | 'queue' | 'chapters';
 
@@ -117,6 +117,18 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
     });
     return () => sub.remove();
   }, [expanded, p]);
+
+  // Opened from elsewhere on a panel ("show lyrics" by voice).
+  useEffect(
+    () =>
+      usePlayerOpen.subscribe((s, prev) => {
+        if (s.seq === prev.seq || !usePlayer.getState().queue.length) return;
+        setPanel(s.panel);
+        setExpanded(true);
+        p.set(reduced ? withTiming(1, { duration: 150 }) : withSpring(1, motion.softSpring));
+      }),
+    [p, reduced],
+  );
 
   // Collapse when the queue is cleared.
   useEffect(

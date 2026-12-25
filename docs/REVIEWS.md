@@ -8,6 +8,20 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v12 from `831928d` (run 51796295870) with Rounds 8–12 (voice assistant, AirPlay, genre and mood pills): `Desktop\musica-v12-ios-release.ipa`; Android `Desktop\musica-v12-android-release.apk` (arm64).
 
+## 2026-12-26 · Round 13 (voice assistant, Phase 2: do more by voice)
+
+The user asked for Phases 2 and 3 of the voice plan. Earlier decisions stand: spoken replies off by default, the 57 MB voice model only with consent, English/Hinglish first. Long-running (remixes), privacy (internet lookups) and Studio changes ask on the card first; downloads still go through their own consent sheets.
+
+| #     | Review | Status | What changed |
+| ----- | ------ | ------ | ------------ |
+| R13.1 | Playlists by voice | 🔧 | "Create a playlist called Road Trip [with this song / with my loved songs]", "road trip naam ki playlist banao", "add this to my gym playlist", "add this album to Road Trip", "isko gym playlist mein daalo". Names are matched like playing (sound-alike, "Which one?"); smart playlists are refused (they pick their own songs); a playlist that doesn't exist yet is offered to be created. Both come with Undo (deletes the new playlist / removes the songs just added). |
+| R13.2 | Remixes by voice, with confirmation | 🔧 | "Make an evolution of Arijit Singh" / "arijit ka evolution banao" / "make an evolution remix" (the playing song's artist), "remix the album Divide" / "remix this album", "make a remix of my loved songs / my gym playlist / these songs", "coldplay ka remix banao". The card says what it'll make (eras, songs; "It replaces the current evolution/album remix") and asks **Make it** before `startRemix` runs it in the background. Checked first: an artist needs two eras, an album two remixable songs, a mix 2–25 songs (most played when there are more); one remix at a time. |
+| R13.3 | Lyrics and karaoke | 🔧 | "Show lyrics" / "lyrics dikhao" opens the player on the lyrics panel (new `openPlayer('lyrics')`). "Get lyrics" / "lyrics dhundo" runs the same Get lyrics flow as the menu (online only if lookups are on, else the speech model, offered for download with consent). "Sing this" / "sing Kesariya" / "kesariya ka karaoke chalao" opens karaoke or queues the song to be prepared; with Studio off it offers to turn Studio on (with confirmation). |
+| R13.4 | Open screens and things | 🔧 | "Open settings", "show my stats", "go to karaoke", "open my recordings", "show albums", "show my wrapped", "settings kholo", "take me home"; "open the album Divide", "show Arijit Singh", "open my gym playlist", "open this album". |
+| R13.5 | Settings by voice | 🔧 | "Set crossfade to 6 seconds" / "crossfade off", "turn on smart shuffle", "set speed to 1.5" / "double speed" (audiobooks), "make album remixes long", "evolution remixes short". "Turn on/off internet lookups" and "turn on/off studio mode" always confirm on the card first. "Turn on spoken replies" / "talk back" / "stop talking". |
+| R13.6 | Spoken replies (off by default) | 🔧 | `expo-speech` (58.0.4, required lazily) says what musica did with the phone's own offline voice, with the music lowered meanwhile; on iOS speech uses its own system session, so the player's long-form session and AirPlay aren't touched. **Settings → Voice assistant**: Spoken replies switch, and Speech recognition (on this phone / Whisper model; download with consent, or delete the voice model). New native module: needs the new build. |
+| R13.7 | Tests | 🔧 | 71 new corpus utterances (185 in all) cover every new intent in English and Hinglish, including the ones that must stay playback ("add Divide to the queue", "play the remix of Divide", "put on something to dance to"). tsc, lint and jest (403 tests) pass. |
+
 ## 2026-12-26 · Retest of v12 (independent emulator audit)
 
 | #         | Review                                                                                       | Status | What changed |

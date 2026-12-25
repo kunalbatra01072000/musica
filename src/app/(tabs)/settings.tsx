@@ -11,7 +11,15 @@ import { pickAudioFiles, pickFolder, pickLyricsFiles } from '@/import/sources';
 import { refreshAutoLyrics, setAutoLyrics, startAutoLyrics, useAutoLyrics } from '@/lyrics/auto';
 import { enableStudio } from '@/studio/enable';
 import { setStudioMode, useStudio } from '@/studio/model';
-import { deleteModels, installedModel, WHISPER_MODELS } from '@/lyrics/generate';
+import {
+  deleteModels,
+  deleteVoiceModel,
+  downloadVoiceModel,
+  installedModel,
+  VOICE_MODEL,
+  voiceModelInstalled,
+  WHISPER_MODELS,
+} from '@/lyrics/generate';
 import { withSpeechModel } from '@/lyrics/generateFlow';
 import { refreshAnalysisProgress, useAnalysis } from '@/ml/queue';
 import { lookUpAgain, refreshEnrich, setEnrich, useEnrich } from '@/online/enrich';
@@ -27,6 +35,9 @@ import { layout, space } from '@/theme/tokens';
 import { Card, Divider, haptic, type IconName, plural, Txt } from '@/ui/primitives';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 import { confirm, showActions } from '@/ui/sheets';
+import { offlineRecognizer } from '@/native/speech';
+import { loadVoicePrefs, setSpoken, useVoicePrefs } from '@/voice/prefs';
+import { canSpeak } from '@/voice/speak';
 
 const fmtBytes = (n: number) =>
   n > 1e9
@@ -106,7 +117,9 @@ function Row({
         </Txt>
       )}
       {right}
-      {onPress && !right && <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />}
+      {onPress && !right && (
+        <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+      )}
     </Pressable>
   );
 }
@@ -327,7 +340,11 @@ function DeviceSection() {
         color="#D6409F"
         title="Speech model"
         info={`Transcribes lyrics on this phone${online ? ' for songs whose lyrics aren’t found online' : ''}. Hindi and Hinglish lyrics are written in Roman script ("Tum hi ho").`}
-        value={model ? `${WHISPER_MODELS[model].label} · ${WHISPER_MODELS[model].mb} MB` : 'Not downloaded'}
+        value={
+          model
+            ? `${WHISPER_MODELS[model].label} · ${WHISPER_MODELS[model].mb} MB`
+            : 'Not downloaded'
+        }
         onPress={() =>
           model
             ? confirm({
@@ -348,6 +365,97 @@ function DeviceSection() {
                 toast('Speech model ready', 'checkmark-circle');
                 startAutoLyrics();
               })
+        }
+      />
+    </Card>
+  );
+}
+
+function VoiceSection() {
+  const { colors } = useTheme();
+  const spoken = useVoicePrefs((s) => s.spoken);
+  const [voiceModel, setVoiceModel] = useState(voiceModelInstalled);
+  useEffect(() => {
+    void loadVoicePrefs();
+  }, []);
+  const onPhone = offlineRecognizer();
+  const speechValue = onPhone
+    ? 'On this phone'
+    : voiceModel
+      ? `Whisper · ${VOICE_MODEL.mb} MB`
+      : installedModel()
+        ? 'Whisper (lyrics model)'
+        : 'Not set up';
+  const download = async () => {
+    const id = useToast.getState().show({
+      message: `Downloading the speech model (${VOICE_MODEL.mb} MB)…`,
+      icon: 'cloud-download',
+      progress: 0,
+      sticky: true,
+    });
+    try {
+      await downloadVoiceModel((f) => useToast.getState().update(id, { progress: f }));
+      useToast.getState().hide(id);
+      setVoiceModel(true);
+      toast('Voice commands are ready', 'mic');
+    } catch {
+      useToast.getState().hide(id);
+      toast('Download failed · check your connection', 'cloud-offline');
+    }
+  };
+  return (
+    <Card>
+      <Row
+        icon="chatbubble-ellipses"
+        color="#0090FF"
+        title="Spoken replies"
+        info="musica says what it did (“Playing Kesariya”) with the phone’s own voice, and lowers the music meanwhile. Off: the card and a tap only."
+        right={
+          <Switch
+            value={spoken}
+            disabled={!canSpeak()}
+            onValueChange={(v) => {
+              haptic.tap();
+              void setSpoken(v);
+            }}
+            trackColor={{ true: colors.accent }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Spoken replies"
+          />
+        }
+      />
+      <Divider inset={56} />
+      <Row
+        icon="mic-circle"
+        color="#30A46C"
+        title="Speech recognition"
+        info="What you say is turned into text on this phone, never sent anywhere. Phones without offline speech recognition use a Whisper model (a one-time download, only when you agree)."
+        value={speechValue}
+        onPress={
+          voiceModel
+            ? () =>
+                confirm({
+                  title: 'Delete the voice model?',
+                  message: onPhone
+                    ? 'This phone recognizes speech by itself, so the voice model isn’t needed.'
+                    : 'Frees space. Voice commands offer to download it again.',
+                  confirm: 'Delete',
+                  destructive: true,
+                  onConfirm: () => {
+                    deleteVoiceModel();
+                    setVoiceModel(false);
+                  },
+                })
+            : onPhone || installedModel()
+              ? undefined
+              : () =>
+                  confirm({
+                    title: `Download the voice model (${VOICE_MODEL.mb} MB)?`,
+                    message:
+                      'This phone can’t recognize speech offline. After this one-time download, everything you say stays on this phone.',
+                    confirm: `Download · ${VOICE_MODEL.mb} MB`,
+                    onConfirm: () => void download(),
+                  })
         }
       />
     </Card>
@@ -417,7 +525,12 @@ function StudioSection() {
       {enabled && (
         <>
           <Divider inset={56} />
-          <Row icon="albums" color="#D6409F" title="Studio" onPress={() => router.push('/studio')} />
+          <Row
+            icon="albums"
+            color="#D6409F"
+            title="Studio"
+            onPress={() => router.push('/studio')}
+          />
         </>
       )}
     </Card>
@@ -480,6 +593,15 @@ export default function Settings() {
           PLAYBACK
         </Txt>
         <PlaybackSection />
+
+        <Txt variant="caption" tone="secondary" style={styles.label}>
+          VOICE ASSISTANT
+        </Txt>
+        <VoiceSection />
+        <Txt variant="subhead" tone="tertiary" style={styles.note}>
+          Tap the mic above the tabs and say what to play, in English or Hinglish (“Arijit ke gaane
+          chalao”). Long-press it to type instead.
+        </Txt>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
           STUDIO
