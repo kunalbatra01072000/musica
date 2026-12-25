@@ -82,7 +82,9 @@ async function loadFallbackArtwork() {
   try {
     const a = Asset.fromModule(nowPlayingFallback);
     await a.downloadAsync();
-    fallbackArtwork = a.localUri ?? undefined;
+    // Android hands artworkUrl to java.net.URL: a bundled resource name (release builds) isn't one.
+    const uri = a.localUri ?? undefined;
+    fallbackArtwork = uri && /^[a-z][a-z0-9+.-]*:\/\//i.test(uri) ? uri : undefined;
   } catch {
     // Lock screen just shows no artwork.
   }
@@ -95,6 +97,25 @@ function lockMeta(t: TrackRow) {
     albumTitle: t.album ?? undefined,
     artworkUrl: absUri(t.artwork) ?? fallbackArtwork,
   };
+}
+
+/**
+ * Shows the track on the lock screen. A bad artwork URL must never stop playback (the native side
+ * throws on it), so it falls back to no artwork.
+ */
+function lockScreen(p: AudioPlaylist, t: TrackRow, activate: boolean) {
+  const meta = lockMeta(t);
+  const show = (m: typeof meta) =>
+    activate ? p.setActiveForLockScreen(true, m, lockOptions(lockLongForm)) : p.updateLockScreenMetadata(m);
+  try {
+    show(meta);
+  } catch {
+    try {
+      show({ ...meta, artworkUrl: undefined });
+    } catch {
+      // No lock screen controls; playback goes on.
+    }
+  }
 }
 
 const lockOptions = (longForm: boolean) => ({
@@ -204,7 +225,7 @@ async function rebuildImpl(index: number, opts: { play: boolean; position?: numb
   startTracking(t, position);
   if (position) await p.seekTo(position);
   lockLongForm = !!t.longForm;
-  p.setActiveForLockScreen(true, lockMeta(t), lockOptions(lockLongForm));
+  lockScreen(p, t, true);
   onTrackStart(t);
   if (resumed) toast(`Resuming at ${clock(resumed)}`, 'play-circle');
   if (opts.play) p.play();
@@ -393,8 +414,8 @@ function syncIndex() {
   startTracking(t, resumed);
   if (!!t.longForm !== lockLongForm) {
     lockLongForm = !!t.longForm;
-    p.setActiveForLockScreen(true, lockMeta(t), lockOptions(lockLongForm));
-  } else p.updateLockScreenMetadata(lockMeta(t));
+    lockScreen(p, t, true);
+  } else lockScreen(p, t, false);
   onTrackStart(t);
   if (resumed) {
     void p.seekTo(resumed);
@@ -785,7 +806,7 @@ export async function refreshQueue(): Promise<void> {
     await rebuildInPlace(index - removedBefore);
   } else if (cur) {
     const row = fresh.get(cur.id)!;
-    playlist?.updateLockScreenMetadata(lockMeta(row));
+    if (playlist) lockScreen(playlist, row, false);
     // Long-form may have been switched on/off for the current track.
     if (tracked?.id === row.id) tracked = row;
     if (!!row.longForm !== !!cur.longForm) onTrackStart(row);
