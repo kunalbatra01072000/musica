@@ -8,6 +8,12 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v10 from `4d80aa4` (run 51687970261) with Rounds 8 and 9. The Android cover fix (Retest row) came after it and only changes Android.
 
+## 2026-12-25 · Round 10 (iPhone v10 feedback)
+
+| #     | Review                                                                                                                                                   | Status | What changed |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------ |
+| R10.1 | Demi Lovato's evolution: "Change songs" offered no 2026 era, although "Its not that deep, unless you want it to be" (2025) has six songs released in 2026 | 🔧     | Cause (from a copy of the iPhone's library): the album is dated 2025 and those six songs 2026; an album whose songs span at most a year counts as one era (dated by its first year), so all 19 songs were "2025 · Its not that deep…" and the 2026 songs could only be swapped in. Songs dated after their album's year now form an era of their own ("2026 · Its not that deep…"), listed under "Not in this evolution" and addable as a separate slot; swapping across the two years shows the song's own year. Albums tagged a year either side of their album year (Dec/Jan releases), albums without a year and compilations are unchanged. Checked against the iPhone's library: Demi's left-out eras now include "2026 · Its not that deep… → Love Controller". |
+
 ## 2026-12-25 · Round 9 (emulator audit and code review fixes)
 
 From the Round 8 emulator audit ("Audit A…", repository probes; nothing was device-tested) and the performance/correctness code review ("Review …").

@@ -427,6 +427,40 @@ describe('remix song choice', () => {
     expect(eraCaption(single(5, 2013, 'Solo'))).toBe('2013 · Single');
   });
 
+  it('makes songs added to an album in a later year their own era', () => {
+    const on = (id: number, year: number, albumYear: number | null, playCount = 0) => ({
+      ...era(id, year, 'Deep', playCount),
+      albumYear,
+    });
+    const songs = [
+      era(1, 2022, 'Holy Fvck'),
+      on(2, 2025, 2025, 3),
+      on(3, 2025, 2025),
+      on(4, 2026, 2025, 1),
+      on(5, 2026, 2025),
+    ];
+    expect(pickEras(songs).map((e) => [e.song.id, e.caption])).toEqual([
+      [1, '2022 · Holy Fvck'],
+      [2, '2025 · Deep'],
+      [4, '2026 · Deep'],
+    ]);
+    // An evolution made with only the album's first year offers the later songs as their own era.
+    expect(missingEras(songs, [1, 2]).map((e) => [e.song.id, e.caption])).toEqual([
+      [4, '2026 · Deep'],
+    ]);
+    // Swapping across the album's years shows the song's own year.
+    const first = { song: songs[1]!, caption: '2025 · Deep' };
+    expect(swapCaption(songs[4]!, first)).toBe('2026 · Deep');
+    expect(swapCaption(songs[2]!, first)).toBe('2025 · Deep');
+    // A Dec/Jan album (songs tagged a year either side, album year the later one) stays one era.
+    const newYear = [on(6, 2024, 2025), on(7, 2025, 2025, 2), era(8, 2020, 'Old')];
+    expect(pickEras(newYear).map((e) => e.caption)).toEqual(['2020 · Old', '2024 · Deep']);
+    // Without an album year it stays one era, as before.
+    expect(pickEras([on(9, 2025, null), on(10, 2026, null)]).map((e) => e.caption)).toEqual([
+      '2025 · Deep',
+    ]);
+  });
+
   it('lists eras left out of an evolution, new ones flagged, and adds them back in year order', () => {
     const made = 1_000;
     const songs = [

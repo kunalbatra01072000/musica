@@ -13,7 +13,8 @@ export const MAX_ERAS = 10;
 /**
  * One song per era of an artist's career, oldest first. Eras are albums, unless an album spans
  * years (a compilation, a catch-all "Singles" album): then its songs go by year, like songs
- * without an album. The pick per era is the song you play most (favorites count extra).
+ * without an album. Songs dated after their album's year (added to it later) are an era of
+ * their own. The pick per era is the song you play most (favorites count extra).
  * With more eras than fit, keeps the first and last and spreads the rest evenly.
  */
 export function pickEras(songs: EraSong[], max = MAX_ERAS): Era[] {
@@ -43,7 +44,7 @@ function eraGroups(songs: EraSong[]): EraGroup[] {
   };
   const groups = new Map<string, EraSong[]>();
   for (const s of songs) {
-    const key = isEra(s) ? `a${s.albumId}` : `y${s.year}`;
+    const key = isEra(s) ? albumEraKey(s) : `y${s.year}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   return [...groups.values()]
@@ -103,6 +104,13 @@ const knownAlbum = (s: EraSong) =>
   !!s.album && s.album !== UNKNOWN_ALBUM && s.albumId !== null && !s.single;
 
 /**
+ * An album era's key. Songs dated after their album's release year (added to it later, e.g. a
+ * deluxe edition) are an era of their own year: "2026 · <album>" next to "2025 · <album>".
+ */
+const albumEraKey = (s: EraSong) =>
+  s.albumYear != null && s.year > s.albumYear ? `a${s.albumId}y${s.year}` : `a${s.albumId}`;
+
+/**
  * Songs that can stand in for an era's pick: the artist's other songs from the same album or the
  * same year, not already in the remix. Same album first, then most played.
  */
@@ -126,9 +134,9 @@ export const eraCaption = (song: EraSong) =>
       ? `${song.year} · Single`
       : String(song.year);
 
-/** The caption a swapped-in song shows: its era's when from the same album, else its own. */
+/** The caption a swapped-in song shows: its era's when from the same album era, else its own. */
 export function swapCaption(song: EraSong, era: Era): string {
-  if (knownAlbum(song) && song.albumId === era.song.albumId) return era.caption;
+  if (knownAlbum(song) && albumEraKey(song) === albumEraKey(era.song)) return era.caption;
   return eraCaption(song);
 }
 

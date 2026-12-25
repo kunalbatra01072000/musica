@@ -168,6 +168,8 @@ export interface EraSong {
   addedAt?: number;
   /** 1 when released as a single (not on an album): it belongs to its year, not an album era. */
   single?: number;
+  /** Its album's release year; a later song year means it was added to the album afterwards. */
+  albumYear?: number | null;
 }
 
 /** An artist's songs with a release year (song year, else album year), oldest first. */
@@ -175,7 +177,7 @@ export async function artistSongsByYear(db: Db, artistId: number): Promise<EraSo
   return db.all<EraSong>(
     `SELECT t.id, t.title, COALESCE(t.year, al.year) AS year, al.title AS album, t.album_id AS albumId,
        t.play_count AS playCount, t.favorite, t.duration, t.added_at AS addedAt,
-       (${releaseTypeSql('al')}) = 'single' AS single
+       (${releaseTypeSql('al')}) = 'single' AS single, al.year AS albumYear
      FROM tracks t
      LEFT JOIN albums al ON al.id = t.album_id
      WHERE COALESCE(t.year, al.year) IS NOT NULL
