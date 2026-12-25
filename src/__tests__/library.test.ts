@@ -19,6 +19,7 @@ import {
   setPinned,
   queryRules,
   recordPlay,
+  releaseAsSingles,
   reorderAlbumTracks,
   resetAlbum,
   resetTracks,
@@ -1355,5 +1356,58 @@ describe('launch repairs', () => {
     await migrate(db);
     expect((await getTrack(db, id))!.album).toBe('Lost');
     expect(await getSetting(db, 'repairs_version', 0)).toBe(REPAIRS_VERSION);
+  });
+});
+
+describe('release as singles', () => {
+  it('makes each song its own single with its year and cover, skips singles, and undoes', async () => {
+    const db = await testDb();
+    const files: Files = new Map([
+      ['a.mp3', song('Echo', 'Ana', 'Live', { year: '2019', salt: 1 })],
+      ['b.mp3', song('Echo', 'Ana', 'Live', { salt: 2 })],
+      ['c.mp3', song('Stay', 'Ana', 'Live', { year: '2019', salt: 3 })],
+    ]);
+    const env = fakeEnv(db, files);
+    const ids: number[] = [];
+    for (const name of [...files.keys()]) {
+      const r = await importOne(env, { uri: name, name });
+      if (r.status === 'added') ids.push(r.trackId);
+    }
+    const live = (await getTrack(db, ids[0]!))!.albumId!;
+    await db.run("UPDATE albums SET artwork_path = 'artwork/live.jpg', year = 2018 WHERE id = ?", [
+      live,
+    ]);
+    const { singles, previous } = await releaseAsSingles(db, [ids[0]!, ids[1]!]);
+    expect(singles.map((x) => x.hasArtwork)).toEqual([true, true]);
+    const a = (await getTrack(db, ids[0]!))!;
+    const b = (await getTrack(db, ids[1]!))!;
+    // Same-titled songs still get a single each; a song without a year takes its album's.
+    expect(a.albumId).not.toBe(b.albumId);
+    expect(await getAlbum(db, a.albumId!)).toMatchObject({
+      title: 'Echo',
+      albumArtist: 'Ana',
+      year: 2019,
+      artwork: 'artwork/live.jpg',
+      releaseType: 'single',
+    });
+    expect((await getAlbum(db, b.albumId!))!.year).toBe(2018);
+    expect((await getTrack(db, ids[2]!))!.albumId).toBe(live);
+
+    // Already their own single: nothing to do.
+    expect((await releaseAsSingles(db, [ids[0]!])).singles).toEqual([]);
+
+    // Releasing the album's last song removes the album; Undo brings it back as it was.
+    const last = await releaseAsSingles(db, [ids[2]!]);
+    expect(await getAlbum(db, live)).toBeNull();
+    await undoAlbumMove(db, last.previous);
+    await undoAlbumMove(db, previous);
+    for (const id of ids) expect((await getTrack(db, id))!.albumId).toBe(live);
+    expect(await getAlbum(db, live)).toMatchObject({
+      title: 'Live',
+      trackCount: 3,
+      artwork: 'artwork/live.jpg',
+      releaseType: 'album',
+    });
+    expect((await listAlbums(db)).map((x) => x.title)).toEqual(['Live']);
   });
 });

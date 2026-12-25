@@ -1026,6 +1026,66 @@ export interface AlbumMove {
   albumArtist: string | null;
 }
 
+export interface ReleasedSingle {
+  trackId: number;
+  albumId: number;
+  filePath: string;
+  /** False when the song's album had no cover either: read it from the file. */
+  hasArtwork: boolean;
+}
+
+/**
+ * Takes songs off their albums: each becomes its own single (named after the song, with its
+ * year), as if it had been imported without an album; it keeps the cover it had. Songs that
+ * already are their own single are skipped. `previous` undoes it with `undoAlbumMove`.
+ */
+export async function releaseAsSingles(
+  db: Db,
+  ids: number[],
+): Promise<{ singles: ReleasedSingle[]; previous: AlbumMove[] }> {
+  const before = new Map((await getTracksByIds(db, ids)).map((t) => [t.id, t]));
+  const out = await db.tx(async () => {
+    const rows = await getTracksByIds(db, ids);
+    const previous: AlbumMove[] = [];
+    const singles: ReleasedSingle[] = [];
+    for (const r of rows) {
+      const album = r.albumId
+        ? await db.get<AlbumMove['album'] & object>('SELECT * FROM albums WHERE id = ?', [
+            r.albumId,
+          ])
+        : null;
+      if (album && album.single_pref === 1) {
+        const n = await db.get<{ n: number }>(
+          'SELECT COUNT(*) AS n FROM tracks WHERE album_id = ?',
+          [album.id],
+        );
+        if (n?.n === 1) continue;
+      }
+      previous.push({ trackId: r.id, album: album ?? null, albumArtist: r.albumArtist });
+      const single = await upsertAlbum(db, {
+        title: r.title,
+        albumArtist: usableAlbumArtist(r.artist) ? r.artist : r.albumArtist || UNKNOWN_ARTIST,
+        year: r.year ?? (album?.year as number | null) ?? undefined,
+        addedAt: r.addedAt,
+        own: true,
+      });
+      await db.run('UPDATE tracks SET album_id = ? WHERE id = ?', [single.id, r.id]);
+      const art = (album?.artwork_path as string | null) ?? null;
+      if (art)
+        await db.run('UPDATE albums SET artwork_path = ?, palette = ? WHERE id = ?', [
+          art,
+          album!.palette ?? null,
+          single.id,
+        ]);
+      singles.push({ trackId: r.id, albumId: single.id, filePath: r.filePath, hasArtwork: !!art });
+    }
+    await cleanupOrphans(db);
+    return { singles, previous };
+  });
+  await afterEdit(db, before);
+  return out;
+}
+
 /** Moves songs into an existing album, or into a new one titled `newTitle`. */
 export async function moveTracksToAlbum(
   db: Db,

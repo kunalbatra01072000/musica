@@ -20,7 +20,7 @@ import { getRemixByTrack } from '../db/repos/remix';
 import { addToPlaylist, createPlaylist, listPlaylists, removeEntries } from '../db/repos/playlists';
 import { attachLyrics, pickAudioFiles, pickFolder, pickLyricsFiles } from '../import/sources';
 import type { ImportDestination } from '../import/destination';
-import { openMoveToAlbum } from './albumMove';
+import { openMoveToAlbum, releaseSongsAsSingles } from './albumMove';
 import { gcArtwork } from '../lib/maintenance';
 import { deleteQuietly } from '../lib/paths';
 import { generateLyricsFlow } from '../lyrics/generateFlow';
@@ -153,7 +153,7 @@ interface TrackActionsContext {
  * "musica Remixes". A single says so.
  */
 async function goToTargets(t: TrackRow): Promise<{
-  album: { id: number; label: string } | null;
+  album: { id: number; label: string; ownSingle?: boolean } | null;
   artistOf: Pick<TrackRow, 'id' | 'artistId'> | null;
 }> {
   const db = await openDb();
@@ -161,7 +161,11 @@ async function goToTargets(t: TrackRow): Promise<{
     const a = id ? await getAlbum(db, id) : null;
     if (!a) return null;
     const kind = releaseLabel(a.releaseType) ?? 'album';
-    return { id: a.id, label: `Go to ${kind.toLowerCase() === 'ep' ? 'EP' : kind.toLowerCase()}` };
+    return {
+      id: a.id,
+      label: `Go to ${kind.toLowerCase() === 'ep' ? 'EP' : kind.toLowerCase()}`,
+      ownSingle: a.releaseType === 'single' && a.trackCount === 1,
+    };
   };
   const remix = isRemixTrack(t) ? await getRemixByTrack(db, t.id) : null;
   if (!remix) return { album: await albumLabel(t.albumId), artistOf: t.artistId ? t : null };
@@ -273,6 +277,15 @@ function showTrackActions(
       icon: 'albums-outline',
       onPress: () => void openMoveToAlbum([t.id]),
     },
+    ...(isRemixTrack(t) || album?.ownSingle
+      ? []
+      : [
+          {
+            label: 'Release as a single',
+            icon: 'musical-note-outline' as const,
+            onPress: () => void releaseSongsAsSingles([t.id]),
+          },
+        ]),
     {
       label: 'Edit info',
       icon: 'create-outline',

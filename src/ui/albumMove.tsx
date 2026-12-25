@@ -9,8 +9,10 @@ import {
   getTracksByIds,
   listAlbums,
   moveTracksToAlbum,
+  releaseAsSingles,
   undoAlbumMove,
 } from '../db/repos/library';
+import { coverFromFile } from '../import/singlesArtwork';
 import { rankAlbums } from '../lib/albumTargets';
 import { refreshQueue } from '../player/engine';
 import { bumpLibrary } from '../store/library';
@@ -48,6 +50,40 @@ export async function moveSongsToAlbum(
   );
 }
 
+/** Takes songs off their albums: each becomes its own single, with Undo in the toast. */
+export async function releaseSongsAsSingles(ids: number[]): Promise<void> {
+  if (!ids.length) return;
+  const db = await openDb();
+  const { singles, previous } = await releaseAsSingles(db, ids);
+  if (!singles.length) {
+    toast(ids.length > 1 ? 'Already singles' : 'Already a single', 'disc');
+    return;
+  }
+  bumpLibrary();
+  haptic.success();
+  void refreshQueue();
+  toast(
+    singles.length > 1
+      ? `${plural(singles.length, 'song')} released as singles`
+      : 'Released as a single',
+    'disc',
+    {
+      label: 'Undo',
+      onPress: () =>
+        void (async () => {
+          await undoAlbumMove(await openDb(), previous);
+          bumpLibrary();
+          void refreshQueue();
+        })(),
+    },
+  );
+  // Singles whose album had no cover take the one in their file.
+  let found = 0;
+  for (const s of singles)
+    if (!s.hasArtwork && (await coverFromFile(s.albumId, s.filePath))) found++;
+  if (found) bumpLibrary();
+}
+
 export function promptNewAlbum(ids: number[]) {
   showPrompt({
     title: 'New album',
@@ -62,13 +98,20 @@ export async function openMoveToAlbum(ids: number[]) {
   const db = await openDb();
   const [tracks, albums] = await Promise.all([getTracksByIds(db, ids), listAlbums(db, 'title')]);
   const ranked = rankAlbums(albums, tracks);
+  // Offered unless every song already is its own single.
+  const own = new Set(
+    albums.filter((a) => a.releaseType === 'single' && a.trackCount === 1).map((a) => a.id),
+  );
+  const canRelease = tracks.some((t) => t.albumId === null || !own.has(t.albumId));
   showCustomSheet((close) => (
     <AlbumPicker
       albums={ranked}
       count={ids.length}
+      canRelease={canRelease}
       onPick={(target) => {
         close();
-        void moveSongsToAlbum(ids, target);
+        if (target === 'single') void releaseSongsAsSingles(ids);
+        else void moveSongsToAlbum(ids, target);
       }}
     />
   ));
@@ -77,11 +120,13 @@ export async function openMoveToAlbum(ids: number[]) {
 function AlbumPicker({
   albums,
   count,
+  canRelease,
   onPick,
 }: {
   albums: AlbumRow[];
   count: number;
-  onPick: (target: { albumId: number } | { newTitle: string }) => void;
+  canRelease: boolean;
+  onPick: (target: { albumId: number } | { newTitle: string } | 'single') => void;
 }) {
   const { colors } = useTheme();
   const [query, setQuery] = useState('');
@@ -119,6 +164,16 @@ function AlbumPicker({
         />
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}>
+        {!q && canRelease && (
+          <Row
+            icon="musical-note"
+            title={count > 1 ? 'Release as singles' : 'Release as a single'}
+            subtitle={
+              count > 1 ? 'Each song on its own, not on an album' : 'On its own, not on an album'
+            }
+            onPress={() => onPick('single')}
+          />
+        )}
         {!!q && !exact && (
           <Row
             icon="add"
@@ -160,7 +215,7 @@ function Row({
   onPress,
 }: {
   album?: AlbumRow;
-  icon?: 'add';
+  icon?: 'add' | 'musical-note';
   title: string;
   subtitle?: string | null;
   onPress: () => void;

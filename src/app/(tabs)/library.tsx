@@ -44,6 +44,7 @@ import {
   toggleFavorite,
 } from '@/ui/actions';
 import { DragToAlbum, useAlbumDrag, useDragLock } from '@/ui/albumDrag';
+import { openMoveToAlbum } from '@/ui/albumMove';
 import { AlbumTile, GenreTile, ListRow, PinBadge, SwipeRow, TrackItem } from '@/ui/items';
 import {
   Artwork,
@@ -367,6 +368,8 @@ function SelectionBar({
       onPress: () => void toggleFavorite(ids, !allLoved).then(onDone),
     },
     { icon: 'pricetag-outline', label: 'Genre', onPress: () => bulkAddGenre(ids, onDone) },
+    // Move to an album, or release each song as a single.
+    { icon: 'albums-outline', label: 'Album', onPress: () => void openMoveToAlbum(ids) },
     {
       icon: 'create-outline',
       label: 'Edit',
@@ -595,7 +598,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth,
   },
-  selItem: { alignItems: 'center', gap: 3, minWidth: 48 },
+  selItem: { alignItems: 'center', gap: 3, minWidth: 40 },
   genreGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',

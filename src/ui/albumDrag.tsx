@@ -34,7 +34,12 @@ import {
   queueLast,
   queueNext,
 } from './actions';
-import { moveSongsToAlbum, openMoveToAlbum, promptNewAlbum } from './albumMove';
+import {
+  moveSongsToAlbum,
+  openMoveToAlbum,
+  promptNewAlbum,
+  releaseSongsAsSingles,
+} from './albumMove';
 import { Artwork, Glass, haptic, type IconName, Mosaic, plural, Txt } from './primitives';
 
 /**
@@ -61,6 +66,7 @@ const ROW_CODE = 1000;
 
 type Target =
   | { kind: 'new-album' }
+  | { kind: 'single' }
   | { kind: 'album'; album: AlbumRow }
   | { kind: 'more-albums' }
   | { kind: 'new-playlist' }
@@ -169,14 +175,13 @@ async function beginSongs(ids: number[]) {
   const rows: [Target[], Target[]] = [
     [
       { kind: 'new-album' },
+      { kind: 'single' },
       ...ranked.slice(0, MAX_TARGETS).map((album) => ({ kind: 'album' as const, album })),
       ...(ranked.length > MAX_TARGETS ? [{ kind: 'more-albums' as const }] : []),
     ],
     [
       { kind: 'new-playlist' },
-      ...manual
-        .slice(0, MAX_TARGETS)
-        .map((playlist) => ({ kind: 'playlist' as const, playlist })),
+      ...manual.slice(0, MAX_TARGETS).map((playlist) => ({ kind: 'playlist' as const, playlist })),
       ...(manual.length > MAX_TARGETS ? [{ kind: 'more-playlists' as const }] : []),
     ],
   ];
@@ -213,6 +218,8 @@ function dropSongs(code: number) {
       return void moveSongsToAlbum(ids, { albumId: target.album.id });
     case 'new-album':
       return promptNewAlbum(ids);
+    case 'single':
+      return void releaseSongsAsSingles(ids);
     case 'more-albums':
       return void openMoveToAlbum(ids);
     case 'playlist':
@@ -479,6 +486,8 @@ function targetTitle(t: Target, long = false): string {
       return long ? `Add to ${t.playlist.name}` : t.playlist.name;
     case 'new-album':
       return 'New album';
+    case 'single':
+      return long ? 'Release as single' : 'Single';
     case 'new-playlist':
       return 'New playlist';
     case 'more-albums':
@@ -503,17 +512,21 @@ function Tile({ target, code }: { target: Target; code: number }) {
   const special =
     target.kind === 'new-album' || target.kind === 'new-playlist'
       ? 'add'
-      : target.kind === 'more-albums' || target.kind === 'more-playlists'
-        ? 'ellipsis-horizontal'
-        : null;
+      : target.kind === 'single'
+        ? 'musical-note'
+        : target.kind === 'more-albums' || target.kind === 'more-playlists'
+          ? 'ellipsis-horizontal'
+          : null;
   const sub =
     target.kind === 'album'
       ? target.album.albumArtist
       : target.kind === 'playlist'
         ? plural(target.playlist.trackCount, 'song')
-        : target.kind === 'new-album' || target.kind === 'more-albums'
-          ? 'Album'
-          : 'Playlist';
+        : target.kind === 'single'
+          ? 'No album'
+          : target.kind === 'new-album' || target.kind === 'more-albums'
+            ? 'Album'
+            : 'Playlist';
   return (
     <Animated.View style={[styles.tile, style]}>
       <View>
@@ -575,7 +588,11 @@ function QueueZones({ bottom }: { bottom: number }) {
       ]}
     >
       <Ionicons name={icon} size={22} color={hover === i ? colors.accent : colors.text} />
-      <Txt variant="callout" tone={hover === i ? 'accent' : 'primary'} style={{ fontWeight: '700' }}>
+      <Txt
+        variant="callout"
+        tone={hover === i ? 'accent' : 'primary'}
+        style={{ fontWeight: '700' }}
+      >
         {label}
       </Txt>
     </View>
