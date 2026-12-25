@@ -20,7 +20,17 @@ import {
 import { currentTrack, usePlayer } from '../player/store';
 import { shufflePlay, startRadio } from '../radio/start';
 import { bumpLibrary } from '../store/library';
-import { describe, done, fail, ICONS, type Outcome, pickEntity, plural, tracksOf } from './find';
+import {
+  describe,
+  done,
+  fail,
+  ICONS,
+  type Outcome,
+  pickEntity,
+  plural,
+  snapshotUndo,
+  tracksOf,
+} from './find';
 import type { VoiceCommand } from './grammar';
 import { manage } from './manage';
 import { decide, type Entity, rank, voiceIndex } from './resolve';
@@ -33,18 +43,6 @@ export type { Outcome } from './find';
  * loving are quick and reversible (replacing the queue comes with Undo); long-running, privacy
  * and destructive commands ask first (see manage.ts).
  */
-
-/** Undo for anything that replaces the queue: the old queue, song and position come back. */
-export function snapshotUndo(): (() => void) | undefined {
-  const s = usePlayer.getState();
-  if (!s.queue.length) return undefined;
-  const { queue, index, position, playing, context } = s;
-  return () => {
-    void playTracks(queue, index, { shuffle: false, context, position }).then(() => {
-      if (!playing) void pause();
-    });
-  };
-}
 
 /** Plays (or queues) what was asked for. */
 async function playEntity(

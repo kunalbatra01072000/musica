@@ -1,14 +1,73 @@
 import { insertTrack, setTrackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
 import { createPlaylist } from '../db/repos/playlists';
 import { parseCommand } from '../voice/grammar';
-import { matchScore, prepare, soundKey } from '../voice/phonetic';
-import { decide, type EntityRow, loadEntities, rank, VoiceIndex } from '../voice/resolve';
+import { matchOption, matchScore, prepare, soundKey } from '../voice/phonetic';
+import {
+  decide,
+  type EntityRow,
+  hintNames,
+  loadEntities,
+  rank,
+  VoiceIndex,
+} from '../voice/resolve';
 import corpus from './fixtures/voice-corpus.json';
 import { testDb } from './fixtures/db';
 
 describe('voice grammar', () => {
   it.each(corpus as [string, Record<string, unknown>][])('%s', (text, expected) => {
     expect(parseCommand(text)).toMatchObject(expected);
+  });
+
+  it('answers the card when it asked something', () => {
+    expect(parseCommand('yes', 'confirm')).toEqual({ intent: 'yes' });
+    expect(parseCommand('okay do it', 'confirm')).toEqual({ intent: 'yes' });
+    expect(parseCommand('haan', 'confirm')).toEqual({ intent: 'yes' });
+    expect(parseCommand('stop', 'confirm')).toEqual({ intent: 'no' });
+    expect(parseCommand('no wait', 'confirm')).toEqual({ intent: 'no' });
+    expect(parseCommand('stop')).toEqual({ intent: 'pause' });
+    expect(parseCommand('the second one', 'choose')).toEqual({ intent: 'pick', index: 1 });
+    expect(parseCommand('number three', 'choose')).toEqual({ intent: 'pick', index: 2 });
+    expect(parseCommand('pehla wala', 'choose')).toEqual({ intent: 'pick', index: 0 });
+    expect(parseCommand('the last one', 'choose')).toEqual({ intent: 'pick', index: -1 });
+    expect(parseCommand('one', 'choose')).toEqual({ intent: 'pick', index: 0 });
+    expect(parseCommand('cancel', 'choose')).toEqual({ intent: 'no' });
+    // Not an answer: a new command still works while the card waits.
+    expect(parseCommand('next song', 'choose')).toEqual({ intent: 'next' });
+  });
+});
+
+describe('voice choices by name', () => {
+  const options = [
+    { title: 'Solo', subtitle: 'Clean Bandit · What Is Love? · 2018' },
+    { title: 'Solo', subtitle: 'Frank Ocean · Blonde · 2016' },
+  ];
+  it('picks the option a reply names', () => {
+    expect(matchOption(options, 'the 2018 one')).toBe(0);
+    expect(matchOption(options, 'the frank ocean one')).toBe(1);
+    expect(matchOption(options, 'blonde wala')).toBe(1);
+    expect(matchOption(options, 'solo')).toBe(-1);
+    expect(matchOption(options, 'zzz')).toBe(-1);
+  });
+});
+
+describe('recognizer hints', () => {
+  it('put the playing artist first, then playlists, recent and most played', () => {
+    const index = new VoiceIndex([
+      { kind: 'artist', id: 1, name: 'Arijit Singh', plays: 100, recent: 1 },
+      { kind: 'artist', id: 2, name: 'Coldplay', plays: 5, recent: 50 },
+      { kind: 'album', id: 1, name: 'Divide (Deluxe)', plays: 30 },
+      { kind: 'playlist', id: 1, name: 'Gym' },
+      { kind: 'song', id: 1, name: 'Yellow', plays: 1 },
+    ]);
+    expect(hintNames(index, ['Ed Sheeran', 'Arijit Singh'])).toEqual([
+      'Ed Sheeran',
+      'Arijit Singh',
+      'Gym',
+      'Coldplay',
+      'Divide',
+      'Yellow',
+    ]);
+    expect(hintNames(index, [], 2)).toEqual(['Gym', 'Coldplay']);
   });
 });
 

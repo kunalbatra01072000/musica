@@ -11,7 +11,7 @@ import { offlineRecognizer, Speech } from '../native/speech';
 import { duckPlayback, restoreAudioMode } from '../player/engine';
 import { haptic } from '../ui/primitives';
 import { runCommand, type Outcome } from './actions';
-import { parseCommand, type VoiceCommand } from './grammar';
+import { type Awaiting, parseCommand, type VoiceCommand } from './grammar';
 import {
   fallBackToUsEnglish,
   type Heard,
@@ -20,11 +20,13 @@ import {
   listenWhisper,
   offlineLanguage,
 } from './listen';
-import { coreTitle } from './phonetic';
+import { learnedNames } from './aliases';
+import { matchOption } from './phonetic';
 import { loadVoicePrefs, useVoicePrefs } from './prefs';
 import { say, stopSpeaking } from './speak';
-import { voiceIndex } from './resolve';
-import { IDLE, useVoice } from './store';
+import { hintNames, voiceIndex } from './resolve';
+import { IDLE, useVoice, type VoiceOption } from './store';
+import { currentTrack, usePlayer } from '../player/store';
 
 /**
  * The voice assistant's flow: tap → listen (music lowered) → understand → act → show the result.
@@ -38,13 +40,22 @@ const ERROR_MS = 4000;
 let session: Listening | null = null;
 /** What "Confirm" on the card runs. */
 let pending: (() => Promise<Outcome>) | null = null;
+/** The "Which one?" choices on the card, which can also be picked by voice. */
+let choices: VoiceOption[] | null = null;
+
+/** What a reply should answer, if the card asked something. */
+const awaiting = (): Awaiting => (pending ? 'confirm' : choices ? 'choose' : null);
 let dismissTimer: ReturnType<typeof setTimeout> | undefined;
 
 const set = (s: Partial<typeof IDLE>) => useVoice.setState(s);
 
 function dismissLater(ms: number) {
   if (dismissTimer) clearTimeout(dismissTimer);
-  dismissTimer = setTimeout(() => useVoice.setState(IDLE), ms);
+  dismissTimer = setTimeout(() => {
+    pending = null;
+    choices = null;
+    useVoice.setState(IDLE);
+  }, ms);
 }
 
 /** Closes the voice card (and stops listening). */
@@ -53,6 +64,7 @@ export function closeVoice(): void {
   session?.cancel();
   session = null;
   pending = null;
+  choices = null;
   stopSpeaking();
   if (useVoice.getState().phase !== 'downloading') useVoice.setState(IDLE);
 }
@@ -82,15 +94,20 @@ function showError(message: string) {
   dismissLater(ERROR_MS);
 }
 
-/** Names the recognizer should expect: the artists, playlists and albums played most. */
+/**
+ * Names the recognizer should expect: the choices on the card, the playing song's artist and
+ * album, learned names, then playlists and what you've played lately or most (see hintNames).
+ */
 async function libraryNames(limit: number): Promise<string[]> {
   const index = await voiceIndex(await openDb());
-  const kinds = ['artist', 'playlist', 'album'];
-  const names = index.entities
-    .filter((e) => kinds.includes(e.kind))
-    .sort((a, b) => b.plays - a.plays)
-    .map((e) => coreTitle(e.name) || e.name);
-  return [...new Set(names)].slice(0, limit);
+  const now = currentTrack(usePlayer.getState());
+  const first = [
+    ...(choices ?? []).map((c) => c.title),
+    now?.artist,
+    now?.album,
+    ...(await learnedNames().catch(() => [])).slice(0, 20),
+  ].filter((x): x is string => !!x);
+  return hintNames(index, first, limit);
 }
 
 /** Which engine can listen right now. */
@@ -138,25 +155,30 @@ async function listen(kind: 'system' | 'whisper'): Promise<Heard> {
 
 /** Picks the first alternative that means something ("play X" over a misheard "pay X"). */
 function understand(heard: Heard): { text: string; cmd: VoiceCommand } {
-  const parsed = heard.alternatives.map((text) => ({ text, cmd: parseCommand(text) }));
+  const parsed = heard.alternatives.map((text) => ({ text, cmd: parseCommand(text, awaiting()) }));
   return parsed.find((p) => p.cmd.intent !== 'unknown') ?? parsed[0]!;
 }
 
 function show(o: Outcome) {
   switch (o.kind) {
     case 'done':
+      pending = null;
+      choices = null;
       haptic.success();
       speak(o.result.title);
       set({ phase: 'result', result: o.result, level: 0 });
       dismissLater(o.result.undo ? RESULT_MS + 2000 : RESULT_MS);
       return;
     case 'choose':
+      pending = null;
+      choices = o.options;
       haptic.tap();
       speak(o.prompt);
       set({ phase: 'choose', prompt: o.prompt, options: o.options, level: 0 });
       dismissLater(15000);
       return;
     case 'confirm':
+      choices = null;
       haptic.tap();
       speak(o.title);
       pending = o.run;
@@ -174,11 +196,38 @@ function show(o: Outcome) {
       dismissLater(30000);
       return;
     case 'error':
+      pending = null;
+      choices = null;
       showError(o.message);
   }
 }
 
 async function act(text: string, cmd: VoiceCommand) {
+  // Answers to the card: "yes", "no", "the second one", "the Ed Sheeran one".
+  if (cmd.intent === 'yes' && pending) return confirmVoice();
+  if (cmd.intent === 'no' && (pending || choices)) {
+    pending = null;
+    choices = null;
+    show({ kind: 'done', result: { title: 'Cancelled', icon: 'close-circle' } });
+    return;
+  }
+  if (choices) {
+    const options = choices;
+    const i =
+      cmd.intent === 'pick'
+        ? cmd.index < 0
+          ? options.length - 1
+          : cmd.index
+        : cmd.intent === 'unknown'
+          ? matchOption(options, text)
+          : -1;
+    if (cmd.intent === 'pick' && !options[i])
+      return showError(`There are only ${options.length} to choose from`);
+    if (options[i]) {
+      choices = null;
+      return choose(options[i].run);
+    }
+  }
   try {
     show(await runCommand(cmd, show));
   } catch (e) {
@@ -192,7 +241,7 @@ export async function runText(text: string): Promise<void> {
   void loadVoicePrefs();
   if (dismissTimer) clearTimeout(dismissTimer);
   set({ ...IDLE, phase: 'thinking', transcript: text });
-  await act(text, parseCommand(text));
+  await act(text, parseCommand(text, awaiting()));
 }
 
 /** "Confirm" on the card. */

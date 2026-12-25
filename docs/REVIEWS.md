@@ -8,6 +8,18 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v12 from `831928d` (run 51796295870) with Rounds 8–12 (voice assistant, AirPlay, genre and mood pills): `Desktop\musica-v12-ios-release.ipa`; Android `Desktop\musica-v12-android-release.apk` (arm64).
 
+## 2026-12-26 · Round 14 (voice assistant, Phase 3: conversation)
+
+| #     | Review | Status | What changed |
+| ----- | ------ | ------ | ------------ |
+| R14.1 | Answer the card by voice | 🔧 | While the card asks "Are you sure?" or "Which one?", tap the mic and say "yes" / "haan kar do" / "no" / "never mind" / "stop", or "the second one" / "number three" / "pehla wala" / "the last one", or name it ("the Frank Ocean one", "the 2018 one"). Other commands still work while it waits. The "Which one?" card says so under the choices. |
+| R14.2 | Same-named choices looked identical (audit: two "Solo"s) | 🔧 | Song choices now read "artist · album · year" and albums "Album · artist · year" (also on result cards), so two "Solo"s show "Clean Bandit · What Is Love? · 2018" and "Frank Ocean · Blonde · 2016". |
+| R14.3 | Follow-ups about what's playing | 🔧 | "Play more by him" / "is singer ke aur gaane chalao" (shuffles the playing song's artist), "play this album" / "ye pura album chalao", "add it to Road Trip", "now shuffle it", "remove this from the queue". "This / it / that" is the playing song; "this album / this artist" its album and artist. |
+| R14.4 | Removing things, behind confirmation | 🔧 | "Delete this song" / "delete Kesariya" / "ye gaana delete karo" and "delete my gym playlist" always ask on the card (red **Delete**; songs: "Removes the file from musica. This can't be undone."); albums and artists aren't deleted by voice. "Remove this from my gym playlist" / "isko gym playlist se hatao" (with Undo). "Clear the queue" (with Undo; asks first when more than 10 songs). |
+| R14.5 | Learned names | 🔧 | Picking from "Which one?" remembers what was heard for that choice (settings `voice.aliases`, newest 300), so the next "play Solo" plays it straight away. **Settings → Voice assistant → Learned names** shows how many and forgets them. |
+| R14.6 | Recognizer hints follow your listening | 🔧 | The 100 names handed to the on-device recognizer (`contextualStrings`) and Whisper's prompt are now: the choices on the card, the playing song's artist and album, learned names, playlists, the artists and albums played most recently, then the most played. They change as you listen (the index refreshes after plays). |
+| R14.7 | Tests | 🔧 | 25 new corpus utterances (210 in all), answer parsing with the card waiting, naming a choice, hint order, and a library test (two "Solo"s told apart, the pick learned, "this / this album / this artist"). tsc, lint and jest (434 tests) pass. Emulator (release x86_64, typed commands): "crossfade 6 seconds", "make an evolution of demi lovato" (confirm card: 7 eras, replaces the current one), "no" (Cancelled), "turn on internet lookups" (Cancel / Turn on) and "show lyrics" (player opens on lyrics) all worked; the confirm and download-offer cards' buttons were invisible at first (`Button` puts `flex: 1` on an inner view) and are fixed. |
+
 ## 2026-12-26 · Round 13 (voice assistant, Phase 2: do more by voice)
 
 The user asked for Phases 2 and 3 of the voice plan. Earlier decisions stand: spoken replies off by default, the 57 MB voice model only with consent, English/Hinglish first. Long-running (remixes), privacy (internet lookups) and Studio changes ask on the card first; downloads still go through their own consent sheets.

@@ -48,7 +48,18 @@ export type VoiceCommand =
   | { intent: 'open'; screen: Screen }
   | { intent: 'openItem'; what: Subject }
   | { intent: 'setting'; setting: SettingChange }
+  | { intent: 'yes' }
+  | { intent: 'no' }
+  | { intent: 'pick'; index: number }
+  | { intent: 'playThis'; what: 'album' | 'artist'; shuffle?: boolean }
+  | { intent: 'delete'; what: Subject }
+  | { intent: 'removeFrom'; what: Subject; playlist: string }
+  | { intent: 'dequeue' }
+  | { intent: 'clearQueue' }
   | { intent: 'unknown'; text: string };
+
+/** What the card is waiting for: an answer to "Are you sure?" or "Which one?". */
+export type Awaiting = 'confirm' | 'choose' | null;
 
 /**
  * What a command acts on: the playing song (or its album, its artist, the whole queue), a
@@ -748,10 +759,101 @@ function settingRule(s: string): VoiceCommand | null {
   return null;
 }
 
+// ---------- Phase 3: answers, follow-ups, removing things ----------
+
+const YES =
+  /^(?:yes|yeah|yea|yep|yup|sure|ok|okay|confirm|do it|go ahead|go for it|make it|please do|of course|absolutely|haan|han|haa|ha|ji|ji haan|haan ji|theek hai|thik hai|kar do|kardo|chalega|bilkul|haan kar do|yes do it|yes delete it|delete it|turn it on|turn it off)$/;
+const NO =
+  /^(?:no|nope|nah|cancel|cancel it|never mind|nevermind|dont|do not|not now|no thanks|nahi|nahin|nai|mat karo|rehne do|chhodo|chodo|leave it|forget it)$/;
+
+const ORDINALS: [RegExp, number][] = [
+  [/^(?:first|1st|one|1|pehla|pehli|pahla|pahli|top)$/, 0],
+  [/^(?:second|2nd|two|2|dusra|doosra|dusri|doosri)$/, 1],
+  [/^(?:third|3rd|three|3|teesra|tisra|teesri|tisri)$/, 2],
+  [/^(?:last|bottom|akhri|aakhri|last wala)$/, -1],
+];
+
+/** "the second one", "number 2", "option three", "dusra wala" → 1. */
+export function ordinal(s: string): number | null {
+  const core = s
+    .replace(
+      /^(?:play |pick |choose |select |i want |i meant |i mean )?(?:the )?(?:number |option |no )?/,
+      '',
+    )
+    .replace(/ (?:one|wala|vala|wali|vali|option|song|please)$/, '')
+    .trim();
+  for (const [re, i] of ORDINALS) if (re.test(core)) return i;
+  return null;
+}
+
+function followUpRule(s: string): VoiceCommand | null {
+  if (
+    /^(?:play |shuffle )?(?:more |some more |other |all )?(?:songs |music |stuff |tracks )?(?:by|from) (?:him|her|them|this artist|this singer|this band|the same artist|the same singer)$/.test(
+      s,
+    ) ||
+    /^(?:play |shuffle )?(?:this|the) (?:artist|singer|band)$/.test(s) ||
+    /^(?:is|iss|isi) (?:singer|artist|band) (?:ke|ka|ki) (?:aur |or |sab |saare )?(?:gaane|gane|songs)(?: chalao| sunao| bajao| lagao)?$/.test(
+      s,
+    )
+  )
+    return { intent: 'playThis', what: 'artist', shuffle: true };
+  if (
+    /^(?:play |put on )?(?:this|the|the whole|this whole|this entire|the entire|the full) album$/.test(
+      s,
+    ) ||
+    /^play (?:the )?(?:album|record) (?:this|it) (?:is )?(?:from|on)$/.test(s) ||
+    /^(?:ye|yeh|is gaane ka) (?:pura |poora )?album (?:chalao|bajao|sunao|lagao)$/.test(s)
+  )
+    return { intent: 'playThis', what: 'album' };
+  return null;
+}
+
+function removeRule(s: string): VoiceCommand | null {
+  let m: RegExpMatchArray | null;
+  if (/^(?:clear|empty|reset|wipe)(?: the| my)? queue$|^queue (?:clear|khali) karo$/.test(s))
+    return { intent: 'clearQueue' };
+  if (
+    /^(?:remove|take|drop) (?:this|it|this song|that)(?: out)? (?:from|of) (?:the |my )?queue$|^(?:ise|isko|ye gaana) queue se hatao$/.test(
+      s,
+    )
+  )
+    return { intent: 'dequeue' };
+  if (
+    (m = s.match(
+      /^(?:remove|take|delete|drop) (.+?) (?:from|out of|off) (?:my |the )?(.+?) (?:playlist|play list)$/,
+    )) ||
+    (m = s.match(
+      /^(.+?) (?:ko )?(.+?) (?:playlist|play list) (?:se) (?:hatao|nikalo|hata do|nikal do)$/,
+    ))
+  ) {
+    const what = subject(m[1]!);
+    if (what) return { intent: 'removeFrom', what, playlist: m[2]! };
+  }
+  if (
+    (m = s.match(
+      /^(?:delete|erase|trash) (.+?)(?: (?:from|off) (?:my |the )?(?:library|phone|musica|device))?$/,
+    )) ||
+    (m = s.match(/^remove (.+?) (?:from|off) (?:my |the )?(?:library|phone|musica|device)$/)) ||
+    (m = s.match(/^(.+?) (?:delete|hatao|mita do|delete kar do|delete karo)$/))
+  ) {
+    const what = subject(m[1]!);
+    if (what) return { intent: 'delete', what };
+  }
+  return null;
+}
+
 /** Parses what was said. Unrecognized text comes back as `unknown`. */
-export function parseCommand(text: string): VoiceCommand {
+export function parseCommand(text: string, awaiting: Awaiting = null): VoiceCommand {
   const s = normalize(text);
   if (!s) return { intent: 'unknown', text: '' };
+  // Answers to the card come first ("stop" then means "no", "one" the first choice).
+  if (awaiting === 'confirm' && (YES.test(s) || /^(?:yes|haan|ok|okay) /.test(s)))
+    return { intent: 'yes' };
+  if (awaiting && (NO.test(s) || /^(?:stop|no) /.test(s) || s === 'stop')) return { intent: 'no' };
+  if (awaiting === 'choose') {
+    const i = ordinal(s);
+    if (i !== null) return { intent: 'pick', index: i };
+  }
   if (HELP.test(s)) return { intent: 'help' };
   if (NOW_PLAYING.test(s)) return { intent: 'nowPlaying' };
   if (PAUSE.test(s)) return { intent: 'pause' };
@@ -771,7 +873,11 @@ export function parseCommand(text: string): VoiceCommand {
   if (LOVE_ON.test(s)) return { intent: 'love', on: true };
   if (SHOW_LYRICS.test(s)) return { intent: 'lyrics', get: false };
   if (GET_LYRICS.test(s)) return { intent: 'lyrics', get: true };
+  if (YES.test(s)) return { intent: 'yes' };
+  if (NO.test(s)) return { intent: 'no' };
   return (
+    followUpRule(s) ??
+    removeRule(s) ??
     settingRule(s) ??
     createPlaylistRule(s) ??
     remixRule(s) ??

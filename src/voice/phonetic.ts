@@ -146,3 +146,32 @@ export function matchScore(q: Prepared, n: Prepared): number {
   else if (q.key.length >= 4 && n.key.length >= 4) s = Math.max(s, jaroWinkler(q.key, n.key) * 0.9);
   return Math.min(s, 0.97);
 }
+
+/**
+ * A choice named rather than counted ("the Ed Sheeran one", "the 2018 one"): the index of the
+ * option it clearly matches by title or by a part of its subtitle, or -1.
+ */
+export function matchOption(
+  options: { title: string; subtitle?: string | null }[],
+  text: string,
+): number {
+  const said = prepare(
+    text
+      .toLowerCase()
+      .replace(
+        /\b(?:the|that|this|one|wala|vala|wali|by|from|version|song|i meant|i mean|play)\b/g,
+        ' ',
+      )
+      .replace(/\s+/g, ' ')
+      .trim(),
+  );
+  if (!said.folded) return -1;
+  const scores = options.map((o) => {
+    const parts = [o.title, ...(o.subtitle ?? '').split(' · '), `${o.title} ${o.subtitle ?? ''}`];
+    return Math.max(...parts.filter(Boolean).map((p) => matchScore(said, prepare(p))));
+  });
+  const best = Math.max(...scores);
+  const i = scores.indexOf(best);
+  if (best < 0.8 || scores.some((s, j) => j !== i && s > best - 0.05)) return -1;
+  return i;
+}

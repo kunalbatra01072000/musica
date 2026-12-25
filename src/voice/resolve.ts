@@ -19,6 +19,11 @@ export interface Entity {
   count?: number;
   /** Smart playlists pick their own songs (nothing can be added). */
   smart?: boolean;
+  /** Songs: their album; songs and albums: the year. Told apart on "Which one?". */
+  album?: string | null;
+  year?: number | null;
+  /** Last played (ms), for the recognizer's hints. */
+  recent?: number | null;
   /** `scoped` names count only when asked for this kind ("play the Arijit Singh remix"). */
   names: { p: Prepared; weight: number; scoped?: boolean }[];
   /** The name without "(From …)", "feat. …" (folded): the same thing under another kind. */
@@ -39,6 +44,9 @@ export interface EntityRow {
   plays?: number | null;
   count?: number | null;
   smart?: boolean;
+  album?: string | null;
+  year?: number | null;
+  recent?: number | null;
   /** Other names this can be asked for by ("Arijit Singh evolution"). */
   alts?: string[];
   /** Names that count only when this kind is asked for (a remix by its artist's name). */
@@ -61,6 +69,9 @@ export function makeEntity(r: EntityRow): Entity {
     plays: r.plays ?? 0,
     count: r.count ?? undefined,
     smart: r.smart ?? false,
+    album: r.album ?? null,
+    year: r.year ?? null,
+    recent: r.recent ?? null,
     names,
     core: prepare(core || r.name).folded,
     artistP: r.artist ? prepare(r.artist) : null,
@@ -159,9 +170,18 @@ export function decide(cands: Candidate[], sure = SURE): Decision {
 
 export async function loadEntities(db: Db): Promise<EntityRow[]> {
   const [songs, remixes, albums, artists, playlists, genres] = await Promise.all([
-    db.all<{ id: number; name: string; artist: string | null; plays: number }>(
-      `SELECT t.id, t.title AS name, ar.name AS artist, t.play_count AS plays
-       FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id
+    db.all<{
+      id: number;
+      name: string;
+      artist: string | null;
+      plays: number;
+      album: string | null;
+      year: number | null;
+      recent: number | null;
+    }>(
+      `SELECT t.id, t.title AS name, ar.name AS artist, t.play_count AS plays, al.title AS album,
+         COALESCE(t.year, al.year) AS year, t.last_played_at AS recent
+       FROM tracks t LEFT JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id
        WHERE t.id NOT IN (SELECT track_id FROM remixes)`,
     ),
     db.all<{
@@ -180,14 +200,23 @@ export async function loadEntities(db: Db): Promise<EntityRow[]> {
        LEFT JOIN artists ra ON ra.id = r.artist_id
        LEFT JOIN albums ral ON ral.id = r.album_id`,
     ),
-    db.all<{ id: number; name: string; artist: string | null; plays: number; count: number }>(
-      `SELECT al.id, al.title AS name, aa.name AS artist, SUM(t.play_count) AS plays, COUNT(t.id) AS count
+    db.all<{
+      id: number;
+      name: string;
+      artist: string | null;
+      plays: number;
+      count: number;
+      year: number | null;
+      recent: number | null;
+    }>(
+      `SELECT al.id, al.title AS name, aa.name AS artist, SUM(t.play_count) AS plays, COUNT(t.id) AS count,
+         al.year AS year, MAX(t.last_played_at) AS recent
        FROM albums al JOIN tracks t ON t.album_id = al.id
        LEFT JOIN artists aa ON aa.id = al.album_artist_id
        GROUP BY al.id`,
     ),
-    db.all<{ id: number; name: string; plays: number }>(
-      `SELECT ar.id, ar.name, SUM(t.play_count) AS plays
+    db.all<{ id: number; name: string; plays: number; recent: number | null }>(
+      `SELECT ar.id, ar.name, SUM(t.play_count) AS plays, MAX(t.last_played_at) AS recent
        FROM artists ar JOIN track_artists ta ON ta.artist_id = ar.id JOIN tracks t ON t.id = ta.track_id
        GROUP BY ar.id`,
     ),
@@ -233,14 +262,45 @@ export async function loadEntities(db: Db): Promise<EntityRow[]> {
   ];
 }
 
-let cached: { db: Db; library: number; index: Promise<VoiceIndex> } | null = null;
+/**
+ * Names the recognizer should expect (it takes about 100): first `first` (the playing song's
+ * artist and album, learned names), then playlists, what was played lately, and the most
+ * played. The list follows your listening, so it rotates as you play other music.
+ */
+export function hintNames(index: VoiceIndex, first: string[], limit = 100): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (name: string | null | undefined) => {
+    if (!name || out.length >= limit) return;
+    const n = coreTitle(name) || name;
+    const key = prepare(n).folded;
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(n);
+  };
+  first.forEach(add);
+  const named = index.entities.filter((e) => e.kind === 'artist' || e.kind === 'album');
+  index.entities.filter((e) => e.kind === 'playlist').forEach((e) => add(e.name));
+  [...named]
+    .filter((e) => e.recent)
+    .sort((a, b) => (b.recent ?? 0) - (a.recent ?? 0))
+    .slice(0, 30)
+    .forEach((e) => add(e.name));
+  [...named, ...index.entities.filter((e) => e.kind === 'song')]
+    .sort((a, b) => b.plays - a.plays)
+    .forEach((e) => add(e.name));
+  return out;
+}
 
-/** The index for the current library (rebuilt after library edits; plays don't matter much). */
+let cached: { db: Db; version: string; index: Promise<VoiceIndex> } | null = null;
+
+/** The index for the current library (rebuilt after edits, and after plays for the hints). */
 export function voiceIndex(db: Db): Promise<VoiceIndex> {
-  const library = useLibraryVersion.getState().library;
-  if (!cached || cached.db !== db || cached.library !== library) {
+  const v = useLibraryVersion.getState();
+  const library = `${v.library}:${v.plays}`;
+  if (!cached || cached.db !== db || cached.version !== library) {
     const index = loadEntities(db).then((rows) => new VoiceIndex(rows));
-    cached = { db, library, index };
+    cached = { db, version: library, index };
     index.catch(() => {
       if (cached?.index === index) cached = null;
     });

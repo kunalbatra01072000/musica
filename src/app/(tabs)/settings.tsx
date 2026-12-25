@@ -36,6 +36,7 @@ import { Card, Divider, haptic, type IconName, plural, Txt } from '@/ui/primitiv
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 import { confirm, showActions } from '@/ui/sheets';
 import { offlineRecognizer } from '@/native/speech';
+import { aliasCount, forgetAliases } from '@/voice/aliases';
 import { loadVoicePrefs, setSpoken, useVoicePrefs } from '@/voice/prefs';
 import { canSpeak } from '@/voice/speak';
 
@@ -375,8 +376,10 @@ function VoiceSection() {
   const { colors } = useTheme();
   const spoken = useVoicePrefs((s) => s.spoken);
   const [voiceModel, setVoiceModel] = useState(voiceModelInstalled);
+  const [learned, setLearned] = useState(0);
   useEffect(() => {
     void loadVoicePrefs();
+    void aliasCount().then(setLearned);
   }, []);
   const onPhone = offlineRecognizer();
   const speechValue = onPhone
@@ -456,6 +459,26 @@ function VoiceSection() {
                     confirm: `Download · ${VOICE_MODEL.mb} MB`,
                     onConfirm: () => void download(),
                   })
+        }
+      />
+      <Divider inset={56} />
+      <Row
+        icon="school"
+        color="#8E4EC6"
+        title="Learned names"
+        info="When you pick from “Which one?”, musica remembers what it heard for that choice, so saying it again plays it straight away. Stored on this phone only."
+        value={learned ? plural(learned, 'name') : 'None yet'}
+        onPress={
+          learned
+            ? () =>
+                confirm({
+                  title: 'Forget learned names?',
+                  message: 'The voice assistant asks “Which one?” again for those names.',
+                  confirm: 'Forget',
+                  destructive: true,
+                  onConfirm: () => void forgetAliases().then(() => setLearned(0)),
+                })
+            : undefined
         }
       />
     </Card>

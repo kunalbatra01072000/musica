@@ -18,8 +18,20 @@ import {
 import { startAutoLyrics } from '../lyrics/auto';
 import { generateLyricsFlow } from '../lyrics/generateFlow';
 import { setOnline } from '../online/settings';
+import { deleteTracks } from '../db/repos/library';
+import { gcArtwork } from '../lib/maintenance';
+import { deleteQuietly } from '../lib/paths';
 import { CROSSFADE_OPTIONS, fmtRate, SPEEDS } from '../player/crossfade';
-import { setCrossfade, setRate, setSmartShuffle } from '../player/engine';
+import {
+  clearQueue,
+  playTracks,
+  refreshQueue,
+  removeFromQueue,
+  setCrossfade,
+  setRate,
+  setSmartShuffle,
+} from '../player/engine';
+import { shufflePlay } from '../radio/start';
 import { currentTrack, openPlayer, usePlayer } from '../player/store';
 import { remixAvailable, type RemixRequest, useRemixJob } from '../remix/job';
 import { REMIX_LENGTHS } from '../remix/length';
@@ -30,7 +42,16 @@ import { enableStudio } from '../studio/enable';
 import { setStudioMode, STUDIO_MODEL, useStudio } from '../studio/model';
 import { sing } from '../studio/sing';
 import { bumpLibrary } from '../store/library';
-import { done, fail, type Outcome, pickEntity, plural, resolveTarget, type Target } from './find';
+import {
+  done,
+  fail,
+  type Outcome,
+  pickEntity,
+  plural,
+  resolveTarget,
+  snapshotUndo,
+  type Target,
+} from './find';
 import type { Screen, SettingChange, Subject, VoiceCommand } from './grammar';
 import { setSpoken } from './prefs';
 import { rank, voiceIndex } from './resolve';
@@ -446,6 +467,158 @@ function setting(s: SettingChange): Outcome {
   }
 }
 
+// ---------- Follow-ups and removing things ----------
+
+/** "More by him", "play this album": the playing song's artist or album. */
+async function playThis(cmd: Cmd<'playThis'>, after: After): Promise<Outcome> {
+  return resolveTarget(
+    { this: cmd.what },
+    async (t) => {
+      const undo = snapshotUndo();
+      if (cmd.what === 'artist') await shufflePlay(t.tracks, t.context);
+      else await playTracks(t.tracks, 0, { shuffle: !!cmd.shuffle, context: t.context });
+      return done({
+        title: t.name,
+        subtitle: cmd.what === 'artist' ? 'Artist' : 'Album',
+        icon: cmd.what === 'artist' ? 'person' : 'disc',
+        artwork: t.artwork,
+        undo,
+      });
+    },
+    after,
+  );
+}
+
+async function deleteSongs(tracks: TrackRow[]): Promise<Outcome> {
+  const db = await openDb();
+  const paths = await deleteTracks(
+    db,
+    tracks.map((t) => t.id),
+  );
+  paths.forEach(deleteQuietly);
+  await gcArtwork(db);
+  bumpLibrary();
+  await refreshQueue();
+  return done({
+    title:
+      tracks.length === 1
+        ? `Deleted “${tracks[0]!.title}”`
+        : `Deleted ${plural(tracks.length, 'song')}`,
+    icon: 'trash',
+  });
+}
+
+/** Deleting a song (its file) or a playlist: always asked on the card first, and can't be undone. */
+async function remove(cmd: Cmd<'delete'>, after: After): Promise<Outcome> {
+  if ('this' in cmd.what && cmd.what.this === 'queue')
+    return fail('Say “clear the queue” to empty it');
+  return resolveTarget(
+    cmd.what,
+    async (t) => {
+      const e = t.entity;
+      if (e?.kind === 'playlist')
+        return confirm(
+          `Delete “${e.name}”?`,
+          'The playlist goes; its songs stay in your library.',
+          'Delete',
+          'trash',
+          async () => {
+            await deletePlaylist(await openDb(), e.id);
+            bumpLibrary();
+            return done({ title: `Deleted “${e.name}”`, subtitle: 'Playlist', icon: 'trash' });
+          },
+          true,
+        );
+      if (e?.kind !== 'song' && e?.kind !== 'remix')
+        return fail('Delete albums, artists and mixes from their ⋯ menu');
+      const song = t.tracks[0]!;
+      return confirm(
+        `Delete “${song.title}”?`,
+        'Removes the file from musica. This can’t be undone.',
+        'Delete',
+        'trash',
+        () => deleteSongs([song]),
+        true,
+      );
+    },
+    after,
+  );
+}
+
+async function removeFromList(cmd: Cmd<'removeFrom'>, after: After): Promise<Outcome> {
+  const db = await openDb();
+  return pickEntity(
+    { query: cmd.playlist, kinds: ['playlist'] },
+    async (pl) => {
+      if (pl.smart) return fail(`“${pl.name}” is a smart playlist: change its rules instead`);
+      return resolveTarget(
+        cmd.what,
+        async (t) => {
+          const ids = t.tracks.map((x) => x.id);
+          const entries = await db.all<{ id: number; trackId: number }>(
+            `SELECT id, track_id AS trackId FROM playlist_tracks
+             WHERE playlist_id = ? AND track_id IN (${ids.map(() => '?').join(',')})`,
+            [pl.id, ...ids],
+          );
+          if (!entries.length) return fail(`“${t.name}” isn’t in ${pl.name}`);
+          await removeEntries(
+            db,
+            pl.id,
+            entries.map((x) => x.id),
+          );
+          bumpLibrary();
+          return done({
+            title: pl.name,
+            subtitle: `Removed ${entries.length === 1 ? `“${t.tracks[0]!.title}”` : plural(entries.length, 'song')}`,
+            icon: 'remove-circle',
+            undo: () =>
+              void addToPlaylist(
+                db,
+                pl.id,
+                entries.map((x) => x.trackId),
+              ).then(bumpLibrary),
+          });
+        },
+        after,
+      );
+    },
+    after,
+    { anyKind: false },
+  );
+}
+
+function dequeue(): Outcome {
+  const s = usePlayer.getState();
+  const now = currentTrack(s);
+  if (!now) return fail('Nothing is playing');
+  removeFromQueue(s.index);
+  return done({
+    title: 'Removed from the queue',
+    subtitle: now.title,
+    icon: 'remove-circle',
+    artwork: now.artwork,
+  });
+}
+
+function clearAll(): Promise<Outcome> | Outcome {
+  const n = usePlayer.getState().queue.length;
+  if (!n) return fail('The queue is already empty');
+  const run = async (): Promise<Outcome> => {
+    const undo = snapshotUndo();
+    clearQueue();
+    return done({ title: 'Queue cleared', subtitle: plural(n, 'song'), icon: 'trash', undo });
+  };
+  // A short queue just goes (with Undo); a long one asks first.
+  if (n <= 10) return run();
+  return confirm(
+    `Clear the queue?`,
+    `${plural(n, 'song')} come off the queue.`,
+    'Clear',
+    'trash',
+    run,
+  );
+}
+
 /** Phase 2+ commands (playback lives in actions.ts). */
 export async function manage(cmd: VoiceCommand, after: After): Promise<Outcome> {
   switch (cmd.intent) {
@@ -465,6 +638,20 @@ export async function manage(cmd: VoiceCommand, after: After): Promise<Outcome> 
       return openItem(cmd.what, after);
     case 'setting':
       return setting(cmd.setting);
+    case 'playThis':
+      return playThis(cmd, after);
+    case 'delete':
+      return remove(cmd, after);
+    case 'removeFrom':
+      return removeFromList(cmd, after);
+    case 'dequeue':
+      return dequeue();
+    case 'clearQueue':
+      return clearAll();
+    case 'yes':
+    case 'no':
+    case 'pick':
+      return fail('Nothing to answer. Say what to play');
     default:
       return fail('Didn’t understand that. Say “help” for ideas');
   }

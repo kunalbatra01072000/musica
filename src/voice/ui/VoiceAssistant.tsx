@@ -257,6 +257,9 @@ function VoiceCard() {
                 </View>
               </Pressable>
             ))}
+            <Txt variant="caption" tone="tertiary">
+              Tap one, or tap the mic and say “the second one”
+            </Txt>
           </>
         );
         break;

@@ -3,7 +3,9 @@ import { openDb } from '../db/client';
 import { getTracksByIds, type TrackRow } from '../db/repos/library';
 import { moodById } from '../mood/moods';
 import { collectionFromKey, genreCollection } from '../playlists/collections';
+import { pause, playTracks } from '../player/engine';
 import { currentTrack, usePlayer } from '../player/store';
+import { aliasFor, learnAlias } from './aliases';
 import type { PlayKind, Subject } from './grammar';
 import { decide, type Entity, rank, voiceIndex } from './resolve';
 import type { VoiceOption, VoiceResult } from './store';
@@ -36,11 +38,17 @@ export const ICONS: Record<Entity['kind'], VoiceResult['icon']> = {
   genre: 'pricetag',
 };
 
-export const describe = (e: Pick<Entity, 'kind' | 'artist'>) =>
+const join = (...parts: (string | number | null | undefined)[]) =>
+  parts.filter((p) => p !== null && p !== undefined && p !== '').join(' · ') || null;
+
+/** A line under a name; songs and albums show their album and year, so two "Solo"s differ. */
+export const describe = (
+  e: Pick<Entity, 'kind' | 'artist'> & Partial<Pick<Entity, 'album' | 'year'>>,
+) =>
   ({
-    song: e.artist,
+    song: join(e.artist, e.album, e.year),
     remix: 'Remix',
-    album: e.artist ? `Album · ${e.artist}` : 'Album',
+    album: join('Album', e.artist, e.year),
     artist: 'Artist',
     playlist: 'Playlist',
     genre: 'Genre',
@@ -73,12 +81,17 @@ export interface Query {
   whole?: string;
 }
 
-/** Called when a name was picked from a "Which one?" card (learned aliases hook in here). */
-export type OnPicked = (heard: string, e: Entity) => void;
-let picked: OnPicked = () => {};
-export const onPicked = (fn: OnPicked) => {
-  picked = fn;
-};
+/** Undo for anything that replaces the queue: the old queue, song and position come back. */
+export function snapshotUndo(): (() => void) | undefined {
+  const s = usePlayer.getState();
+  if (!s.queue.length) return undefined;
+  const { queue, index, position, playing, context } = s;
+  return () => {
+    void playTracks(queue, index, { shuffle: false, context, position }).then(() => {
+      if (!playing) void pause();
+    });
+  };
+}
 
 /**
  * Finds a name in the library and hands it to `then`: the kinds asked for first, then the whole
@@ -94,6 +107,13 @@ export async function pickEntity(
   const index = await voiceIndex(await openDb());
   const tries: [string, Query['kinds'], string | undefined][] = [[q.query, q.kinds, q.by]];
   const anyKind = opts.anyKind ?? true;
+  // A name picked from "Which one?" before goes straight to that choice.
+  const learned = q.by ? null : await aliasFor(q.query);
+  if (learned) {
+    const e = index.entities.find((x) => x.kind === learned.kind && x.id === learned.id);
+    const kindOk = q.kinds === 'any' || q.kinds.includes(learned.kind);
+    if (e && kindOk && (!opts.accept || opts.accept(e))) return then(e);
+  }
   if (q.whole) tries.push([q.whole, anyKind ? 'any' : q.kinds, undefined]);
   if (q.kinds !== 'any' && anyKind) tries.push([q.query, 'any', undefined]);
   for (const [text, kinds, by] of tries) {
@@ -110,7 +130,7 @@ export async function pickEntity(
           subtitle: describe(c.entity),
           icon: ICONS[c.entity.kind],
           run: async () => {
-            picked(q.query, c.entity);
+            void learnAlias(q.query, c.entity).catch(() => undefined);
             after(await then(c.entity));
           },
         })),
