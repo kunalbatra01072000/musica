@@ -373,6 +373,13 @@ export const MIGRATIONS: string[] = [
   `,
   // An artist's albums (artist pages, album-artist joins).
   `CREATE INDEX albums_artist ON albums(album_artist_id);`,
+  // Your own choices from the player's genre and mood pills (or Edit info): genres_user = 1 when
+  // you set the song's genres (detection and online lookups then leave them alone), mood_user the
+  // mood you picked (a MoodId), which wins over the analysed and online moods.
+  `
+  ALTER TABLE tracks ADD COLUMN genres_user INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tracks ADD COLUMN mood_user TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

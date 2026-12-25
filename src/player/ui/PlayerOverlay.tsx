@@ -44,6 +44,7 @@ import { LyricsPanel } from './LyricsPanel';
 import { ChaptersPanel, SkipButton, SpeedButton, useCurrentChapter } from './LongForm';
 import { QueuePanel } from './QueuePanel';
 import { Scrubber } from './Scrubber';
+import { TagPills } from './TagPills';
 import { useCurrentTrack, usePlayer } from '../store';
 
 type Panel = 'art' | 'lyrics' | 'queue' | 'chapters';
@@ -414,6 +415,9 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                 />
               )}
             </View>
+          )}
+          {expanded && showArt && !mixNow && !longForm && !recording && !isRemixTrack(track) && (
+            <TagPills trackId={track.id} title={track.title} reduced={reduced} />
           )}
           <Scrubber color="#fff" />
           <Transport longForm={longForm} />

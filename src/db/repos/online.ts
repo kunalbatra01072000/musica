@@ -52,7 +52,7 @@ export function pendingLookups(
   return db.all<EnrichCandidate>(
     `SELECT t.id, t.title, ar.name AS artist, al.title AS album, aa.name AS albumArtist, t.duration,
        t.album_id AS albumId, COALESCE(t.year, al.year) AS year,
-       EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id) AS hasGenre
+       (t.genres_user = 1 OR EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id)) AS hasGenre
      FROM tracks t
      LEFT JOIN artists ar ON ar.id = t.artist_id
      LEFT JOIN albums al ON al.id = t.album_id
@@ -127,7 +127,10 @@ export async function saveOnlineMood(db: Db, trackId: number, m: MoodScores, now
  */
 export async function addGenresIfMissing(db: Db, trackId: number, names: string[]): Promise<boolean> {
   if (!names.length) return false;
-  const has = await db.get<{ x: number }>('SELECT 1 AS x FROM track_genres WHERE track_id = ? LIMIT 1', [trackId]);
+  const has = await db.get<{ x: number }>(
+    'SELECT 1 AS x FROM tracks WHERE id = ? AND (genres_user = 1 OR EXISTS (SELECT 1 FROM track_genres WHERE track_id = ?))',
+    [trackId, trackId],
+  );
   if (has) return false;
   let added = false;
   for (const name of names) {

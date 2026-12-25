@@ -740,8 +740,18 @@ export interface TrackPatch {
   genres?: string[];
 }
 
-/** Applies a metadata edit to one or more tracks (bulk edit passes only the changed fields). */
-export async function updateTracks(db: Db, ids: number[], patch: TrackPatch): Promise<void> {
+/**
+ * Applies a metadata edit to one or more tracks (bulk edit passes only the changed fields).
+ * Changing a song's genres makes them yours: detection and online lookups no longer add or remove
+ * any (tracks.genres_user), genres you removed are dismissed as suggestions for the song and ones
+ * you added count as accepted. `reset` (Reset to original) skips that bookkeeping.
+ */
+export async function updateTracks(
+  db: Db,
+  ids: number[],
+  patch: TrackPatch,
+  { reset = false }: { reset?: boolean } = {},
+): Promise<void> {
   const before = new Map((await getTracksByIds(db, ids)).map((t) => [t.id, t]));
   await db.tx(async () => {
     for (const id of ids) {
@@ -861,11 +871,49 @@ export async function updateTracks(db: Db, ids: number[], patch: TrackPatch): Pr
       if (sets.length)
         await db.run(`UPDATE tracks SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
       if (patch.artist !== undefined || patch.title !== undefined) await linkTrackArtists(db, id);
-      if (patch.genres) await setTrackGenres(db, id, patch.genres);
+      if (patch.genres) {
+        const had = reset ? [] : await trackGenres(db, id);
+        await setTrackGenres(db, id, patch.genres);
+        if (!reset) await markUserGenres(db, id, had, await trackGenres(db, id));
+      }
     }
     await cleanupOrphans(db);
   });
   await afterEdit(db, before);
+}
+
+/**
+ * After you changed a song's genres (safe inside db.tx): they're yours from now on, genres you
+ * removed won't be suggested or added back, and ones you added are no longer pending suggestions.
+ */
+async function markUserGenres(
+  db: Db,
+  trackId: number,
+  had: { name: string }[],
+  now: { name: string }[],
+): Promise<void> {
+  const before = new Map(had.map((g) => [normKey(g.name), g.name]));
+  const after = new Map(now.map((g) => [normKey(g.name), g.name]));
+  const removed = [...before].filter(([k]) => !after.has(k));
+  const added = [...after.keys()].filter((k) => !before.has(k));
+  if (!removed.length && !added.length) return;
+  await db.run('UPDATE tracks SET genres_user = 1 WHERE id = ?', [trackId]);
+  for (const k of added)
+    await db.run(
+      "UPDATE genre_suggestions SET status = 'accepted' WHERE track_id = ? AND lower(name) = ?",
+      [trackId, k],
+    );
+  for (const [k, name] of removed) {
+    const r = await db.run(
+      "UPDATE genre_suggestions SET status = 'dismissed' WHERE track_id = ? AND lower(name) = ?",
+      [trackId, k],
+    );
+    if (!r.changes)
+      await db.run(
+        "INSERT OR IGNORE INTO genre_suggestions (track_id, name, score, status) VALUES (?, ?, 0, 'dismissed')",
+        [trackId, name],
+      );
+  }
 }
 
 /** Compares songs before and after an edit and applies its side effects (see afterSongsEdited). */
@@ -967,8 +1015,8 @@ async function refreshRemixChapters(db: Db, songIds: number[]): Promise<void> {
 /** Drops what online services said about songs (they now name another recording). */
 async function forgetSongLookups(db: Db, ids: number[]): Promise<void> {
   for (const id of ids) {
-    const row = await db.get<{ orig: string; online: string | null }>(
-      `SELECT t.original_tags AS orig, o.genres AS online FROM tracks t
+    const row = await db.get<{ orig: string; online: string | null; mine: number }>(
+      `SELECT t.original_tags AS orig, o.genres AS online, t.genres_user AS mine FROM tracks t
        LEFT JOIN track_online o ON o.track_id = t.id WHERE t.id = ?`,
       [id],
     );
@@ -977,7 +1025,7 @@ async function forgetSongLookups(db: Db, ids: number[]): Promise<void> {
     let online: string[] = [];
     try {
       tagged = ((JSON.parse(row.orig) as { genres?: string[] }).genres ?? []).map(normKey);
-      online = row.online ? (JSON.parse(row.online) as string[]) : [];
+      online = row.online && !row.mine ? (JSON.parse(row.online) as string[]) : [];
     } catch {
       // nothing to undo from malformed data
     }
@@ -1002,17 +1050,24 @@ export async function resetTracks(db: Db, ids: number[]): Promise<void> {
     );
     if (!row) continue;
     const o = JSON.parse(row.original_tags) as OriginalTags;
-    await updateTracks(db, [id], {
-      title: o.title,
-      artist: o.artist,
-      album: o.album,
-      albumArtist: o.albumArtist,
-      trackNo: o.trackNo,
-      discNo: o.discNo,
-      year: o.year,
-      composer: o.composer,
-      genres: o.genres,
-    });
+    await updateTracks(
+      db,
+      [id],
+      {
+        title: o.title,
+        artist: o.artist,
+        album: o.album,
+        albumArtist: o.albumArtist,
+        trackNo: o.trackNo,
+        discNo: o.discNo,
+        year: o.year,
+        composer: o.composer,
+        genres: o.genres,
+      },
+      { reset: true },
+    );
+    // Genres and mood you picked are edits too: detection and lookups may fill them in again.
+    await db.run('UPDATE tracks SET genres_user = 0, mood_user = NULL WHERE id = ?', [id]);
     await setTrackArtwork(db, [id], null, null);
   }
   // As on import: a song without an artist takes its album's artist.

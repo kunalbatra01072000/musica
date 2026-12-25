@@ -234,8 +234,9 @@ export function compileRules(rules: SmartRules, now = Date.now(), seed = 0): Com
     sort.field === 'random'
       ? randomOrder(seed)
       : sort.field === 'mood'
-        ? // Songs matched by genre (no mood scores yet) sit in the middle.
-          `COALESCE((SELECT ${mood!.score} FROM track_mood m WHERE m.track_id = t.id AND m.happy IS NOT NULL), 0.5) DESC, ${randomOrder(seed)}`
+        ? // A mood you picked for the song comes first; songs matched by genre (no mood scores
+          // yet) sit in the middle.
+          `CASE WHEN t.mood_user = '${mood!.id}' THEN 2 ELSE COALESCE((SELECT ${mood!.score} FROM track_mood m WHERE m.track_id = t.id AND m.happy IS NOT NULL), 0.5) END DESC, ${randomOrder(seed)}`
         : `${SORT_SQL[sort.field]} ${dir}${sort.field === 'lastPlayedAt' ? ' NULLS LAST' : ''}, t.id ${dir}`;
   const limit = rules.limit && rules.limit > 0 ? Math.floor(rules.limit) : undefined;
   return { where, params, orderBy, limit };

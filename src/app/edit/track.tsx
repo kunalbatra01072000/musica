@@ -173,7 +173,7 @@ export default function EditTrack() {
   const reset = () =>
     confirm({
       title: 'Reset to original?',
-      message: 'Restores the tags read from the file.',
+      message: 'Restores the tags read from the file. Genres and moods you picked go back to automatic.',
       confirm: 'Reset',
       destructive: true,
       onConfirm: async () => {

@@ -103,9 +103,10 @@ export function tracksWithoutLyrics(db: Db): Promise<TrackRow[]> {
   );
 }
 
+/** Songs without a genre (not ones whose genres you cleared on purpose). */
 export function tracksWithoutGenre(db: Db): Promise<TrackRow[]> {
   return db.all<TrackRow>(
-    `${TRACK_SELECT} WHERE t.id NOT IN (SELECT DISTINCT track_id FROM track_genres)
+    `${TRACK_SELECT} WHERE t.id NOT IN (SELECT DISTINCT track_id FROM track_genres) AND t.genres_user = 0
      ORDER BY ar.name COLLATE NOCASE, al.title COLLATE NOCASE, t.disc_no, t.track_no`,
   );
 }
@@ -145,7 +146,7 @@ export async function summarize(db: Db, env: FileEnv): Promise<HealthSummary> {
     untaggedTracks(db),
     missingFiles(db, env),
     db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tracks WHERE id NOT IN (SELECT DISTINCT track_id FROM lyrics)'),
-    db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tracks WHERE id NOT IN (SELECT DISTINCT track_id FROM track_genres)'),
+    db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tracks WHERE genres_user = 0 AND id NOT IN (SELECT DISTINCT track_id FROM track_genres)'),
     orphanFiles(db, env),
     db.get<{ n: number }>('SELECT COUNT(*) AS n FROM tracks'),
   ]);

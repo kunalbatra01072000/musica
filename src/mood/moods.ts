@@ -207,18 +207,24 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`).replace(
 /** Share of the analysed library (by score) a mood can take, at most. */
 const TOP = 0.4;
 
-/** SQL condition (over tracks alias `t`) for songs that fit the mood. Constants only, no params. */
-export function moodCondition(mood: Mood): string {
+/**
+ * SQL condition (over tracks alias `t`) for songs that fit the mood. Constants only, no params.
+ * A mood you picked for a song (tracks.mood_user) wins: the song fits that mood and no other
+ * (`ignorePick` leaves picks out: the mood the song would have on its own).
+ */
+export function moodCondition(mood: Mood, ignorePick = false): string {
   const genres = mood.genres
     .map((g) => `LOWER(g.name) LIKE '%${escapeLike(g)}%' ESCAPE '\\'`)
     .join(' OR ');
-  return `(t.id IN (SELECT track_id FROM (
+  const auto = `(t.id IN (SELECT track_id FROM (
       SELECT m.track_id, ${mood.score} AS s, PERCENT_RANK() OVER (ORDER BY ${mood.score}) AS pr
       FROM track_mood m WHERE m.happy IS NOT NULL
     ) WHERE s >= ${mood.floor} AND pr >= ${1 - TOP})
     OR (t.id NOT IN (SELECT track_id FROM track_mood WHERE happy IS NOT NULL)
       AND EXISTS (SELECT 1 FROM track_genres tg JOIN genres g ON g.id = tg.genre_id
         WHERE tg.track_id = t.id AND (${genres}))))`;
+  if (ignorePick) return auto;
+  return `(COALESCE(t.mood_user, '') = '${mood.id}' OR (t.mood_user IS NULL AND ${auto}))`;
 }
 
 const words = (s: string) =>

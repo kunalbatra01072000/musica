@@ -3,7 +3,9 @@ import { join } from 'node:path';
 
 import { resolveVoice } from '../auto/tree';
 import { saveAnalysis, saveMood } from '../db/repos/analysis';
-import { insertTrack, setTrackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
+import { insertTrack, resetTracks, setTrackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
+import { setSongMood, songMood } from '../db/repos/mood';
+import { saveOnlineMood } from '../db/repos/online';
 import type { Db } from '../db/types';
 import { MOOD_KEYS, type MoodScores, moodForward, parseMoodHeads } from '../ml/mood';
 import { moodFromText } from '../mood/moods';
@@ -176,5 +178,49 @@ describe('mood mixes', () => {
     ]);
     const named = (await resolveVoice(db, 'sunshine'))!;
     expect(named.tracks[named.index]!.title).toBe('Sunshine');
+  });
+});
+
+describe('mood you pick', () => {
+  const idOf = async (db: Db, title: string) =>
+    (await db.get<{ id: number }>('SELECT id FROM tracks WHERE title = ?', [title]))!.id;
+
+  it('wins over the analysed, online and genre moods everywhere moods are used', async () => {
+    const db = await library();
+    const tears = await idOf(db, 'Tears');
+    const club = await idOf(db, 'Club Track');
+    expect(await songMood(db, tears)).toEqual({ mood: 'low', picked: false });
+    expect(await songMood(db, club)).toEqual({ mood: 'dance', picked: false });
+
+    await setSongMood(db, [tears], 'dance');
+    await setSongMood(db, [club], 'chill');
+    expect(await songMood(db, tears)).toEqual({ mood: 'dance', picked: true });
+    expect((await songMood(db, tears, { ignorePick: true })).mood).toBe('low');
+    // Mood mixes (Home, the car, voice and search): in the picked mood only, and first.
+    expect(await titles(db, 'mood-low')).not.toContain('Tears');
+    expect(await titles(db, 'mood-chill')).toContain('Club Track');
+    expect(await titles(db, 'mood-dance')).not.toContain('Club Track');
+    const dance = await collectionTracks(db, collectionFromKey('mood-dance')!);
+    expect(dance[0]!.title).toBe('Tears');
+    // Smart playlist rules: "is not" still keeps songs without a pick.
+    const c = compileRules({
+      root: { match: 'all', rules: [{ field: 'mood', op: 'isNot', value: 'dance' }] },
+    });
+    const rows = await db.all<{ title: string }>(
+      `SELECT t.title FROM tracks t WHERE ${c.where} ORDER BY t.title`,
+      c.params,
+    );
+    expect(rows.map((r) => r.title)).toEqual(['Club Track', 'Lullaby', 'Mystery', 'Old Ballad', 'Rainy Day']);
+
+    // Re-analysis and online lookups don't change it.
+    await saveMood(db, tears, mood({ sad: 0.99 }));
+    await saveOnlineMood(db, tears, mood({ sad: 0.99 }));
+    expect(await songMood(db, tears)).toEqual({ mood: 'dance', picked: true });
+
+    // Automatic again, or after Reset to original.
+    await setSongMood(db, [club], null);
+    expect(await songMood(db, club)).toEqual({ mood: 'dance', picked: false });
+    await resetTracks(db, [tears]);
+    expect((await songMood(db, tears)).picked).toBe(false);
   });
 });

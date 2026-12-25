@@ -13,7 +13,17 @@ import {
   saveMood,
   unanalyzedIds,
 } from '../db/repos/analysis';
-import { insertTrack, LONG_FORM_SECONDS, setTrackGenres, trackGenres, upsertAlbum, upsertArtist } from '../db/repos/library';
+import {
+  insertTrack,
+  LONG_FORM_SECONDS,
+  resetTracks,
+  setTrackGenres,
+  trackGenres,
+  updateTracks,
+  upsertAlbum,
+  upsertArtist,
+} from '../db/repos/library';
+import { addGenresIfMissing } from '../db/repos/online';
 import {
   awaitingAutoLyrics,
   lyricsProgress,
@@ -266,6 +276,47 @@ describe('analysis store', () => {
     await clearDetectedGenres(db);
     expect((await trackGenres(db, t)).map((g) => g.name).sort()).toEqual(['Mine', 'Rock']);
     expect(await trackGenres(db, u)).toEqual([]);
+  });
+
+  it('leaves genres you set yourself alone (redo, detection, lookups) until Reset to original', async () => {
+    const db = await testDb();
+    const t = await addTrack(db, 'Picked', 'LP');
+    await saveAnalysis(db, t, {
+      embedding: null,
+      styles: [[DISCOGS_LABELS.indexOf('Rock---Alternative Rock'), 0.6]],
+    });
+    await addSuggestions(db, t, [{ name: 'Rock', score: 0.6 }, { name: 'Indie Rock', score: 0.3 }]);
+    await acceptSuggestion(db, [t], 'Rock');
+    const names = async () => (await trackGenres(db, t)).map((g) => g.name);
+    const mine = async () =>
+      (await db.get<{ g: number }>('SELECT genres_user AS g FROM tracks WHERE id = ?', [t]))!.g;
+
+    // From the player: swap the detected Rock for Jazz and take the suggested Indie Rock.
+    await updateTracks(db, [t], { genres: ['Jazz', 'Indie Rock'] });
+    expect(await mine()).toBe(1);
+    expect(
+      await db.all('SELECT name, status FROM genre_suggestions WHERE track_id = ? ORDER BY name', [t]),
+    ).toEqual([
+      { name: 'Indie Rock', status: 'accepted' },
+      { name: 'Rock', status: 'dismissed' },
+    ]);
+    expect(await pendingSuggestions(db, t)).toEqual([]);
+    await redetectGenres(db);
+    expect(await names()).toEqual(['Indie Rock', 'Jazz']);
+
+    // Removing every genre is a choice too: nothing fills them in again.
+    await updateTracks(db, [t], { genres: [] });
+    expect(await autoApplyGenres(db)).toBe(0);
+    expect(await addGenresIfMissing(db, t, ['Pop'])).toBe(false);
+    expect(await names()).toEqual([]);
+
+    // Reset to original: the file's (no) genres and automatic again, but the Rock you removed
+    // stays dismissed.
+    await resetTracks(db, [t]);
+    expect(await mine()).toBe(0);
+    expect(await autoApplyGenres(db)).toBe(0);
+    expect(await addGenresIfMissing(db, t, ['Rock', 'Pop'])).toBe(true);
+    expect(await names()).toEqual(['Pop']);
   });
 });
 

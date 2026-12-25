@@ -249,7 +249,7 @@ export async function autoApplyGenres(db: Db, trackIds?: number[], afterOnline =
     `SELECT t.id, a.styles, t.album_id AS albumId, al.title AS album
      FROM tracks t JOIN track_analysis a ON a.track_id = t.id AND a.model = ? AND a.error IS NULL
      LEFT JOIN albums al ON al.id = t.album_id
-     WHERE NOT EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id) ${filter}`,
+     WHERE NOT EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id) AND t.genres_user = 0 ${filter}`,
     [MODEL_ID, ...(trackIds ?? [])],
   );
   const cache = new Map<number, [number, number][] | null>();
@@ -284,14 +284,15 @@ export async function redetectGenres(db: Db): Promise<number> {
 
 /**
  * Removes genres that musica added (detection, and genres found online), keeping genres from the
- * files' own tags and ones you typed. Suggestions are cleared except dismissals.
+ * files' own tags and ones you typed. Suggestions are cleared except dismissals. Songs whose
+ * genres you set yourself (tracks.genres_user) are left as they are.
  */
 export async function clearDetectedGenres(db: Db): Promise<void> {
   const rows = await db.all<{ id: number; orig: string; online: string | null }>(
     `SELECT t.id, t.original_tags AS orig, o.genres AS online FROM tracks t
      LEFT JOIN track_online o ON o.track_id = t.id
-     WHERE t.id IN (SELECT track_id FROM track_analysis WHERE model = ? AND error IS NULL)
-        OR o.genres IS NOT NULL`,
+     WHERE t.genres_user = 0 AND (t.id IN (SELECT track_id FROM track_analysis WHERE model = ? AND error IS NULL)
+        OR o.genres IS NOT NULL)`,
     [MODEL_ID],
   );
   await db.tx(async () => {
