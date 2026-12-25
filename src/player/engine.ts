@@ -436,7 +436,30 @@ function syncIndex() {
   persistSoon();
 }
 
+/** Android reports a source error once, with the status (not part of expo-audio's types). */
+type StatusWithError = AudioPlaylistStatus & { error?: { message?: string } | string | null };
+let lastFailure: { key: string; at: number } | null = null;
+
+/**
+ * A song couldn't be played (damaged file, not really audio…): say so and go on with the next one.
+ * Exported for tests.
+ */
+export function onSourceError(nativeIndex: number): void {
+  const state = get();
+  const at = winStart + nativeIndex;
+  const t = state.queue[at];
+  if (!t) return;
+  // The same failure can arrive with more than one status update.
+  const key = `${t.id}:${at}`;
+  if (lastFailure?.key === key && Date.now() - lastFailure.at < 3000) return;
+  lastFailure = { key, at: Date.now() };
+  toast(`Can't play "${t.title}": the file is damaged or isn't audio`, 'alert-circle');
+  if (at < state.queue.length - 1) void rebuild(at + 1, { play: true });
+  else set({ playing: false });
+}
+
 function onStatus(s: AudioPlaylistStatus) {
+  if ((s as StatusWithError).error && inSync()) onSourceError(s.currentIndex);
   syncIndex();
   const state = get();
   const t = currentTrack(state);

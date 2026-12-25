@@ -1,3 +1,43 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+index bf3f9c5..b4fc7c8 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+@@ -146,12 +146,27 @@ class AudioPlaylist(
+       return
+     }
+     ref.seekToDefaultPosition(index)
++    prepareIfIdle()
++  }
++
++  // After a playback error ExoPlayer stays idle until prepare() is called again; prepare() only ran
++  // on the initial load, so one unplayable file left the playlist unable to play anything else.
++  private fun prepareIfIdle() {
++    if (ref.playbackState == Player.STATE_IDLE && ref.mediaItemCount > 0) {
++      ref.prepare()
++    }
++  }
++
++  override fun play() {
++    prepareIfIdle()
++    ref.play()
+   }
+ 
+   fun add(source: AudioSource) {
+     val mediaItem = createMediaItemForSource?.invoke(source) ?: return
+     sources.add(source)
+     ref.addMediaItem(mediaItem)
++    prepareIfIdle()
+     sendStatusUpdate(mapOf("trackCount" to trackCount))
+   }
+ 
+@@ -162,6 +177,7 @@ class AudioPlaylist(
+     val mediaItem = createMediaItemForSource?.invoke(source) ?: return
+     sources.add(index, source)
+     ref.addMediaItem(index, mediaItem)
++    prepareIfIdle()
+     sendStatusUpdate(mapOf("trackCount" to trackCount))
+   }
+ 
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
 index 18203a3..0810094 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt

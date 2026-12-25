@@ -23,6 +23,7 @@ jest.mock('expo-audio', () => ({
   setAudioModeAsync: async () => undefined,
   requestNotificationPermissionsAsync: async () => undefined,
 }));
+jest.mock('../store/toast', () => ({ toast: jest.fn() }));
 jest.mock('expo-asset', () => ({
   Asset: { fromModule: () => ({ downloadAsync: async () => undefined, localUri: null }) },
 }));
@@ -31,9 +32,11 @@ jest.mock('../db/client', () => ({
 }));
 
 // eslint-disable-next-line import/first
-import { clearQueue, pause, playCurrentFrom, playTracks } from '../player/engine';
+import { clearQueue, onSourceError, pause, playCurrentFrom, playTracks } from '../player/engine';
 // eslint-disable-next-line import/first
 import { usePlayer } from '../player/store';
+// eslint-disable-next-line import/first
+import { toast } from '../store/toast';
 
 const remix = { id: 7, title: 'Evolution', duration: 540, filePath: 'music/remix-x.m4a' } as TrackRow;
 
@@ -88,5 +91,31 @@ describe('lock screen session (Android Media3 crash)', () => {
       expect.anything(),
       expect.objectContaining({ showSeekForward: true }),
     );
+  });
+});
+
+describe('songs that can\'t be played', () => {
+  const songs = [1, 2, 3].map((id) => ({ ...remix, id, title: `Song ${id}` }) as TrackRow);
+
+  it('tells the user and goes on with the next song', async () => {
+    await playTracks(songs, 0);
+    jest.clearAllMocks();
+    onSourceError(0);
+    await new Promise((r) => setImmediate(r));
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('Song 1'), 'alert-circle');
+    expect(usePlayer.getState().index).toBe(1);
+    expect(mockNative.play).toHaveBeenCalled();
+    // A repeat of the same failure isn't reported twice.
+    onSourceError(0);
+    expect(toast).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops at the end of the queue', async () => {
+    await playTracks(songs, 2);
+    jest.clearAllMocks();
+    onSourceError(2);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(usePlayer.getState().index).toBe(2);
+    expect(usePlayer.getState().playing).toBe(false);
   });
 });
