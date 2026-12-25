@@ -58,6 +58,7 @@ import { getSetting, setSetting } from '../db/repos/settings';
 import { migrate, REPAIRS_VERSION, SCHEMA_VERSION } from '../db/migrations';
 import { placeImported } from '../import/destination';
 import { importOne, type ImportEnv, metaFromFilename, resolveMetadata } from '../import/pipeline';
+import { skipReason } from '../import/queue';
 import { moveAlbumSong } from '../lib/albumOrder';
 import { rankAlbums } from '../lib/albumTargets';
 import { memorySource } from '../lib/bytes';
@@ -1409,5 +1410,27 @@ describe('release as singles', () => {
       releaseType: 'album',
     });
     expect((await listAlbums(db)).map((x) => x.title)).toEqual(['Live']);
+  });
+});
+
+describe('imports that are not audio', () => {
+  it('skips them with a reason and keeps them out of the library', async () => {
+    const db = await testDb();
+    const files: Files = new Map([
+      ['broken.wav', new TextEncoder().encode('not a wave file')],
+      ['fake.mp3', cat(id3v2([textFrame('TIT2', 'Fake')]), new Uint8Array(300))],
+      // Real audio with a damaged tag still imports.
+      ['ok.mp3', cat(id3v2([['TIT2', new Uint8Array([9])]]), mp3Frames(5))],
+    ]);
+    const env = fakeEnv(db, files);
+    const out = [];
+    for (const name of [...files.keys()]) out.push(await importOne(env, { uri: name, name }));
+    expect(out.map((o) => o.status)).toEqual(['invalid', 'invalid', 'added']);
+    expect(out[0]).toEqual({ status: 'invalid', reason: 'Not a WAVE file' });
+    expect(skipReason(out[1]!)).toBe('No audio found in the file');
+    expect(skipReason(out[2]!)).toBeNull();
+    expect((await listTracks(db)).map((t) => t.originalName)).toEqual(['ok.mp3']);
+    expect(await listAlbums(db)).toHaveLength(1);
+    expect(env.discarded).toHaveLength(2);
   });
 });

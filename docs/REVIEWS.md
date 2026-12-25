@@ -8,6 +8,12 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v12 from `831928d` (run 51796295870) with Rounds 8–12 (voice assistant, AirPlay, genre and mood pills): `Desktop\musica-v12-ios-release.ipa`; Android `Desktop\musica-v12-android-release.apk` (arm64).
 
+## 2026-12-26 · Retest of v12 (independent emulator audit)
+
+| #         | Review                                                                                       | Status | What changed |
+| --------- | -------------------------------------------------------------------------------------------- | ------ | ------------ |
+| Retest R2 | A 15-byte "broken.wav" (text, not audio) was imported as a song and a single called "broken" | 🔧     | Imports now check that a file holds audio before adding it: WAVE needs its fmt and data chunks, FLAC its STREAMINFO, MP4/M4A an ftyp box, MP3/AAC real frames (after any ID3 tags). Files that fail are skipped and their staged copy is deleted. Tags are still read tolerantly, so audio with broken or missing tags imports as before. The import summary counts them as skipped, and its **Details** button lists each skipped file with the reason ("Not a WAVE file", "No audio found in the file", "Damaged FLAC file"…). Not yet checked on a device: the emulator build was blocked by other builds on the machine. |
+
 ## 2026-12-25 · Round 12 (voice assistant, MVP)
 
 The user's request: "On opening musica, user should see a voice assistant icon that can help them play songs, albums, remixes etc… operate musica with their voice… keep it on-device", with no heavy LLM. Decisions: English and Hinglish first (Hindi later); a one-time ~57 MB fallback model with consent is OK; lower the music while listening; spoken replies off (card and haptic only); mic floating above the tab bar. Delete by voice, wake word and Siri App Intents are for later phases.

@@ -4,7 +4,12 @@ import { bumpLibrary } from '../store/library';
 import { useToast } from '../store/toast';
 import { deviceEnv, type DeviceImportItem } from './deviceEnv';
 import { placeImported } from './destination';
-import { importOne, type ImportEnv } from './pipeline';
+import { importOne, type ImportEnv, type ImportOutcome } from './pipeline';
+
+export interface SkippedFile {
+  name: string;
+  reason: string;
+}
 
 export interface ImportState {
   running: boolean;
@@ -12,8 +17,8 @@ export interface ImportState {
   processed: number;
   added: number;
   duplicates: number;
-  unsupported: number;
-  failed: { name: string; error: string }[];
+  /** Files not imported, and why (not audio, damaged, unsupported or failed). */
+  skipped: SkippedFile[];
   current?: string;
 }
 
@@ -23,8 +28,7 @@ const initial: ImportState = {
   processed: 0,
   added: 0,
   duplicates: 0,
-  unsupported: 0,
-  failed: [],
+  skipped: [],
 };
 
 export const useImport = create<ImportState>(() => initial);
@@ -39,11 +43,25 @@ export function whenImported(fn: () => void): void {
   else fn();
 }
 
+/** Why an import outcome left the file out, or null when it's in the library. */
+export function skipReason(out: ImportOutcome): string | null {
+  switch (out.status) {
+    case 'invalid':
+      return out.reason;
+    case 'unsupported':
+      return 'Not a supported audio format';
+    case 'failed':
+      return out.error;
+    default:
+      return null;
+  }
+}
+
 export function summarize(s: ImportState): string {
   const parts: string[] = [];
   if (s.added) parts.push(`${s.added} added`);
   if (s.duplicates) parts.push(`${s.duplicates} already in library`);
-  if (s.failed.length + s.unsupported) parts.push(`${s.failed.length + s.unsupported} skipped`);
+  if (s.skipped.length) parts.push(`${s.skipped.length} skipped`);
   return parts.join(' · ') || 'Nothing imported';
 }
 
@@ -86,9 +104,9 @@ async function run() {
         processed: s.processed + 1,
         added: s.added + (out.status === 'added' ? 1 : 0),
         duplicates: s.duplicates + (out.status === 'duplicate' ? 1 : 0),
-        unsupported: s.unsupported + (out.status === 'unsupported' ? 1 : 0),
-        failed:
-          out.status === 'failed' ? [...s.failed, { name: item.name, error: out.error }] : s.failed,
+        skipped: skipReason(out)
+          ? [...s.skipped, { name: item.name, reason: skipReason(out)! }]
+          : s.skipped,
       }));
       const s = useImport.getState();
       if (toastId)
@@ -105,7 +123,7 @@ async function run() {
     }
   } catch (e) {
     useImport.setState((s) => ({
-      failed: [...s.failed, { name: 'import', error: (e as Error).message }],
+      skipped: [...s.skipped, { name: 'Import', reason: (e as Error).message }],
     }));
   } finally {
     const s = useImport.getState();
@@ -114,19 +132,32 @@ async function run() {
     if (toastId) useToast.getState().hide(toastId);
     toastId = null;
     const into = [...placed.values()];
-    const skipped = s.failed.length + s.unsupported;
+    const skipped = s.skipped.length;
     const message =
       into.length === 1
         ? `${into[0]!.count} song${into[0]!.count > 1 ? 's' : ''} added to ${into[0]!.name}${
             skipped ? ` · ${skipped} skipped` : ''
           }`
         : summarize(s);
-    useToast
-      .getState()
-      .show(
-        { message, icon: s.added || into.length ? 'checkmark-circle' : 'information-circle' },
-        3200,
-      );
+    useToast.getState().show(
+      {
+        message,
+        icon: s.added || into.length ? 'checkmark-circle' : 'information-circle',
+        // Which files were skipped, and why.
+        action: skipped
+          ? {
+              label: 'Details',
+              // Loaded on tap: the import queue stays free of UI code.
+              onPress: () =>
+                (
+                  // eslint-disable-next-line @typescript-eslint/no-require-imports
+                  require('../ui/importSkipped') as typeof import('../ui/importSkipped')
+                ).showSkipped(s.skipped),
+            }
+          : undefined,
+      },
+      skipped ? 6000 : 3200,
+    );
     for (const fn of afterRun.splice(0)) fn();
   }
 }

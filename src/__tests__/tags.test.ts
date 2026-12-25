@@ -1,6 +1,7 @@
 import { type ByteSource, memorySource } from '../lib/bytes';
 import { readTags } from '../tags';
 import { resolveTcon } from '../tags/genres';
+import { audioProblem } from '../tags/validate';
 import {
   apicFrame,
   cat,
@@ -257,5 +258,62 @@ describe('wav', () => {
     const { tags } = await readTags(memorySource(bytes), 'wav');
     expect(tags.title).toBe('ID3 Title');
     expect(tags.picture).toBeDefined();
+  });
+});
+
+describe('audio check', () => {
+  const enc = (t: string) => new TextEncoder().encode(t);
+  const problem = (b: Uint8Array, hint?: Parameters<typeof audioProblem>[1]) =>
+    audioProblem(memorySource(b), hint);
+  const mp4Song = (moovFirst: boolean) =>
+    mp4({
+      title: 'T',
+      artist: 'A',
+      album: 'B',
+      track: [1, 1],
+      disc: [1, 1],
+      year: '2008',
+      timescale: 1000,
+      duration: 1000,
+      moovFirst,
+    });
+
+  it('accepts audio in each container, also with broken or no tags', async () => {
+    expect(await problem(mp3Frames(5), 'mp3')).toBeNull();
+    expect(await problem(cat(id3v2([textFrame('TIT2', 'x')]), mp3Frames(5)), 'mp3')).toBeNull();
+    // A damaged ID3 frame inside a valid tag, and a lone frame with an ID3v1 tag.
+    expect(
+      await problem(cat(id3v2([['TIT2', new Uint8Array([9, 9])]]), mp3Frames(3)), 'mp3'),
+    ).toBeNull();
+    expect(await problem(cat(mp3Frames(1), id3v1('t', 'a', 1)), 'mp3')).toBeNull();
+    expect(await problem(wav({ seconds: 1, info: {} }), 'wav')).toBeNull();
+    expect(
+      await problem(flac({ sampleRate: 44100, totalSamples: 100, comments: [] }), 'flac'),
+    ).toBeNull();
+    expect(await problem(mp4Song(true), 'm4a')).toBeNull();
+    expect(await problem(mp4Song(false), 'm4a')).toBeNull();
+  });
+
+  it('rejects files that only look like audio by name', async () => {
+    expect(await problem(enc('not a wave file'), 'wav')).toBe('Not a WAVE file');
+    expect(await problem(enc('hello world, this is text'), 'mp3')).toBe(
+      'No audio found in the file',
+    );
+    expect(await problem(new Uint8Array(0), 'mp3')).toBe('Empty or too small to be audio');
+    // Tags but no audio after them.
+    expect(await problem(cat(id3v2([textFrame('TIT2', 'x')]), new Uint8Array(400)), 'mp3')).toBe(
+      'No audio found in the file',
+    );
+    expect(await problem(cat(enc('RIFF'), [4, 0, 0, 0], enc('WAVE')), 'wav')).toMatch(
+      /Damaged WAVE/,
+    );
+    // A RIFF header and format chunk but no data chunk.
+    const noData = wav({ seconds: 0, info: {} });
+    const i = new TextDecoder('latin1').decode(noData).indexOf('data');
+    expect(await problem(noData.slice(0, i), 'wav')).toBe('Damaged WAVE file (no audio data)');
+    expect(await problem(cat(enc('fLaC'), [4, 0, 0, 8], new Uint8Array(8)), 'flac')).toMatch(
+      /Damaged FLAC/,
+    );
+    expect(await problem(enc('just some bytes here'), 'm4a')).toBe('Not an MP4/M4A file');
   });
 });

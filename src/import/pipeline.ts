@@ -15,7 +15,8 @@ import {
 } from '../db/repos/library';
 import { setLyrics } from '../db/repos/lyrics';
 import type { Db } from '../db/types';
-import { extOf, formatFromName, readTags, type RawTags } from '../tags';
+import { emptyTags, extOf, formatFromName, readTags, type RawTags } from '../tags';
+import { audioProblem } from '../tags/validate';
 
 export interface ImportItem {
   uri: string;
@@ -26,6 +27,8 @@ export type ImportOutcome =
   | { status: 'added'; trackId: number; albumId: number }
   | { status: 'duplicate'; trackId: number }
   | { status: 'unsupported' }
+  /** Not audio (or damaged beyond playing), though named like an audio file. */
+  | { status: 'invalid'; reason: string }
   | { status: 'failed'; error: string };
 
 /** Platform services the pipeline needs; swapped for fakes in tests. */
@@ -95,10 +98,17 @@ export async function importOne(env: ImportEnv, item: ImportItem): Promise<Impor
 
     const src = await env.open(staged.uri);
     let parsed: Awaited<ReturnType<typeof readTags>>;
+    let problem: string | null;
     try {
-      parsed = await readTags(src, hint);
+      // Only the audio itself is checked: broken tags still import.
+      problem = await audioProblem(src, hint);
+      parsed = problem ? { tags: emptyTags() } : await readTags(src, hint);
     } finally {
       src.close();
+    }
+    if (problem) {
+      env.discard(staged.uri);
+      return { status: 'invalid', reason: problem };
     }
     const { tags } = parsed;
     const format = parsed.format ?? hint;
