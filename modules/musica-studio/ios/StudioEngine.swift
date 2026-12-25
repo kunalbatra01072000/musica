@@ -177,7 +177,8 @@ final class StudioEngine {
     engine.stop()
     playing = false
     let session = AVAudioSession.sharedInstance()
-    try? session.setCategory(.playback, mode: .default, options: [])
+    // Back to the player's session: long-form playback, which AirPlay needs (see musica-media AirPlay.swift).
+    try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
     try? session.setActive(false, options: .notifyOthersOnDeactivation)
   }
 

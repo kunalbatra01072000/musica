@@ -1,3 +1,4 @@
+import AVFoundation
 import ExpoModulesCore
 import UIKit
 
@@ -58,6 +59,28 @@ public class MusicaMediaModule: Module {
     Function("setKeepAwake") { (on: Bool) in
       DispatchQueue.main.async {
         UIApplication.shared.isIdleTimerDisabled = on
+      }
+    }
+
+    Function("enableLongFormAudio") { () -> Bool in
+      return LongFormAudio.enable()
+    }
+
+    Function("audioRoute") { () -> [String: Any] in
+      let session = AVAudioSession.sharedInstance()
+      return [
+        "category": session.category.rawValue,
+        "policy": LongFormAudio.routeSharingPolicy,
+        "outputs": session.currentRoute.outputs.map { ["type": $0.portType.rawValue, "name": $0.portName] },
+      ]
+    }
+
+    View(AirPlayButtonView.self) {
+      Prop("color") { (view: AirPlayButtonView, color: UIColor?) in
+        view.picker.tintColor = color ?? .white
+      }
+      Prop("activeColor") { (view: AirPlayButtonView, color: UIColor?) in
+        view.picker.activeTintColor = color ?? .systemBlue
       }
     }
 

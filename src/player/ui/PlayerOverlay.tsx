@@ -39,6 +39,7 @@ import { isRemixTrack, useMixArt, useMixNow } from '../../remix/useRemix';
 import { MixArt } from '../../remix/ui/MixArt';
 import { Artwork, Glass, haptic, IconButton, PressableScale, Txt } from '../../ui/primitives';
 import { cycleRepeat, isRecording, next, previous, togglePlay, toggleShuffle } from '../engine';
+import { AirPlayButton } from './AirPlayButton';
 import { LyricsPanel } from './LyricsPanel';
 import { ChaptersPanel, SkipButton, SpeedButton, useCurrentChapter } from './LongForm';
 import { QueuePanel } from './QueuePanel';
@@ -454,6 +455,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                 onPress={() => setPanel(shown === 'chapters' ? 'art' : 'chapters')}
               />
             )}
+            <AirPlayButton color="#fff" activeColor={palette?.accent ?? '#fff'} />
             <IconButton
               name={shown === 'queue' ? 'list-circle' : 'list'}
               label="Queue"

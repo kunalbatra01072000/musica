@@ -29,6 +29,18 @@ declare class MusicaMediaModule extends NativeModule<Events> {
   ): Promise<{ ip?: string | null; port: number }>;
   stopServer(): void;
   setKeepAwake(on: boolean): void;
+  /**
+   * iOS: puts the `.playback` session on the long-form route-sharing policy (AirPlay to TVs and
+   * speakers) and keeps it there whenever the category returns to `.playback`. Recording
+   * categories are left alone. True when applied. Missing on Android and in builds before AirPlay.
+   */
+  enableLongFormAudio?(): boolean;
+  /** iOS: the audio session's category, route-sharing policy and current outputs (diagnostics). */
+  audioRoute?(): {
+    category: string;
+    policy: string;
+    outputs: { type: string; name: string }[];
+  };
 }
 
 /** modules/musica-media. Null in Jest and in builds made before the module existed. */

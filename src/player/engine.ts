@@ -6,7 +6,6 @@ import {
   createAudioPlayer,
   createAudioPlaylist,
   requestNotificationPermissionsAsync,
-  setAudioModeAsync,
 } from 'expo-audio';
 import { AppState, Platform } from 'react-native';
 
@@ -37,6 +36,7 @@ import {
   shuffleUpcoming,
   unshuffle,
 } from './queue';
+import { applyPlaybackSession } from './session';
 import { currentTrack, type PlayerState, type RepeatMode, usePlayer } from './store';
 
 /**
@@ -162,11 +162,7 @@ function ensurePlaylist(): Promise<AudioPlaylist> {
   if (playlist) return Promise.resolve(playlist);
   init ??= (async () => {
     await loadPrefs();
-    await setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldPlayInBackground: true,
-      interruptionMode: 'doNotMix',
-    });
+    await applyPlaybackSession();
     await loadFallbackArtwork();
     // Android 13+: media controls in the notification shade need this permission.
     if (Platform.OS === 'android')
@@ -560,14 +556,12 @@ export async function pause(): Promise<void> {
   playlist?.pause();
 }
 
-/** Puts back the player's audio session after Studio used the microphone. */
+/**
+ * Puts back the player's audio session (and its AirPlay route) after anything used the
+ * microphone: Studio, voice input.
+ */
 export async function restoreAudioMode(): Promise<void> {
-  await setAudioModeAsync({
-    playsInSilentMode: true,
-    shouldPlayInBackground: true,
-    interruptionMode: 'doNotMix',
-    allowsRecording: false,
-  }).catch(() => undefined);
+  await applyPlaybackSession().catch(() => undefined);
 }
 
 /** Starts or continues playback (no-op when already playing). */

@@ -8,6 +8,12 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v10 from `4d80aa4` (run 51687970261) with Rounds 8 and 9. The Android cover fix (Retest row) came after it and only changes Android.
 
+## 2026-12-25 · Round 11 (AirPlay to a TV)
+
+| #     | Review | Status | What changed |
+| ----- | ------ | ------ | ------------ |
+| R11.1 | "iPhone connected to TV, but musica didn't play on TV" (AirPlay) | 🔧 | Cause (from expo-audio 58.0.12's iOS source; the iPhone wasn't connected, so no device log): expo-audio sets the session to `.playback` without a route-sharing policy, and every `setAudioModeAsync` (and Studio's teardown) put it back to `.default`. Apple's AirPlay guide requires `.longFormAudio` for music apps: the AirPlay menu on the Now Playing card picks the long-form (music) route, so a `.default` app stayed on the phone. Now the player session (at start, after Studio and after any microphone use via `restoreAudioMode`) is `.playback` with `.longFormAudio` (musica-media `enableLongFormAudio`, `src/player/session.ts`), and it's reapplied whenever the category comes back to `.playback` (Studio, voice input, a media services reset). Recording categories are left alone. The player has an AirPlay button (system `AVRoutePickerView`, next to Queue; iOS, new builds only). Screen Mirroring already took `.playback` audio and still does. No entitlement or extension; Android unchanged (no Cast; its output switcher is the system one). Needs an iPhone check with the TV. |
+
 ## 2026-12-25 · Round 10 (iPhone v10 feedback)
 
 | #     | Review                                                                                                                                                   | Status | What changed |
