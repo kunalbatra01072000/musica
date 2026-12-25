@@ -6,7 +6,7 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **On the iPhone (build from `436711f`, 2026-12-25):** everything up to Round 7, including R7.19. The repo is public now, so iOS builds are free and unlimited (if Apple Silicon runners are scarce, build on `macos-26-intel`).
 
-**Built, not yet installed:** iOS v12 from `831928d` (run 51796295870) with Rounds 8–12 (voice assistant, AirPlay, genre and mood pills): `Desktop\musica-v12-ios-release.ipa`; Android `Desktop\musica-v12-android-release.apk` (arm64).
+**Built, not yet installed:** iOS v13 from `474005e` (run 51851486515, build 14) with Rounds 8–14 (voice assistant Phases 1–3, AirPlay, genre and mood pills, Retest fixes): `musica-v13-ios-release.ipa`; Android `musica-v13-android-release.apk` (arm64), both in the project session's `files\builds` folder.
 
 ## 2026-12-26 · Round 14 (voice assistant, Phase 3: conversation)
 
