@@ -8,6 +8,7 @@ import { useQuery } from '../../hooks/useQuery';
 import { layout, radius, space } from '../../theme/tokens';
 import { Artwork, PressableScale, SectionHeader, Txt } from '../../ui/primitives';
 import { remixAvailable } from '../job';
+import { parseRecipe, remixLabel } from '../labels';
 
 /** Home: make a remix, your remixes, and artists whose evolution could be a remix. */
 export function RemixShelf({ tile }: { tile: number }) {
@@ -52,11 +53,7 @@ export function RemixShelf({ tile }: { tile: number }) {
                 {t.title}
               </Txt>
               <Txt variant="subhead" tone="secondary" numberOfLines={1}>
-                {t.kind === 'evolution'
-                  ? 'Evolution'
-                  : t.kind === 'album'
-                    ? 'Album remix'
-                    : 'Remix'}
+                {remixLabel(t.kind, parseRecipe(t.recipe))}
               </Txt>
             </View>
           </PressableScale>

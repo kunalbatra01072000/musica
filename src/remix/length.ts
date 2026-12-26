@@ -1,5 +1,5 @@
 import type { Rhythm } from './analyze';
-import { planRemix, type PlanOptions, type RemixSong } from './plan';
+import { planRemix, type PlanOptions, type Recipe, type RemixSong } from './plan';
 
 /** Remix lengths offered in Settings for album and evolution remixes. */
 export type RemixLength = 'short' | 'medium' | 'long';
@@ -64,13 +64,14 @@ export function estimateLength(
   durations: number[],
   scale: number,
   kind: PlanOptions['kind'] = 'mix',
+  recipe?: Recipe,
 ): number {
   if (durations.length < 2) return 0;
-  const key = `${kind}|${scale}|${durations.map(Math.round).join(',')}`;
+  const key = `${kind}|${scale}|${JSON.stringify(recipe ?? {})}|${durations.map(Math.round).join(',')}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const songs = durations.map((d, i) => standIn(i + 1, Math.max(45, d), 116 + ((i * 5) % 12)));
-  const seconds = planRemix(songs, { seed: 1, keepOrder: true, kind, scale }).duration;
+  const seconds = planRemix(songs, { seed: 1, keepOrder: true, kind, scale, recipe }).duration;
   if (cache.size > 300) cache.clear();
   cache.set(key, seconds);
   return seconds;

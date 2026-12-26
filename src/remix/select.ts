@@ -170,6 +170,9 @@ export function swapCaption(song: EraSong, era: Era): string {
 /** Most songs in one remix. */
 export const MAX_SONGS = 25;
 
+/** Most songs in a medley (hooks only, so more fit). */
+export const MAX_MEDLEY_SONGS = 40;
+
 /**
  * The songs of an album remix, in album order: songs long enough to mix (no interludes, skits
  * or audiobook chapters, and not remixes); a long album keeps its most played songs.

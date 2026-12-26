@@ -116,10 +116,14 @@ export async function remixTrackIds(db: Db): Promise<Set<number>> {
   );
 }
 
-/** Remix songs, newest first. */
-export function listRemixTracks(db: Db, limit = 20): Promise<(TrackRow & { kind: RemixKind })[]> {
+/** Remix songs, newest first (with their recipe, as JSON, when they have one). */
+export function listRemixTracks(
+  db: Db,
+  limit = 20,
+): Promise<(TrackRow & { kind: RemixKind; recipe: string | null })[]> {
   return db.all(
-    `${TRACK_SELECT.replace('SELECT', 'SELECT r.kind,')} JOIN remixes r ON r.track_id = t.id
+    `${TRACK_SELECT.replace('SELECT', "SELECT r.kind, json_extract(r.plan, '$.recipe') AS recipe,")}
+     JOIN remixes r ON r.track_id = t.id
      ORDER BY r.created_at DESC LIMIT ?`,
     [limit],
   );
@@ -277,10 +281,56 @@ export async function setTrackYearIfMissing(db: Db, trackId: number, year: numbe
   await db.run('UPDATE tracks SET year = ? WHERE id = ? AND year IS NULL', [year, trackId]);
 }
 
-// ---------- Smart remixes ----------
+// ---------- Decade megamixes ----------
 
 /** Songs shorter than this aren't remixed (as in the song picker). */
 export const MIN_REMIX_SECONDS = 45;
+
+/** Songs in a decade megamix. */
+export const MEGAMIX_SONGS = 20;
+
+const REMIXABLE = `t.id NOT IN (SELECT track_id FROM remixes) AND t.duration >= ${MIN_REMIX_SECONDS}`;
+
+/** Decades of the library's dated, remixable songs (at least `min` songs each), oldest first. */
+export async function remixDecades(db: Db, min = 3): Promise<{ decade: number; songs: number }[]> {
+  const rows = await db.all<{ decade: number; songs: number }>(
+    `SELECT (COALESCE(t.year, al.year) / 10) * 10 AS decade, COUNT(*) AS songs
+     FROM tracks t LEFT JOIN albums al ON al.id = t.album_id
+     WHERE COALESCE(t.year, al.year) IS NOT NULL AND ${REMIXABLE} AND t.duration < 1200
+     GROUP BY decade HAVING COUNT(*) >= ? ORDER BY decade`,
+    [min],
+  );
+  return rows.filter((r) => r.decade >= 1900);
+}
+
+/**
+ * A decade megamix's songs: the decade's most played (favorites count extra), one take of each
+ * song, oldest first, each with its release year.
+ */
+export async function decadeSongs(
+  db: Db,
+  decade: number,
+  limit = MEGAMIX_SONGS,
+): Promise<(TrackRow & { releaseYear: number })[]> {
+  const rows = await db.all<TrackRow & { releaseYear: number }>(
+    `${TRACK_SELECT.replace('SELECT', 'SELECT COALESCE(t.year, al.year) AS releaseYear,')}
+     WHERE COALESCE(t.year, al.year) BETWEEN ? AND ? AND ${REMIXABLE}
+     ORDER BY t.play_count + 5 * t.favorite DESC, t.last_played_at DESC NULLS LAST, t.id`,
+    [decade, decade + 9],
+  );
+  const seen = new Set<string>();
+  const out: (TrackRow & { releaseYear: number })[] = [];
+  for (const t of rows) {
+    const k = `${t.title.toLowerCase().trim()}|${(t.artist ?? '').toLowerCase()}`;
+    if (t.longForm || seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+    if (out.length >= limit) break;
+  }
+  return out.sort((a, b) => a.releaseYear - b.releaseYear || a.id - b.id);
+}
+
+// ---------- Smart remixes ----------
 
 /** The first mood the rules ask for (not under "is not" / "is none of"), to order by its fit. */
 export function rulesMood(g: RuleGroup): MoodId | null {

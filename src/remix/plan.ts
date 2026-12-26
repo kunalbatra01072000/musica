@@ -31,6 +31,17 @@ export interface RemixSong {
   caption?: string;
 }
 
+/**
+ * How a remix is made beyond its songs: kept with the plan, so Remix again makes the same kind
+ * of take. All optional; a plain DJ mix has none.
+ */
+export interface Recipe {
+  /** medley: just the hooks, fast cuts. */
+  mode?: 'medley';
+  /** Decade megamix (a medley): the decade's most played songs, oldest first ("2010"). */
+  decade?: number;
+}
+
 export interface PlanOptions {
   seed: number;
   /** Play the songs in the given order (always for evolution). */
@@ -38,6 +49,7 @@ export interface PlanOptions {
   kind: 'mix' | 'evolution' | 'album';
   /** Remix length: scales the time each song gets (1 = the default length). */
   scale?: number;
+  recipe?: Recipe;
 }
 
 /** [timeline seconds, value] breakpoints, linear in between (cutoffs: in log frequency). */
@@ -99,6 +111,8 @@ export interface RemixPlan {
   seed: number;
   /** PlanOptions.scale (missing in older plans: 1). */
   scale?: number;
+  /** PlanOptions.recipe, when there is one. */
+  recipe?: Recipe;
   duration: number;
   /** Track ids in play order. */
   order: number[];
@@ -418,6 +432,11 @@ interface Transition {
   riser: boolean;
 }
 
+/** Per-remix choices that shape transitions and windows (from the recipe). */
+interface Style {
+  medley: boolean;
+}
+
 function chooseTransition(
   a: Prep,
   b: Prep,
@@ -426,6 +445,7 @@ function chooseTransition(
   random: () => number,
   /** < 1 for short remixes: overlaps shrink with it. */
   tight = 1,
+  style: Style = { medley: false },
 ): Transition {
   const base: Transition = {
     kind: 'echo',
@@ -463,6 +483,11 @@ function chooseTransition(
       riser: riser && kind !== 'blend',
     };
   };
+  if (style.medley) {
+    // Hook to hook: mostly echo throws onto the next downbeat, sometimes a quick blend.
+    if (keyDist <= 1 && !used('blend') && random() < 0.4) return pick('blend', 4, 8);
+    return { ...base, riser: false };
+  }
   if (stems && keyDist <= 1) {
     if (!used('mashup') && random() < 0.75) return pick('mashup', 8, 20);
     if (!used('acapella') && random() < 0.6) return pick('acapella', 8, 20);
@@ -500,9 +525,23 @@ function chooseWindow(
   exit: number,
   entryKind: TransitionKind | 'start',
   budget: number,
+  medley = false,
 ): Window {
   const { start: hs } = p.hook;
   let he = p.hook.end;
+  if (medley) {
+    // Just the hook: 8 to 16 bars of it, with the overlaps around it.
+    he = Math.min(p.nBars, Math.max(hs + 8, Math.min(he, hs + 16)));
+    const lo = entryKind === 'blend' || entryKind === 'filter' ? Math.max(0, hs - entry) : hs;
+    const hi = Math.min(p.nBars, he + exit);
+    let en = entryKind === 'blend' || entryKind === 'filter' ? hs - lo : 0;
+    let ex = hi - he;
+    while (en + ex > hi - lo && (en > 2 || ex > 2)) {
+      if (ex >= en) ex = Math.max(2, ex - 2);
+      else en = Math.max(2, en - 2);
+    }
+    return { in: lo, out: hi, entry: en, exit: ex };
+  }
   // Short remixes play just the start of the hook.
   while (he - hs > 4 && barsSeconds(p, hs, he) > budget * 0.7)
     he = hs + Math.max(4, Math.round((he - hs) / 2));
@@ -633,6 +672,8 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     opts.kind === 'evolution' || opts.keepOrder ? preps.map((p) => p.i) : orderSongs(preps, random);
   const seq = order.map((i) => preps[i]!);
   const n = seq.length;
+  const recipe = opts.recipe;
+  const style: Style = { medley: recipe?.mode === 'medley' };
 
   // Transitions along the order.
   const transitions: Transition[] = [];
@@ -640,7 +681,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
   for (let i = 1; i < n; i++) {
     const a = seq[i - 1]!;
     const b = seq[i]!;
-    const t = chooseTransition(a, b, keyFit(a, b), kinds, random, Math.min(1, scale));
+    const t = chooseTransition(a, b, keyFit(a, b), kinds, random, Math.min(1, scale), style);
     transitions.push(t);
     kinds.push(t.kind);
   }
@@ -653,9 +694,10 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     const w = chooseWindow(
       p,
       tin?.barsB ?? 0,
-      tout ? tout.barsA : Math.min(scale < 0.7 ? 4 : 8, p.nBars),
+      tout ? tout.barsA : Math.min(scale < 0.7 || style.medley ? 4 : 8, p.nBars),
       entryKind,
       budgetSeconds(n, p, scale),
+      style.medley,
     );
     const rIn = tin && tin.barsB > 0 ? tin.rateB : 1;
     const rOut = tout && tout.barsA > 0 ? tout.rateA : 1;
@@ -748,6 +790,9 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
       ];
     } else if (tin.kind === 'echo') {
       main.vol = [[r3(tIn), 1]];
+      // Medleys slam each hook in.
+      if (style.medley && !tin.riser)
+        fx.push({ type: 'impact', at: r3(tIn), length: 1.5, gain: 0.4 });
     } else if (tin.kind === 'fade') {
       const t0 = tIn;
       main.vol = [
@@ -926,6 +971,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     kind: opts.kind,
     seed: opts.seed,
     ...(scale !== 1 ? { scale } : {}),
+    ...(recipe && Object.keys(recipe).length ? { recipe } : {}),
     duration: r3(Math.max(...ends, ...fx.map((f) => f.at + f.length))),
     order: seq.map((p) => p.song.id),
     clips: clips.sort((a, b) => a.at - b.at),

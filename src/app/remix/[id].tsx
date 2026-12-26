@@ -11,6 +11,7 @@ import { useQuery } from '@/hooks/useQuery';
 import { playCurrentFrom, playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import { useRemixJob } from '@/remix/job';
+import { remixLabel } from '@/remix/labels';
 import { missingEras } from '@/remix/select';
 import type { TransitionKind } from '@/remix/plan';
 import { replacedBy } from '@/remix/prune';
@@ -118,6 +119,8 @@ export default function RemixScreen() {
       // A smart remix picks its songs from its rules again, so new matches can join.
       rules: remix.rules ?? undefined,
       rulesName: remix.rulesName ?? undefined,
+      // The same kind of take (medley, decade megamix…).
+      recipe: remix.plan.recipe,
       // An evolution keeps its songs (as picked or swapped) and their captions.
       captions: Object.fromEntries(
         remix.plan.chapters.filter((c) => c.caption).map((c) => [c.trackId, c.caption!]),
@@ -147,11 +150,7 @@ export default function RemixScreen() {
             <Txt variant="subhead" tone="secondary" style={{ textAlign: 'center' }}>
               {remix.kind === 'evolution'
                 ? `Evolution${years.length > 1 ? ` · ${years[0]}–${years[years.length - 1]}` : ''}`
-                : remix.kind === 'album'
-                  ? 'Album remix'
-                  : remix.rules
-                    ? 'Smart remix'
-                    : 'Remix'}{' '}
+                : remixLabel(remix.kind, remix.plan.recipe, !!remix.rules)}{' '}
               · {plural(chapters.length, 'song')} · {fmtDuration(track.duration)}
             </Txt>
           )}

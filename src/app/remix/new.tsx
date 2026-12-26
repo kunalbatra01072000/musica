@@ -15,6 +15,8 @@ import {
 } from '@/db/repos/library';
 import {
   artistSongsByYear,
+  MEGAMIX_SONGS,
+  remixDecades,
   remixTrackIds,
   rulesMood,
   smartRemixSongs,
@@ -33,6 +35,7 @@ import {
   insertEra,
   keptEras,
   MAX_ERAS,
+  MAX_MEDLEY_SONGS,
   MAX_SONGS,
   missingEras,
   pickEras,
@@ -41,7 +44,10 @@ import {
 } from '@/remix/select';
 import { remixable, whyNoneRemixable } from '@/remix/eligible';
 import { type RemixRequest, useRemixJob } from '@/remix/job';
+import { estimateLength, lengthLabel } from '@/remix/length';
+import type { Recipe } from '@/remix/plan';
 import { startRemix } from '@/remix/start';
+import { OptionRow } from '@/remix/ui/OptionRow';
 import { RemixProgress } from '@/remix/ui/RemixProgress';
 import { LengthSlider } from '@/remix/ui/LengthSlider';
 import { LengthPicker } from '@/remix/ui/LengthPicker';
@@ -56,6 +62,7 @@ import { TrackItem } from '@/ui/items';
 import {
   Artwork,
   Button,
+  Chip,
   EmptyState,
   haptic,
   IconButton,
@@ -259,15 +266,17 @@ function PickForRemix({
   const insets = useSafeAreaInsets();
   const studioOn = useStudio((s) => s.enabled);
   const { data, loading } = useQuery(async (db) => {
-    const [all, remixes, prepared] = await Promise.all([
+    const [all, remixes, prepared, decades] = await Promise.all([
       listTracks(db, 'title'),
       remixTrackIds(db),
       preparedTrackIds(db),
+      remixDecades(db),
     ]);
     return {
       songs: all.filter((t) => remixable(t, remixes)),
       why: whyNoneRemixable(all, remixes),
       prepared,
+      decades,
     };
   });
   const [q, setQ] = useState('');
@@ -280,6 +289,9 @@ function PickForRemix({
   );
   const [auto, setAuto] = useState(true);
   const [scale, setScale] = useState(1);
+  const [mode, setMode] = useState<'mix' | 'medley'>('mix');
+  const cap = mode === 'medley' ? MAX_MEDLEY_SONGS : MAX_SONGS;
+  const recipe: Recipe | undefined = mode === 'medley' ? { mode: 'medley' } : undefined;
   const songs = useMemo(() => data?.songs ?? [], [data]);
   // A preset (selection, album) may include songs that can't be remixed.
   const picked = useMemo(() => {
@@ -304,12 +316,44 @@ function PickForRemix({
   const toggle = (id: number) =>
     setPicked((p) => {
       if (p.includes(id)) return p.filter((x) => x !== id);
-      if (p.length >= MAX_SONGS) {
-        toast(`Up to ${MAX_SONGS} songs in a remix`, 'information-circle');
+      if (p.length >= cap) {
+        toast(
+          `Up to ${cap} songs in a ${mode === 'medley' ? 'medley' : 'remix'}`,
+          'information-circle',
+        );
         return p;
       }
       return [...p, id];
     });
+  const changeMode = (m: 'mix' | 'medley') => {
+    setMode(m);
+    if (m === 'mix' && picked.length > MAX_SONGS) {
+      setPicked(picked.slice(0, MAX_SONGS));
+      toast(
+        `A remix takes up to ${MAX_SONGS} songs: kept the first ${MAX_SONGS}`,
+        'information-circle',
+      );
+    }
+  };
+  const megamix = (decade: number, songs: number) =>
+    showActions({
+      title: `The ${decade}s: Megamix`,
+      subtitle: `Your ${Math.min(songs, MEGAMIX_SONGS)} most played songs from the ${decade}s, oldest first, hook to hook`,
+      actions: [
+        {
+          label: 'Make the megamix',
+          icon: 'color-wand',
+          onPress: () => onStart({ kind: 'mix', recipe: { mode: 'medley', decade } }),
+        },
+      ],
+    });
+  const medleyLength = useMemo(
+    () =>
+      mode === 'medley' && durations.length >= 2
+        ? lengthLabel(estimateLength(durations, 1, 'mix', { mode: 'medley' }))
+        : null,
+    [mode, durations],
+  );
 
   const ready = picked.filter((id) => data?.prepared.has(id)).length;
   const unprepared = picked.filter((id) => !data?.prepared.has(id));
@@ -354,6 +398,25 @@ function PickForRemix({
         </View>
         <Ionicons name="chevron-forward" size={18} color={colors.accent} />
       </Pressable>
+      {!!data?.decades.length && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.decades}
+        >
+          <Txt variant="subhead" tone="secondary" style={{ fontWeight: '600' }}>
+            Decade megamix
+          </Txt>
+          {data.decades.map((d) => (
+            <Chip
+              key={d.decade}
+              label={`${d.decade}s`}
+              icon="flash-outline"
+              onPress={() => megamix(d.decade, d.songs)}
+            />
+          ))}
+        </ScrollView>
+      )}
       <View style={[styles.box, { backgroundColor: colors.fill }]}>
         <Ionicons name="search" size={17} color={colors.textSecondary} />
         <TextInput
@@ -379,7 +442,7 @@ function PickForRemix({
           extraData={{ order, auto }}
           keyExtractor={(t) => String(t.id)}
           keyboardDismissMode="on-drag"
-          contentContainerStyle={{ paddingBottom: 360 }}
+          contentContainerStyle={{ paddingBottom: 400 }}
           renderItem={({ item }) => (
             <TrackItem
               track={item}
@@ -441,18 +504,44 @@ function PickForRemix({
             onPress={() => void prepareRest()}
           />
         )}
-        {picked.length >= 2 && (
+        {picked.length >= 2 && mode === 'mix' && (
           <LengthSlider durations={durations} scale={scale} onChange={setScale} />
         )}
+        <OptionRow
+          label="Style"
+          value={mode}
+          onChange={changeMode}
+          options={[
+            {
+              value: 'mix',
+              label: 'DJ mix',
+              hint: 'the best part of each song',
+              icon: 'disc-outline',
+            },
+            {
+              value: 'medley',
+              label: 'Medley',
+              hint: `just the hooks, up to ${MAX_MEDLEY_SONGS} songs`,
+              icon: 'flash-outline',
+            },
+          ]}
+          note={
+            mode === 'medley'
+              ? `Hook to hook with quick cuts${medleyLength ? ` · ${medleyLength.replace('About', 'about')}` : ''}`
+              : undefined
+          }
+        />
         <Button
           title={
             picked.length < 2
               ? 'Pick at least 2 songs'
-              : `Make remix · ${plural(picked.length, 'song')}`
+              : `Make ${mode === 'medley' ? 'medley' : 'remix'} · ${plural(picked.length, 'song')}`
           }
           icon="color-wand"
           disabled={picked.length < 2}
-          onPress={() => onStart({ kind: 'mix', trackIds: picked, keepOrder: !auto, scale })}
+          onPress={() =>
+            onStart({ kind: 'mix', trackIds: picked, keepOrder: !auto, scale, recipe })
+          }
         />
       </View>
     </View>
@@ -575,9 +664,7 @@ function SmartRemix({
 }
 
 const rulesMoodLabel = (r: SmartRules) =>
-  r.sort?.field === 'mood' || rulesMood(r.root)
-    ? 'best mood fits'
-    : 'most played';
+  r.sort?.field === 'mood' || rulesMood(r.root) ? 'best mood fits' : 'most played';
 
 function Evolution({
   artistId,
@@ -895,6 +982,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
   },
   smartRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, height: 52 },
+  decades: {
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: layout.gutter,
+    paddingTop: space.md,
+  },
   box: {
     flexDirection: 'row',
     alignItems: 'center',

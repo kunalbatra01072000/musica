@@ -21,6 +21,7 @@ import { getLyrics } from '../db/repos/lyrics';
 import {
   addRemix,
   artistSongsByYear,
+  decadeSongs,
   getRhythm,
   remixTrackIds,
   saveRhythm,
@@ -51,7 +52,7 @@ import { breathe } from './dsp';
 import { syncRemixLyrics } from './lyrics';
 import { albumRemixSongs, pickEras } from './select';
 import { remixLengthScale } from './settings';
-import { planRemix, type RemixPlan, type RemixSong } from './plan';
+import { planRemix, type Recipe, type RemixPlan, type RemixSong } from './plan';
 import { pruneReplacedRemixes } from './prune';
 
 export const REMIX_ARTIST = 'musica';
@@ -78,6 +79,8 @@ export interface RemixRequest {
   rules?: SmartRules;
   /** The smart playlist the rules came from (names the remix). */
   rulesName?: string;
+  /** Medley, decade megamix… (kept with the plan for Remix again). */
+  recipe?: Recipe;
 }
 
 interface RemixJobState {
@@ -200,9 +203,12 @@ async function syncedLines(db: Db, t: TrackRow): Promise<TimedLine[] | null> {
 }
 
 function remixTitle(req: RemixRequest, songs: TrackRow[]): string {
-  if (req.rules)
-    return `${req.rulesName?.trim() || baseTitle({ kind: 'mix' }, songs)}: Smart Remix`;
-  return baseTitle(req, songs);
+  if (req.recipe?.decade) return `The ${req.recipe.decade}s: Megamix`;
+  const base = req.rules
+    ? `${req.rulesName?.trim() || baseTitle({ kind: 'mix' }, songs)}: Smart Remix`
+    : baseTitle(req, songs);
+  if (req.recipe?.mode === 'medley') return `${base.replace(/ Remix$/, '')}: Medley`;
+  return base;
 }
 
 function baseTitle(req: Pick<RemixRequest, 'kind' | 'artistName'>, songs: TrackRow[]): string {
@@ -259,6 +265,12 @@ async function chooseSongs(
       tracks: albumRemixSongs(await albumTracks(db, req.albumId), await remixTrackIds(db)),
       captions,
     };
+  }
+  if (req.recipe?.decade) {
+    const tracks = await decadeSongs(db, req.recipe.decade);
+    for (const t of tracks) captions.set(t.id, String(t.releaseYear));
+    if (tracks.length < 2) throw new Error(`Not enough songs from the ${req.recipe.decade}s`);
+    return { tracks, captions };
   }
   if (req.rules) {
     const { tracks } = await smartRemixSongs(db, req.rules);
@@ -342,7 +354,14 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
     set({ stage: 'planning' });
     const seed = req.seed ?? Math.floor(Math.random() * 2 ** 31);
     const scale = req.scale ?? (req.kind === 'mix' ? 1 : await remixLengthScale(req.kind));
-    const plan = planRemix(songs, { seed, keepOrder: !!req.keepOrder, kind: req.kind, scale });
+    const plan = planRemix(songs, {
+      seed,
+      // A decade megamix plays oldest first.
+      keepOrder: !!req.keepOrder || !!req.recipe?.decade,
+      kind: req.kind,
+      scale,
+      recipe: req.recipe,
+    });
 
     // 3. Render.
     check();
