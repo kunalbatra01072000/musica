@@ -5,6 +5,7 @@ import { albumTracks, getAlbum } from '@/db/repos/library';
 import { latestAlbumRemix } from '@/db/repos/remix';
 import { useQuery } from '@/hooks/useQuery';
 import { backdrop, type Palette } from '@/lib/color';
+import { remixable } from '@/remix/eligible';
 import { REMIX_ALBUM, remixAvailable } from '@/remix/job';
 import { useTheme } from '@/theme/ThemeProvider';
 import { radius } from '@/theme/tokens';
@@ -12,6 +13,8 @@ import { openAlbumActions, openImportSheet } from '@/ui/actions';
 import { releaseLabel } from '@/ui/items';
 import { Artwork, Button, EmptyState, fmtDuration, IconButton, plural } from '@/ui/primitives';
 import { CollectionScreen } from '@/ui/Screen';
+
+const NO_REMIXES: ReadonlySet<number> = new Set();
 
 export default function AlbumScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -62,7 +65,10 @@ export default function AlbumScreen() {
       loading={!tracks}
       numbered={!multiDisc}
       headerExtra={
-        album && album.title !== REMIX_ALBUM && remixAvailable() && (tracks?.length ?? 0) >= 2 ? (
+        album &&
+        album.title !== REMIX_ALBUM &&
+        remixAvailable() &&
+        (albumRemix || (tracks ?? []).filter((t) => remixable(t, NO_REMIXES)).length >= 2) ? (
           <Button
             title={albumRemix ? 'Album remix' : 'Make an album remix'}
             icon="color-wand-outline"

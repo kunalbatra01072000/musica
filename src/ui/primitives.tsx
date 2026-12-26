@@ -421,11 +421,14 @@ export function PlayingBars({
 export function EmptyState({
   icon,
   title,
+  message,
   action,
   style,
 }: {
   icon: IconName;
   title: string;
+  /** A line under the title: why it's empty, or what to do. */
+  message?: string;
   action?: { label: string; icon?: IconName; onPress: () => void };
   style?: StyleProp<ViewStyle>;
 }) {
@@ -438,6 +441,11 @@ export function EmptyState({
       <Txt variant="headline" style={{ textAlign: 'center' }}>
         {title}
       </Txt>
+      {!!message && (
+        <Txt variant="subhead" tone="secondary" style={{ textAlign: 'center' }}>
+          {message}
+        </Txt>
+      )}
       {action && (
         <Button
           title={action.label}

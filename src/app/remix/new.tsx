@@ -39,6 +39,7 @@ import {
   sortEras,
   swapCaption,
 } from '@/remix/select';
+import { remixable, whyNoneRemixable } from '@/remix/eligible';
 import { type RemixRequest, useRemixJob } from '@/remix/job';
 import { startRemix } from '@/remix/start';
 import { RemixProgress } from '@/remix/ui/RemixProgress';
@@ -264,7 +265,8 @@ function PickForRemix({
       preparedTrackIds(db),
     ]);
     return {
-      songs: all.filter((t) => !remixes.has(t.id) && !t.longForm && t.duration >= 45),
+      songs: all.filter((t) => remixable(t, remixes)),
+      why: whyNoneRemixable(all, remixes),
       prepared,
     };
   });
@@ -366,7 +368,11 @@ function PickForRemix({
       {loading ? (
         <RowSkeletons />
       ) : !shown.length ? (
-        <EmptyState icon="search" title="No songs" />
+        q.trim() || songs.length ? (
+          <EmptyState icon="search" title="No songs" />
+        ) : (
+          <EmptyState icon="color-wand-outline" title="No songs to remix yet" message={data?.why} />
+        )
       ) : (
         <FlashList
           data={shown}

@@ -4,6 +4,8 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
+import { enableStudio } from '@/studio/enable';
+import { useStudio } from '@/studio/model';
 import { unprepareSong, usePrepare, type QueuedSong } from '@/studio/prepare';
 import { cancelQueued } from '@/studio/queue';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -27,6 +29,7 @@ export default function Karaoke() {
   const progress = usePrepare((s) => s.progress);
   const queue = usePrepare((s) => s.queue);
   const timingId = usePrepare((s) => s.timingId);
+  const studioOn = useStudio((s) => s.enabled);
   const { data: ready } = useQuery((db) => listStudioAssets(db));
   const { data: recs } = useQuery((db) => listRecordings(db));
   const busy = current || queue.length > 0;
@@ -111,11 +114,22 @@ export default function Karaoke() {
         READY TO SING
       </Txt>
       {ready && !ready.length ? (
-        <EmptyState
-          icon="mic-outline"
-          title="Tap the mic on any song to get it ready"
-          style={{ marginTop: 24 }}
-        />
+        studioOn ? (
+          <EmptyState
+            icon="mic-outline"
+            title="Nothing ready to sing yet"
+            message="Tap the mic under a song in the player to get it ready."
+            style={{ marginTop: 24 }}
+          />
+        ) : (
+          <EmptyState
+            icon="mic-outline"
+            title="Studio mode is off"
+            message="Turn it on to get songs ready for karaoke: the singer is removed on this phone."
+            action={{ label: 'Turn on Studio', icon: 'mic', onPress: enableStudio }}
+            style={{ marginTop: 24 }}
+          />
+        )
       ) : (
         (ready ?? []).map((r) => (
           <Pressable
