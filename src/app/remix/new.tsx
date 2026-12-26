@@ -52,6 +52,7 @@ import { startRemix } from '@/remix/start';
 import { JourneyPicker, type JourneyChoice } from '@/remix/ui/JourneyPicker';
 import { OptionRow } from '@/remix/ui/OptionRow';
 import { type SoundChoice, SoundPicker, soundOf } from '@/remix/ui/SoundPicker';
+import { SOUNDS } from '@/remix/sound';
 import { VersusMaker } from '@/remix/ui/VersusMaker';
 import { RemixProgress } from '@/remix/ui/RemixProgress';
 import { LengthSlider } from '@/remix/ui/LengthSlider';
@@ -171,13 +172,14 @@ function EditSong({ trackId, onStart }: { trackId: number; onStart: (r: RemixReq
   const [minutes, setMinutes] = useState<number>(LOOP_MINUTES[0]);
   const [sound, setSound] = useState<SoundChoice>('original');
   const track = data?.track;
+  const speed = SOUNDS[sound as keyof typeof SOUNDS]?.speed ?? 1;
   const about = !track
     ? ''
     : edit === 'extended'
-      ? `About ${Math.round((track.duration * 1.5) / 60)} min`
+      ? `About ${Math.round((track.duration * 1.5) / speed / 60)} min`
       : edit === 'radio'
-        ? `About ${Math.max(1, Math.round(Math.min(track.duration, RADIO_SECONDS) / 60))} min`
-        : `About ${minutes} min`;
+        ? `About ${Math.max(1, Math.round(Math.min(track.duration, RADIO_SECONDS) / speed / 60))} min`
+        : `About ${Math.round(minutes / speed)} min`;
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen
@@ -201,7 +203,9 @@ function EditSong({ trackId, onStart }: { trackId: number; onStart: (r: RemixReq
               {track?.artist ?? ''}
             </Txt>
             <Txt variant="caption" tone="tertiary">
-              Re-arranged on its own bars: nothing is sped up or changed in key.
+              {SOUNDS[sound as keyof typeof SOUNDS]?.changesPitch
+                ? 'Re-arranged on its own bars, then played at the sound you chose.'
+                : 'Re-arranged on its own bars: nothing is sped up or changed in key.'}
             </Txt>
           </View>
         </View>
