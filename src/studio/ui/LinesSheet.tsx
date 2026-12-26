@@ -22,6 +22,7 @@ export function LinesSheet({
   onJump,
   onSection,
   onLoop,
+  onDuet,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -34,6 +35,8 @@ export function LinesSheet({
   onSection: (s: Section) => void;
   /** Practice: loop this line. */
   onLoop?: (line: KaraokeLine) => void;
+  /** Opens the duet parts (A / B / both per line). */
+  onDuet?: () => void;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -42,7 +45,25 @@ export function LinesSheet({
       <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
       <View style={[styles.sheet, { backgroundColor: colors.elevated, paddingBottom: insets.bottom + space.md }]}>
         <View style={[styles.grabber, { backgroundColor: colors.separator }]} />
-        <Txt variant="headline">Lyrics</Txt>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Txt variant="headline" style={{ flex: 1 }}>
+            Lyrics
+          </Txt>
+          {onDuet && (
+            <Pressable
+              style={[styles.chip, { backgroundColor: colors.fill }]}
+              onPress={() => {
+                onClose();
+                onDuet();
+              }}
+              accessibilityRole="button"
+            >
+              <Txt variant="caption" style={styles.chipText}>
+                Duet parts…
+              </Txt>
+            </Pressable>
+          )}
+        </View>
         <Txt variant="subhead" tone="secondary" style={{ marginBottom: space.sm }}>
           Tap a line to sing from there. Recording covers {fmtTime(section.start)} – {fmtTime(section.end)}.
         </Txt>

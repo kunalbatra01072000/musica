@@ -13,6 +13,7 @@ import {
 } from '../studio/report';
 import { DEFAULT_SING_PREFS } from '../studio/model';
 import { presetOf, VOCAL_PRESETS, withPreset } from '../studio/presets';
+import { alternateVerses, isDuet, partsFor, storedParts, sungBy } from '../studio/parts';
 import { PUNCH_FADE, punchPlan, punchRegion, punchSection } from '../studio/punch';
 import { testDb } from './fixtures/db';
 import { ScoreKeeper } from '../studio/scoring';
@@ -299,5 +300,43 @@ describe('punch-in', () => {
     const plan = punchPlan({ ...original, duration: 24.3 }, punch, [39.75, 44.45])!;
     expect(plan.clips).toHaveLength(2);
     expect(plan.duration).toBeCloseTo(44.45 - 20 + 0.12 + PUNCH_FADE / 2);
+  });
+});
+
+describe('duet parts', () => {
+  const line = (start: number, end: number): KaraokeLine => ({ start, end, words: [] });
+
+  it('alternates verses at the longer pauses', () => {
+    const lines = [line(10, 13), line(13.5, 16), line(22, 25), line(25.4, 28), line(35, 38)];
+    expect(alternateVerses(lines)).toEqual(['A', 'A', 'B', 'B', 'A']);
+    // No pauses to go by: pairs of lines.
+    const even = [line(0, 2), line(2.3, 4), line(4.3, 6), line(6.3, 8), line(8.3, 10)];
+    expect(alternateVerses(even)).toEqual(['A', 'A', 'B', 'B', 'A']);
+  });
+
+  it('keeps parts by line start, so they survive re-timed words', () => {
+    const lines = [line(10.04, 13), line(13.5, 16), line(22, 25)];
+    const stored = storedParts(lines, ['A', 'both', 'B']);
+    expect(stored).toEqual({ '10.0': 'A', '22.0': 'B' });
+    expect(partsFor([line(10.02, 12), line(13.5, 16), line(22.01, 24)], stored)).toEqual([
+      'A',
+      'both',
+      'B',
+    ]);
+    expect(partsFor(lines, null)).toEqual(['both', 'both', 'both']);
+    expect(isDuet(['A', 'both'])).toBe(false);
+    expect(isDuet(['A', 'B'])).toBe(true);
+  });
+
+  it('scores only your part', () => {
+    expect(sungBy('B', 'A')).toBe(false);
+    expect(sungBy('both', 'A')).toBe(true);
+    expect(sungBy('B', null)).toBe(true);
+    const lines = [line(5, 8), line(10, 13)];
+    const k = new ScoreKeeper([[5, 8, 60], [10, 13, 64]], lines);
+    k.only([true, false]);
+    for (let t = 5; t < 13; t += 0.05) k.add(t, midiToHz(t < 9 ? 60 : 50), 0);
+    expect(k.lineScores()).toEqual([100, null]);
+    expect(k.score).toBe(100);
   });
 });

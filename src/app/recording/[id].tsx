@@ -31,6 +31,7 @@ import {
 import { sing, singOver } from '@/studio/sing';
 import { stars } from '@/studio/scoring';
 import { linesFor } from '@/studio/lines';
+import { otherPart, recordingPart } from '@/studio/parts';
 import { preparedAsset } from '@/studio/prepare';
 import { savedLineScores, takeReport } from '@/studio/report';
 import { TakeReportView } from '@/studio/ui/TakeReport';
@@ -76,6 +77,8 @@ export default function RecordingScreen() {
     },
     [recId],
   );
+  // Duets: the part this take was sung as (its partner sings the other one over it).
+  const { data: part } = useQuery(() => recordingPart(recId), [recId]);
   // A line was re-sung on this take and can be undone.
   const { data: canUndo, refresh: refreshUndo } = useQuery(() => canUndoPunchIn(recId), [recId]);
   const current = useCurrentTrack();
@@ -272,6 +275,28 @@ export default function RecordingScreen() {
           </PressableScale>
         )}
 
+        {r.trackId !== null && part && layeringAvailable() && (
+          <PressableScale
+            style={[styles.layer, { backgroundColor: colors.accentSoft }]}
+            disabled={busy || !r.mixPath}
+            onPress={() => void singOver(r, otherPart(part))}
+            accessibilityRole="button"
+            accessibilityLabel={`Sing the other part, part ${otherPart(part)}`}
+          >
+            <View style={[styles.layerIcon, { backgroundColor: colors.accent }]}>
+              <Ionicons name="people" size={20} color="#fff" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Txt variant="callout" style={{ fontWeight: '700' }}>
+                Sing the other part ({otherPart(part)})
+              </Txt>
+              <Txt variant="subhead" tone="secondary">
+                You sang part {part}: add part {otherPart(part)} over it to finish the duet
+              </Txt>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+          </PressableScale>
+        )}
         {r.trackId !== null && !r.backingPath && punchInAvailable() && (
           <PressableScale
             style={[styles.layer, { backgroundColor: colors.fill }]}

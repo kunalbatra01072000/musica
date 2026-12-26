@@ -33,7 +33,7 @@ import { absUri, deleteQuietly } from '@/lib/paths';
 import { MusicaStudio, type StudioRoute } from '@/native/studio';
 import { pause as pausePlayer, restoreAudioMode } from '@/player/engine';
 import { useLive } from '@/studio/live';
-import { type KaraokeLine } from '@/studio/melody';
+import { type KaraokeLine, lineAt } from '@/studio/melody';
 import { loadSingPrefs, saveSingPrefs, type SingPrefs, studioModelInstalled } from '@/studio/model';
 import { preparedAsset, setSinging, usePrepare, usePrepareEta } from '@/studio/prepare';
 import { cancelQueued, queuePrepare } from '@/studio/queue';
@@ -48,6 +48,19 @@ import {
 import { takeSpan } from '@/studio/layers';
 import { punchRegion, punchSection } from '@/studio/punch';
 import { linesFor } from '@/studio/lines';
+import {
+  isDuet,
+  loadParts,
+  OTHER_PART_GUIDE,
+  type Part,
+  partsFor,
+  saveParts,
+  setRecordingPart,
+  type Singing,
+  storedParts,
+  sungBy,
+} from '@/studio/parts';
+import { PartsSheet } from '@/studio/ui/PartsSheet';
 import {
   crossedEnd,
   loopSpan,
@@ -108,8 +121,16 @@ const STAGE_LABEL = {
 } as const;
 
 export default function Sing() {
-  const { id, over, practice: practiceParam, punch } = useLocalSearchParams<{
+  const {
+    id,
+    over,
+    practice: practiceParam,
+    punch,
+    part: partParam,
+  } = useLocalSearchParams<{
     id: string;
+    /** Duets: the part to sing ("Sing the other part"). */
+    part?: string;
     over?: string;
     /** Punch-in: re-sing a line of this recording. */
     punch?: string;
@@ -184,6 +205,13 @@ export default function Sing() {
   const [punchRec, setPunchRec] = useState<Recording | null>(null);
   const punchRef = useRef<Recording | null>(null);
   const [punchLine, setPunchLineState] = useState<number | null>(null);
+  // Duets: each line's part, the part you sing, and whether the other part's line is playing.
+  const [parts, setPartsState] = useState<Part[]>([]);
+  const [singing, setSingingState] = useState<Singing>(null);
+  const [partsOpen, setPartsOpen] = useState(false);
+  const partsRef = useRef<Part[]>([]);
+  const singingRef = useRef<Singing>(null);
+  const otherLineRef = useRef(false);
   const punchLineRef = useRef<number | null>(null);
   const layerRef = useRef<Backing | null>(null);
   // Practice loop (a line or lines over and over, with a count-in).
@@ -211,6 +239,9 @@ export default function Sing() {
     const l = layerRef.current;
     const base = l ? layerMix(m, l.guideBaked) : m;
     if (recordingRef.current && speakerTake.current) return { ...base, guide: 0 };
+    // Duet: the original singer carries the other part's lines.
+    if (otherLineRef.current && !l?.guideBaked)
+      return { ...base, guide: Math.max(base.guide, OTHER_PART_GUIDE) };
     const p = practiceRef.current;
     return p && !(l?.guideBaked) ? { ...base, guide: practiceGuide(p, base.guide) } : base;
   };
@@ -243,10 +274,18 @@ export default function Sing() {
       setRoute(studio.route());
       const kl = await linesFor(t.id, a, r.duration);
       setLines(kl);
+      const ps = partsFor(kl, await loadParts(t.id));
+      partsRef.current = ps;
+      setPartsState(ps);
+      const sp: Singing =
+        isDuet(ps) && (partParam === 'A' || partParam === 'B') ? partParam : null;
+      singingRef.current = sp;
+      setSingingState(sp);
       const limit = limitRef.current;
       setSection(limit ?? defaultSection(kl, r.duration));
       // Singing over a recording isn't scored (harmonies and ad-libs aren't the melody).
       scorer.current = limit ? null : new ScoreKeeper(a.melody, kl);
+      scorer.current?.only(sp ? ps.map((x) => sungBy(x, sp)) : null);
       if (limit) studio.seek(limit.start);
       const p0 = limit ? null : practiceFromRef.current(kl, r.duration);
       const loop0 = p0 && loopSpan(p0, kl, r.duration);
@@ -266,7 +305,7 @@ export default function Sing() {
       setBest(limit ? null : await bestScore(await openDb(), t.id));
       setPhase('ready');
     },
-    [setSection],
+    [setSection, partParam],
   );
 
   /** Over a recording, it's first mixed into a backing to sing along to. */
@@ -412,6 +451,7 @@ export default function Sing() {
       const sec = sectionRef.current;
       const before = lastPos.current;
       lastPos.current = e.position;
+      partTick.current(e.position);
       if (practiceRef.current && !recordingRef.current) {
         if (e.playing) loopTick.current(before, e.position);
         return;
@@ -641,6 +681,39 @@ export default function Sing() {
   const stopPractice = () => {
     stopCount();
     applyPractice(null);
+  };
+
+  // ---------- Duet parts ----------
+
+  /** Raises the guide while the other part's line plays (read from the tick listener). */
+  const partTick = useRef<(pos: number) => void>(() => {});
+  useEffect(() => {
+    partTick.current = (pos) => {
+      const s = singingRef.current;
+      const li = s ? lineAt(linesRef.current, pos) : -1;
+      const p = li >= 0 ? partsRef.current[li] : undefined;
+      const other = !!s && !!p && !sungBy(p, s);
+      if (other === otherLineRef.current) return;
+      otherLineRef.current = other;
+      if (mixRef.current) MusicaStudio?.setMix(engineMix(mixRef.current));
+    };
+  });
+
+  const changeParts = (next: Part[]) => {
+    partsRef.current = next;
+    setPartsState(next);
+    void saveParts(trackId, storedParts(lines, next));
+    // A part that's no longer in the song can't be sung.
+    changeSinging(isDuet(next) ? singingRef.current : null, next);
+  };
+
+  const changeSinging = (s: Singing, ps: Part[] = partsRef.current) => {
+    singingRef.current = s;
+    setSingingState(s);
+    scorer.current?.only(s ? ps.map((x) => sungBy(x, s)) : null);
+    otherLineRef.current = false;
+    partTick.current(useLive.getState().position);
+    if (mixRef.current) MusicaStudio?.setMix(engineMix(mixRef.current));
   };
 
   // Read from the engine's tick listener, so it always sees the latest loop.
@@ -964,6 +1037,7 @@ export default function Sing() {
         lineScores: pending.score === null ? null : pending.lineScores,
         layer,
       });
+      if (singingRef.current && !layer) await setRecordingPart(recId, singingRef.current);
       // The backing moved into the library with the new recording.
       layerRef.current = null;
       if (prefs) void saveSingPrefs(prefs);
@@ -1026,6 +1100,8 @@ export default function Sing() {
               ? `Singing over your take · voice ${layer.base.layers + 1}`
               : punchRec
                 ? 'Re-sing a line of your take'
+                : singing
+                  ? `Singing part ${singing} · ${track?.artist ?? ''}`
               : (track?.artist ?? '')}
           </Txt>
         </View>
@@ -1133,6 +1209,8 @@ export default function Sing() {
                     : (i) => jump((lines[i]?.start ?? 1) - 1)
               }
               onLineLongPress={recording ? undefined : lineActions}
+              parts={parts}
+              singing={singing}
               onGetLyrics={track && !recording ? () => void generateLyricsFlow(track) : undefined}
               onWriteLyrics={
                 recording
@@ -1365,6 +1443,16 @@ export default function Sing() {
               )}
             </View>
           </View>
+          <PartsSheet
+            visible={partsOpen}
+            onClose={() => setPartsOpen(false)}
+            lines={lines}
+            parts={parts}
+            onParts={changeParts}
+            singing={singing}
+            onSinging={(s) => changeSinging(s)}
+            locked={!!recording}
+          />
           <MixSheet
             visible={mixOpen}
             onClose={() => setMixOpen(false)}
@@ -1389,6 +1477,7 @@ export default function Sing() {
               canJump={!recording}
               onJump={jump}
               onSection={setSection}
+              onDuet={punchRec ? undefined : () => setPartsOpen(true)}
               onLoop={(l) => {
                 const i = lines.indexOf(l);
                 if (i >= 0)

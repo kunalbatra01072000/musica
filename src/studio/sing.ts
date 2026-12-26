@@ -60,7 +60,7 @@ export async function prepareAllFlow(tracks: TrackRow[]): Promise<void> {
  * Vocal layering: opens the karaoke screen over a recording, to sing another voice (a harmony,
  * a double, an ad-lib) on top of it.
  */
-export async function singOver(r: Recording): Promise<void> {
+export async function singOver(r: Recording, part?: 'A' | 'B'): Promise<void> {
   if (r.trackId === null) {
     toast('The song is no longer in your library', 'alert-circle');
     return;
@@ -78,5 +78,8 @@ export async function singOver(r: Recording): Promise<void> {
     toast('Prepare the song for karaoke again first (Sing on the song)', 'mic');
     return;
   }
-  router.push({ pathname: '/sing/[id]', params: { id: String(r.trackId), over: String(r.id) } });
+  router.push({
+    pathname: '/sing/[id]',
+    params: { id: String(r.trackId), over: String(r.id), ...(part ? { part } : {}) },
+  });
 }

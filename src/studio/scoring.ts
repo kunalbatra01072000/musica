@@ -55,8 +55,20 @@ export class ScoreKeeper {
     this.entries = lines.map(() => NaN);
   }
 
+  /** Duets: only these lines are yours to sing (null: all of them). */
+  private mine: boolean[] | null = null;
+
+  /** Scores only the lines marked true (a duet part); null scores every line. */
+  only(mine: boolean[] | null): void {
+    this.mine = mine;
+  }
+
   /** Returns true/false for on/off pitch, or null when there's no note to sing at `t`. */
   add(t: number, hz: number, key: number): boolean | null {
+    if (this.mine) {
+      const li = lineAt(this.lines, t);
+      if (li >= 0 && this.mine[li] === false) return null;
+    }
     if (hz > 0) this.noteEntry(t);
     if (!noteAt(this.melody, t)) return null;
     let credit = 0;

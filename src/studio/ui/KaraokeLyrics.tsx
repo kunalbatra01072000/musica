@@ -5,7 +5,9 @@ import { space, type as typeScale } from '../../theme/tokens';
 import { Button, Txt } from '../../ui/primitives';
 import { useLive } from '../live';
 import { type KaraokeLine, lineAt } from '../melody';
+import type { Part, Singing } from '../parts';
 import type { Section } from '../section';
+import { PART_COLOR } from './PartsSheet';
 
 /** How long auto-follow waits after you scroll the lyrics yourself. */
 const BROWSE_MS = 3500;
@@ -24,6 +26,8 @@ export function KaraokeLyrics({
   onLineLongPress,
   onGetLyrics,
   onWriteLyrics,
+  parts,
+  singing,
 }: {
   lines: KaraokeLine[];
   accent: string;
@@ -34,6 +38,9 @@ export function KaraokeLyrics({
   onGetLyrics?: () => void;
   /** No lyrics yet: write them and sync them line by line. */
   onWriteLyrics?: () => void;
+  /** Duets: each line's part, and the part you sing (the other part's lines sit on the right). */
+  parts?: Part[];
+  singing?: Singing;
 }) {
   // Re-renders only when the line or the number of sung words changes.
   const key = useLive((s) => {
@@ -162,6 +169,8 @@ export function KaraokeLyrics({
           }
           sung={i === li ? sung : 0}
           accent={accent}
+          part={singing ? (parts?.[i] ?? 'both') : 'both'}
+          mine={!singing || !parts || (parts[i] ?? 'both') === 'both' || parts[i] === singing}
           outside={!!section && (line.end < section.start || line.start > section.end)}
           canPress={!!onLine}
           onPress={press}
@@ -179,6 +188,8 @@ const LyricRow = memo(function LyricRow({
   state,
   sung,
   accent,
+  part,
+  mine,
   outside,
   canPress,
   onPress,
@@ -190,6 +201,8 @@ const LyricRow = memo(function LyricRow({
   state: 'past' | 'current' | 'next' | 'future';
   sung: number;
   accent: string;
+  part: Part;
+  mine: boolean;
   outside: boolean;
   canPress: boolean;
   onPress: (i: number) => void;
@@ -198,6 +211,9 @@ const LyricRow = memo(function LyricRow({
 }) {
   const text = line.words.map((w) => w.text).join(' ');
   const faded = outside ? 0.5 : 1;
+  // Duet: your lines on the left, the other part's on the right in its colour.
+  const align = part === 'both' ? 'center' : mine ? 'left' : 'right';
+  const tint = !mine && part !== 'both' ? PART_COLOR[part] : null;
   return (
     <Pressable
       onPress={canPress ? () => onPress(index) : undefined}
@@ -209,9 +225,15 @@ const LyricRow = memo(function LyricRow({
       accessibilityHint={canPress ? 'Sing from this line' : undefined}
     >
       {state === 'current' ? (
-        <Text style={[styles.current, { opacity: faded }]} accessibilityLiveRegion="polite">
+        <Text
+          style={[styles.current, { opacity: faded, textAlign: align }]}
+          accessibilityLiveRegion="polite"
+        >
           {line.words.map((w, i) => (
-            <Text key={i} style={{ color: i < sung ? accent : 'rgba(255,255,255,0.55)' }}>
+            <Text
+              key={i}
+              style={{ color: i < sung ? (tint ?? accent) : 'rgba(255,255,255,0.55)' }}
+            >
               {w.text}
               {i < line.words.length - 1 ? ' ' : ''}
             </Text>
@@ -223,6 +245,8 @@ const LyricRow = memo(function LyricRow({
             state === 'next' ? styles.current : typeScale.headline,
             styles.other,
             { opacity: (state === 'past' ? 0.3 : state === 'next' ? 0.55 : 0.6) * faded },
+            { textAlign: align },
+            tint ? { color: tint } : null,
           ]}
         >
           {text}
