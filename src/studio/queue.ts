@@ -48,8 +48,11 @@ async function persist(): Promise<void> {
 
 let asked = false;
 
-/** Asks once (per launch) to show notifications, so "ready" can reach you outside musica. */
-async function askForNotifications(): Promise<void> {
+/**
+ * Asks once (per launch) to show notifications, so "ready" can reach you outside musica. Asked when
+ * something long starts (karaoke prep, a remix), not on first play: media controls don't need it.
+ */
+export async function askForNotifications(): Promise<void> {
   if (asked || !MusicaStudio) return;
   asked = true;
   try {

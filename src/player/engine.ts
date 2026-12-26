@@ -5,9 +5,8 @@ import {
   type AudioPlaylistStatus,
   createAudioPlayer,
   createAudioPlaylist,
-  requestNotificationPermissionsAsync,
 } from 'expo-audio';
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 
 import nowPlayingFallback from '../../assets/now-playing.jpg';
 import { openDb } from '../db/client';
@@ -176,9 +175,6 @@ function ensurePlaylist(): Promise<AudioPlaylist> {
     await loadPrefs();
     await applyPlaybackSession();
     await loadFallbackArtwork();
-    // Android 13+: media controls in the notification shade need this permission.
-    if (Platform.OS === 'android')
-      void requestNotificationPermissionsAsync().catch(() => undefined);
     const p = createAudioPlaylist({ updateInterval: 250 });
     p.addListener('playlistStatusUpdate', onStatus);
     p.addListener('trackChanged', () => syncIndex());

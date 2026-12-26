@@ -17,11 +17,12 @@ const mockNative: { playing: boolean; trackCount: number; [k: string]: unknown }
   clearLockScreenControls: jest.fn(),
 };
 
+const mockAskNotifications = jest.fn(async () => undefined);
 jest.mock('expo-audio', () => ({
   createAudioPlaylist: () => mockNative,
   createAudioPlayer: jest.fn(),
   setAudioModeAsync: async () => undefined,
-  requestNotificationPermissionsAsync: async () => undefined,
+  requestNotificationPermissionsAsync: () => mockAskNotifications(),
 }));
 jest.mock('../store/toast', () => ({ toast: jest.fn() }));
 jest.mock('expo-asset', () => ({
@@ -47,6 +48,13 @@ import { usePlayer } from '../player/store';
 import { toast } from '../store/toast';
 
 const remix = { id: 7, title: 'Evolution', duration: 540, filePath: 'music/remix-x.m4a' } as TrackRow;
+
+describe('first play', () => {
+  it("doesn't ask for notifications (media controls don't need them)", async () => {
+    await playTracks([remix], 0);
+    expect(mockAskNotifications).not.toHaveBeenCalled();
+  });
+});
 
 describe('playCurrentFrom (remix page Play)', () => {
   beforeEach(() => jest.clearAllMocks());

@@ -19,7 +19,6 @@ import { useDragLock } from '@/ui/albumDrag';
 import { AlbumTile } from '@/ui/items';
 import { MoodRow } from '@/ui/MoodRow';
 import {
-  EmptyState,
   IconButton,
   Mosaic,
   plural,
@@ -31,6 +30,7 @@ import {
 import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 import { Tip } from '@/ui/TipCard';
+import { Welcome } from '@/ui/Welcome';
 
 /** A short music-flavoured title that suits the time of day; a fresh pick on each launch. */
 const greeting = (now = new Date()) => {
@@ -99,14 +99,7 @@ export default function Home() {
         right={<IconButton name="add" label="Import music" filled onPress={() => openImportSheet()} />}
       />
 
-      {empty && (
-        <EmptyState
-          icon="musical-notes"
-          title="Bring your music"
-          action={{ label: 'Import', icon: 'download-outline', onPress: () => openImportSheet() }}
-          style={{ marginTop: 80 }}
-        />
-      )}
+      {empty && <Welcome />}
 
       {!empty && !loading && (
         <Tip id="mic" style={{ marginHorizontal: layout.gutter, marginBottom: space.md }} />
@@ -166,9 +159,9 @@ export default function Home() {
 
       {!!moods?.length && <MoodRow moods={moods} />}
 
-      <KaraokeShelf tile={tileW} />
+      {!empty && <KaraokeShelf tile={tileW} />}
 
-      <RemixShelf tile={tileW} />
+      {!empty && <RemixShelf tile={tileW} />}
 
       {!!played?.length && (
         <>

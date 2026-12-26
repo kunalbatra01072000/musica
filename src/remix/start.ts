@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { userMessage } from '../lib/errors';
 
 import { toast } from '../store/toast';
+import { askForNotifications } from '../studio/queue';
 import { makeRemix, remixAvailable, type RemixRequest, useRemixJob } from './job';
 
 /**
@@ -18,6 +19,7 @@ export async function startRemix(req: RemixRequest): Promise<void> {
     return;
   }
   toast('Making your remix. musica lets you know when it’s ready', 'color-wand');
+  void askForNotifications();
   try {
     await makeRemix(req);
   } catch (e) {

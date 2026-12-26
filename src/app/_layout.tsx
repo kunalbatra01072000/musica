@@ -22,6 +22,7 @@ import { layout, space } from '@/theme/tokens';
 import { AlbumDropLayer } from '@/ui/albumDrag';
 import { showMic } from '@/ui/chrome';
 import { SheetHost } from '@/ui/sheets';
+import { useHasMusic } from '@/ui/Welcome';
 import { ToastHost } from '@/ui/ToastHost';
 import { MIC_SIZE, VoiceAssistant } from '@/voice/ui/VoiceAssistant';
 
@@ -80,7 +81,9 @@ function Shell() {
   const hasQueue = usePlayer((s) => s.queue.length > 0);
   const aboveMini = bottomOffset + (hasQueue ? layout.miniPlayerHeight + space.sm : 0);
   // The voice assistant's mic floats above the tab bar; pills and toasts go above it.
-  const showVoice = inTabs && !inEditor;
+  // No mic until there's something to play.
+  const hasMusic = useHasMusic();
+  const showVoice = inTabs && !inEditor && !!hasMusic;
   const micRoom = showVoice ? MIC_SIZE + space.sm : 0;
   const route = segments.join('/');
   useEffect(() => showMic(), [route]);
