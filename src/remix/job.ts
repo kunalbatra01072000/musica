@@ -49,6 +49,7 @@ import {
   type TimedLine,
 } from './analyze';
 import { breathe } from './dsp';
+import { canEdit, editName, planEdit } from './edit';
 import { syncRemixLyrics } from './lyrics';
 import { albumRemixSongs, pickEras } from './select';
 import { remixLengthScale } from './settings';
@@ -203,6 +204,8 @@ async function syncedLines(db: Db, t: TrackRow): Promise<TimedLine[] | null> {
 }
 
 function remixTitle(req: RemixRequest, songs: TrackRow[]): string {
+  if (req.recipe?.mode === 'edit' && songs[0])
+    return `${songs[0].title} (${editName(req.recipe.edit ?? 'extended', req.recipe.minutes)})`;
   if (req.recipe?.decade) return `The ${req.recipe.decade}s: Megamix`;
   const base = req.rules
     ? `${req.rulesName?.trim() || baseTitle({ kind: 'mix' }, songs)}: Smart Remix`
@@ -303,7 +306,8 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
   let outFile: File | null = null;
   try {
     const { tracks, captions } = await chooseSongs(db, req);
-    if (tracks.length < 2) throw new Error('Pick at least two songs');
+    const single = req.recipe?.mode === 'edit';
+    if (single ? tracks.length < 1 : tracks.length < 2) throw new Error('Pick at least two songs');
     const title = remixTitle(req, tracks);
     set({ total: tracks.length, title });
 
@@ -354,14 +358,19 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
     set({ stage: 'planning' });
     const seed = req.seed ?? Math.floor(Math.random() * 2 ** 31);
     const scale = req.scale ?? (req.kind === 'mix' ? 1 : await remixLengthScale(req.kind));
-    const plan = planRemix(songs, {
-      seed,
-      // A decade megamix plays oldest first.
-      keepOrder: !!req.keepOrder || !!req.recipe?.decade,
-      kind: req.kind,
-      scale,
-      recipe: req.recipe,
-    });
+    const edit = req.recipe?.mode === 'edit' ? (req.recipe.edit ?? 'extended') : null;
+    if (edit && !canEdit(songs[0]!))
+      throw new Error('This song has no steady beat for musica to edit on');
+    const plan = edit
+      ? planEdit(songs[0]!, { seed, edit, minutes: req.recipe?.minutes })
+      : planRemix(songs, {
+          seed,
+          // A decade megamix plays oldest first.
+          keepOrder: !!req.keepOrder || !!req.recipe?.decade,
+          kind: req.kind,
+          scale,
+          recipe: req.recipe,
+        });
 
     // 3. Render.
     check();
@@ -477,7 +486,11 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
     const done = `“${title}” is ready`;
     if (AppState.currentState === 'active') {
       toast(done, 'sparkles', { label: 'Open', onPress: () => router.push(`/remix/${trackId}`) });
-    } else studio.notify(done, `${tracks.length} songs, mixed by musica`);
+    } else
+      studio.notify(
+        done,
+        tracks.length === 1 ? 'Re-arranged by musica' : `${tracks.length} songs, mixed by musica`,
+      );
     return trackId;
   } catch (e) {
     if (e instanceof Cancelled || cancelled) return null;

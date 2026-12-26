@@ -36,10 +36,14 @@ export interface RemixSong {
  * of take. All optional; a plain DJ mix has none.
  */
 export interface Recipe {
-  /** medley: just the hooks, fast cuts. */
-  mode?: 'medley';
+  /** medley: just the hooks, fast cuts. edit: one song re-arranged on its bars. */
+  mode?: 'medley' | 'edit';
   /** Decade megamix (a medley): the decade's most played songs, oldest first ("2010"). */
   decade?: number;
+  /** Edits: an extended mix, a radio edit, or an endless-feeling loop. */
+  edit?: 'extended' | 'radio' | 'loop';
+  /** Loop edits: about how long (minutes). */
+  minutes?: number;
 }
 
 export interface PlanOptions {
@@ -101,8 +105,8 @@ export interface Chapter {
   artist: string | null;
   caption?: string;
   at: number;
-  /** How this song came in. */
-  transition: TransitionKind | 'start';
+  /** How this song came in ('cut': a section of the same song, in an edit). */
+  transition: TransitionKind | 'start' | 'cut';
 }
 
 export interface RemixPlan {

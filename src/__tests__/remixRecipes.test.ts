@@ -2,6 +2,7 @@ import { insertTrack, upsertAlbum, upsertArtist } from '../db/repos/library';
 import { addRemix, decadeSongs, listRemixTracks, remixDecades } from '../db/repos/remix';
 import type { Db } from '../db/types';
 import type { Rhythm } from '../remix/analyze';
+import { canEdit, editName, planEdit, twins } from '../remix/edit';
 import { parseRecipe, remixLabel } from '../remix/labels';
 import { planRemix, type RemixSong } from '../remix/plan';
 import { testDb } from './fixtures/db';
@@ -96,6 +97,86 @@ async function addSong(
   await db.run('UPDATE tracks SET play_count = ? WHERE id = ?', [plays, id]);
   return id;
 }
+
+describe('edits of one song', () => {
+  const one = song(7, 120, 0, {}, 16, 120); // 2 s bars, 240 s
+  const bar = (k: number) => one.rhythm.bars[k]!;
+  const mixClips = (p: ReturnType<typeof planEdit>) => p.clips.filter((c) => c.part === 'mix');
+
+  it('cuts only on downbeats and joins the pieces seamlessly', () => {
+    for (const edit of ['extended', 'radio', 'loop'] as const) {
+      const plan = planEdit(one, { seed: 3, edit, minutes: 10 });
+      expect(plan.recipe?.edit).toBe(edit);
+      expect(plan.order).toEqual([7]);
+      for (let i = 1; i < plan.clips.length; i++) {
+        const c = plan.clips[i]!;
+        // Each piece starts 20 ms before a bar of the song (the crossfade).
+        const start = c.from + 0.02;
+        expect(Math.min(...one.rhythm.bars.map((b) => Math.abs(b - start)))).toBeLessThan(0.002);
+        expect(c.rate).toEqual([[c.from, 1]]);
+      }
+      expect(plan.clips.every((c) => !('semitones' in c))).toBe(true);
+    }
+  });
+
+  it('makes an extended mix with a DJ intro, an extra chorus and a long outro', () => {
+    const plan = planEdit(one, { seed: 1, edit: 'extended' });
+    expect(plan.duration).toBeGreaterThan(one.rhythm.duration * 1.15);
+    expect(plan.chapters.map((c) => c.caption)).toEqual([
+      'DJ intro',
+      'The song',
+      'Breakdown',
+      'Extra chorus',
+      'Outro',
+      'Extended outro',
+    ]);
+    // The extra chorus is the hook again, with an impact.
+    const extra = plan.chapters[3]!;
+    expect(plan.fx.some((f) => f.type === 'impact' && Math.abs(f.at - extra.at) < 0.05)).toBe(true);
+    // With separated parts: the DJ intro is the hook's beat and the breakdown an acapella.
+    const stems = { vocals: 'studio/7/v.m4a', instrumental: 'studio/7/i.m4a' };
+    const sep = planEdit({ ...one, stems }, { seed: 1, edit: 'extended' });
+    expect(sep.clips.map((c) => c.part)).toEqual(
+      expect.arrayContaining(['instrumental', 'vocals']),
+    );
+    expect(sep.chapters[2]!.caption).toBe('Acapella breakdown');
+  });
+
+  it('cuts a radio edit to about 3½ minutes, keeping the choruses', () => {
+    const plan = planEdit(one, { seed: 1, edit: 'radio' });
+    expect(plan.duration).toBeLessThan(one.rhythm.duration);
+    expect(plan.duration).toBeLessThanOrEqual(215);
+    const played = (k: number) => mixClips(plan).some((c) => c.from <= bar(k) && c.to > bar(k) + 1);
+    expect(played(16)).toBe(true); // first chorus
+    expect(played(40)).toBe(true); // last chorus
+    // The long intro goes straight to its last 4 bars.
+    expect(plan.clips[0]!.from).toBeCloseTo(bar(4) - 0.02, 2);
+  });
+
+  it('loops for about as long as asked, never just restarting, and ends on the song’s ending', () => {
+    const plan = planEdit(one, { seed: 5, edit: 'loop', minutes: 10 });
+    expect(plan.duration).toBeGreaterThanOrEqual(600);
+    expect(plan.duration).toBeLessThan(600 + one.rhythm.duration + 10);
+    const last = plan.clips[plan.clips.length - 1]!;
+    expect(last.to).toBeGreaterThan(bar(119));
+    // Some jumps go somewhere other than the next bar of the song.
+    const clips = mixClips(plan);
+    expect(clips.length).toBeGreaterThan(3);
+    expect(planEdit(one, { seed: 5, edit: 'loop', minutes: 10 })).toEqual(plan);
+  });
+
+  it('only edits songs with a beat grid, and finds look-alike sections', () => {
+    expect(canEdit(one)).toBe(true);
+    expect(canEdit({ ...one, rhythm: { ...one.rhythm, bars: one.rhythm.bars.slice(0, 8) } })).toBe(
+      false,
+    );
+    const segs = one.rhythm.segments;
+    const chorus = segs.findIndex((s) => s.start === 16);
+    expect(twins(segs, chorus).map((j) => segs[j]!.start)).toEqual([40]);
+    expect(editName('loop', 20)).toBe('20-min Loop');
+    expect(remixLabel('mix', { mode: 'edit', edit: 'radio' })).toBe('Radio edit');
+  });
+});
 
 describe('medleys', () => {
   const songs = [song(1, 124, 0), song(2, 122, 7), song(3, 126, 2), song(4, 120, 9)];

@@ -9,6 +9,7 @@ import {
   albumTracks,
   getAlbum,
   getArtist,
+  getTrack,
   getTracksByIds,
   listTracks,
   type TrackRow,
@@ -44,6 +45,7 @@ import {
 } from '@/remix/select';
 import { remixable, whyNoneRemixable } from '@/remix/eligible';
 import { type RemixRequest, useRemixJob } from '@/remix/job';
+import { type EditKind, LOOP_MINUTES, RADIO_SECONDS } from '@/remix/edit';
 import { estimateLength, lengthLabel } from '@/remix/length';
 import type { Recipe } from '@/remix/plan';
 import { startRemix } from '@/remix/start';
@@ -66,6 +68,7 @@ import {
   EmptyState,
   haptic,
   IconButton,
+  type IconName,
   plural,
   RowSkeletons,
   Txt,
@@ -76,7 +79,7 @@ import {
  * and mixes them. ?ids= preselects songs (from a selection, album or playlist).
  */
 export default function NewRemix() {
-  const { ids, artist, album, since, smart, playlist } = useLocalSearchParams<{
+  const { ids, artist, album, since, smart, playlist, edit } = useLocalSearchParams<{
     ids?: string;
     artist?: string;
     album?: string;
@@ -85,6 +88,8 @@ export default function NewRemix() {
     playlist?: string;
     /** "Change songs": when the evolution was made (epoch ms), to bring in eras added since. */
     since?: string;
+    /** Remix this song: an extended mix, radio edit or loop of one song. */
+    edit?: string;
   }>();
   const artistId = artist ? Number(artist) : null;
   const albumId = album ? Number(album) : null;
@@ -99,6 +104,7 @@ export default function NewRemix() {
 
   let body;
   if (running) body = <RemixProgress />;
+  else if (edit) body = <EditSong trackId={Number(edit)} onStart={start} />;
   else if (smart || playlist)
     body = <SmartRemix playlistId={playlist ? Number(playlist) : null} onStart={start} />;
   else if (albumId !== null) body = <AlbumRemix albumId={albumId} onStart={start} />;
@@ -119,6 +125,159 @@ export default function NewRemix() {
       {body}
       <SheetHost />
       <ToastHost />
+    </View>
+  );
+}
+
+const EDITS: { value: EditKind; title: string; text: string; icon: IconName }[] = [
+  {
+    value: 'extended',
+    title: 'Extended mix',
+    text: 'A DJ intro, a breakdown into one more chorus and a long outro.',
+    icon: 'expand-outline',
+  },
+  {
+    value: 'radio',
+    title: 'Radio edit',
+    text: 'About 3½ minutes: straight to the point, a verse or two fewer, a tidy fade.',
+    icon: 'radio-outline',
+  },
+  {
+    value: 'loop',
+    title: 'Loop',
+    text: 'Keeps going by jumping between parts that sound alike, so it never just restarts.',
+    icon: 'infinite-outline',
+  },
+];
+
+/** Remix this song: an extended mix, radio edit or loop of one song, re-arranged on its bars. */
+function EditSong({ trackId, onStart }: { trackId: number; onStart: (r: RemixRequest) => void }) {
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const { data } = useQuery(
+    async (db) => {
+      const [track, prepared] = await Promise.all([getTrack(db, trackId), preparedTrackIds(db)]);
+      return { track, stems: prepared.has(trackId) };
+    },
+    [trackId],
+  );
+  const [edit, setEdit] = useState<EditKind>('extended');
+  const [minutes, setMinutes] = useState<number>(LOOP_MINUTES[0]);
+  const track = data?.track;
+  const about = !track
+    ? ''
+    : edit === 'extended'
+      ? `About ${Math.round((track.duration * 1.5) / 60)} min`
+      : edit === 'radio'
+        ? `About ${Math.max(1, Math.round(Math.min(track.duration, RADIO_SECONDS) / 60))} min`
+        : `About ${minutes} min`;
+  return (
+    <View style={{ flex: 1 }}>
+      <Stack.Screen
+        options={{
+          title: 'Remix this song',
+          headerLeft: () => (
+            <IconButton name="close" label="Cancel" onPress={() => router.back()} />
+          ),
+        }}
+      />
+      <ScrollView
+        contentContainerStyle={{ padding: layout.gutter, gap: space.md, paddingBottom: 220 }}
+      >
+        <View style={styles.editHead}>
+          <Artwork uri={track?.artwork} size={88} seed={track?.album ?? track?.title ?? 'song'} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Txt variant="headline" numberOfLines={2}>
+              {track?.title ?? ''}
+            </Txt>
+            <Txt variant="subhead" tone="secondary" numberOfLines={1}>
+              {track?.artist ?? ''}
+            </Txt>
+            <Txt variant="caption" tone="tertiary">
+              Re-arranged on its own bars: nothing is sped up or changed in key.
+            </Txt>
+          </View>
+        </View>
+        {EDITS.map((e) => {
+          const on = e.value === edit;
+          return (
+            <Pressable
+              key={e.value}
+              onPress={() => {
+                haptic.tap();
+                setEdit(e.value);
+              }}
+              style={[
+                styles.editCard,
+                {
+                  backgroundColor: on ? colors.accentSoft : colors.fill,
+                  borderColor: on ? colors.accent : 'transparent',
+                },
+              ]}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={`${e.title}. ${e.text}`}
+            >
+              <Ionicons name={e.icon} size={24} color={on ? colors.accent : colors.text} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Txt
+                  variant="callout"
+                  tone={on ? 'accent' : 'primary'}
+                  style={{ fontWeight: '700' }}
+                >
+                  {e.title}
+                </Txt>
+                <Txt variant="caption" tone="secondary">
+                  {e.text}
+                  {e.value === 'extended' && data?.stems
+                    ? ' Its separated vocals make the breakdown an acapella.'
+                    : ''}
+                </Txt>
+              </View>
+            </Pressable>
+          );
+        })}
+        {edit === 'loop' && (
+          <View style={styles.loopRow}>
+            {LOOP_MINUTES.map((m) => (
+              <Chip
+                key={m}
+                label={`${m} min`}
+                active={m === minutes}
+                onPress={() => setMinutes(m)}
+              />
+            ))}
+          </View>
+        )}
+      </ScrollView>
+      <View
+        style={[
+          styles.panel,
+          {
+            backgroundColor: colors.elevated,
+            borderColor: colors.separator,
+            paddingBottom: insets.bottom + space.md,
+          },
+        ]}
+      >
+        <Txt variant="caption" tone="secondary">
+          {about}
+          {edit === 'loop' ? ' · a long one takes a while to make' : ''}
+        </Txt>
+        <Button
+          title={`Make ${EDITS.find((e) => e.value === edit)!.title.toLowerCase()}`}
+          icon="color-wand"
+          disabled={!track}
+          onPress={() =>
+            onStart({
+              kind: 'mix',
+              trackIds: [trackId],
+              keepOrder: true,
+              recipe: { mode: 'edit', edit, ...(edit === 'loop' ? { minutes } : {}) },
+            })
+          }
+        />
+      </View>
     </View>
   );
 }
@@ -982,6 +1141,16 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
   },
   smartRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, height: 52 },
+  editHead: { flexDirection: 'row', gap: space.lg, alignItems: 'center' },
+  editCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.lg,
+    borderWidth: 1.5,
+  },
+  loopRow: { flexDirection: 'row', gap: space.sm, justifyContent: 'center' },
   decades: {
     alignItems: 'center',
     gap: space.sm,

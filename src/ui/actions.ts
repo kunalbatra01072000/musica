@@ -27,6 +27,7 @@ import { generateLyricsFlow } from '../lyrics/generateFlow';
 import { addToQueue, isRecording, playNext, refreshQueue } from '../player/engine';
 import { startRadio } from '../radio/start';
 import { currentTrack, usePlayer } from '../player/store';
+import { remixAvailable } from '../remix/job';
 import { chapterIndex, isRemixTrack } from '../remix/useRemix';
 import { useStudio } from '../studio/model';
 import { prepareAllFlow, sing } from '../studio/sing';
@@ -248,6 +249,15 @@ function showTrackActions(
       icon: 'radio-outline',
       onPress: () => void startRadio({ title: t.title, seedTracks: [t] }),
     },
+    ...(remixAvailable() && !isRemixTrack(t) && !t.longForm && t.duration >= 45
+      ? [
+          {
+            label: 'Remix this song',
+            icon: 'color-wand-outline' as const,
+            onPress: () => go({ pathname: '/remix/new', params: { edit: String(t.id) } }),
+          },
+        ]
+      : []),
     {
       label: 'Add to playlist',
       icon: 'add-circle-outline',

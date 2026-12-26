@@ -6,6 +6,12 @@ export function remixLabel(kind: RemixKind, recipe?: Recipe | null, smart = fals
   if (kind === 'evolution') return 'Evolution';
   if (kind === 'album') return 'Album remix';
   if (recipe?.mode === 'medley') return recipe.decade ? `${recipe.decade}s megamix` : 'Medley';
+  if (recipe?.mode === 'edit')
+    return recipe.edit === 'radio'
+      ? 'Radio edit'
+      : recipe.edit === 'loop'
+        ? `${recipe.minutes ?? 10}-min loop`
+        : 'Extended mix';
   return smart ? 'Smart remix' : 'Remix';
 }
 

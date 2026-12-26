@@ -33,8 +33,9 @@ import {
 } from '@/ui/primitives';
 import { FloatingBar, useBottomPad } from '@/ui/Screen';
 
-const HOW: Record<TransitionKind | 'start', { label: string; icon: IconName }> = {
+const HOW: Record<TransitionKind | 'start' | 'cut', { label: string; icon: IconName }> = {
   start: { label: 'Opens the mix', icon: 'play-circle-outline' },
+  cut: { label: 'Edit', icon: 'cut-outline' },
   blend: { label: 'Beat-matched blend', icon: 'git-merge-outline' },
   filter: { label: 'Filter sweep', icon: 'options-outline' },
   echo: { label: 'Echo out, drop in', icon: 'pulse-outline' },
