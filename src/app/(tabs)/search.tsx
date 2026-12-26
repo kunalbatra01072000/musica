@@ -21,9 +21,9 @@ import { playTracks } from '@/player/engine';
 import { usePlayer } from '@/player/store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type as typeScale } from '@/theme/tokens';
-import { openAlbumActions, openTrackActions } from '@/ui/actions';
+import { openAlbumActions, openTrackActions, queueNext, toggleFavorite } from '@/ui/actions';
 import { useDragLock } from '@/ui/albumDrag';
-import { AlbumTile, GenreTile, ListRow, TrackItem } from '@/ui/items';
+import { AlbumTile, GenreTile, ListRow, SwipeRow, TrackItem } from '@/ui/items';
 import {
   Artwork,
   Chip,
@@ -233,17 +233,32 @@ export default function Search() {
 
 /** A song result; it follows the player itself so the screen doesn't re-render on play/pause. */
 function SearchTrackRow({ track, onPress }: { track: TrackRow; onPress: () => void }) {
+  const { colors } = useTheme();
   const active = usePlayer((s) => s.queue[s.index]?.id === track.id);
   const playing = usePlayer((s) => active && s.playing);
+  // The same swipes as every other song list.
   return (
-    <TrackItem
-      track={track}
-      active={active}
-      playing={playing}
-      onPress={onPress}
-      onLongPress={() => openTrackActions(track)}
-      onMore={() => openTrackActions(track)}
-    />
+    <SwipeRow
+      left={{
+        icon: 'return-down-forward',
+        color: colors.accent,
+        onTrigger: () => void queueNext([track]),
+      }}
+      right={{
+        icon: track.favorite ? 'heart-dislike' : 'heart',
+        color: '#E5484D',
+        onTrigger: () => void toggleFavorite([track.id], !track.favorite),
+      }}
+    >
+      <TrackItem
+        track={track}
+        active={active}
+        playing={playing}
+        onPress={onPress}
+        onLongPress={() => openTrackActions(track)}
+        onMore={() => openTrackActions(track)}
+      />
+    </SwipeRow>
   );
 }
 

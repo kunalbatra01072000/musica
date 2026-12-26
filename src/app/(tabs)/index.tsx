@@ -30,6 +30,7 @@ import {
 } from '@/ui/primitives';
 import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
+import { Tip } from '@/ui/TipCard';
 
 /** A short music-flavoured title that suits the time of day; a fresh pick on each launch. */
 const greeting = (now = new Date()) => {
@@ -105,6 +106,10 @@ export default function Home() {
           action={{ label: 'Import', icon: 'download-outline', onPress: () => openImportSheet() }}
           style={{ marginTop: 80 }}
         />
+      )}
+
+      {!empty && !loading && (
+        <Tip id="mic" style={{ marginHorizontal: layout.gutter, marginBottom: space.md }} />
       )}
 
       {loading && (

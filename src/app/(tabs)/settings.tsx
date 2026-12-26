@@ -704,6 +704,13 @@ export default function Settings() {
             title="Library health"
             onPress={() => router.push('/health')}
           />
+          <Divider inset={56} />
+          <Row
+            icon="bulb"
+            color="#F5B000"
+            title="Tips & gestures"
+            onPress={() => router.push('/tips')}
+          />
         </Card>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>

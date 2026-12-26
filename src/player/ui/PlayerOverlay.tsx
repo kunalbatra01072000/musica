@@ -32,6 +32,7 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { layout, motion, radius, space } from '../../theme/tokens';
 import { goToArtist, openTrackActions, toggleFavorite } from '../../ui/actions';
 import { openRatingSheet } from '../../ui/rating';
+import { Tip } from '../../ui/TipCard';
 import { useLyricsWriting } from '../../lyrics/generateFlow';
 import { useStudio } from '../../studio/model';
 import { sing } from '../../studio/sing';
@@ -434,6 +435,9 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
           )}
           {expanded && showArt && !mixNow && !longForm && !recording && !isRemixTrack(track) && (
             <TagPills trackId={track.id} title={track.title} reduced={reduced} />
+          )}
+          {expanded && showArt && !recording && (
+            <Tip id="player" onDark style={{ marginBottom: space.sm }} />
           )}
           <Scrubber color="#fff" />
           <Transport longForm={longForm} />

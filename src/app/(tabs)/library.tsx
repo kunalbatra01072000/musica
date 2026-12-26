@@ -60,6 +60,7 @@ import {
 } from '@/ui/primitives';
 import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
+import { Tip } from '@/ui/TipCard';
 import { showActions } from '@/ui/sheets';
 
 type Tab = 'songs' | 'albums' | 'artists' | 'genres';
@@ -247,6 +248,8 @@ function Songs() {
         scrollEnabled={!lifted}
         contentContainerStyle={{ paddingBottom: pad + (selected ? 80 : 0) }}
         ListHeaderComponent={
+          <View>
+          {!selected && <Tip id="songSwipe" style={styles.tip} />}
           <View style={styles.listHeader}>
             {selected ? (
               <>
@@ -294,6 +297,7 @@ function Songs() {
                 </Pressable>
               </>
             )}
+          </View>
           </View>
         }
         renderItem={({ item, index }) => (
@@ -589,6 +593,7 @@ function Genres() {
 
 const styles = StyleSheet.create({
   chips: { gap: space.sm, paddingHorizontal: layout.gutter, paddingBottom: space.md },
+  tip: { marginHorizontal: layout.gutter, marginBottom: space.sm },
   listHeader: {
     flexDirection: 'row',
     alignItems: 'center',

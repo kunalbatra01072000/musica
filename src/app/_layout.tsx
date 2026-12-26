@@ -145,6 +145,7 @@ function Shell() {
           <Stack.Screen name="karaoke" />
           <Stack.Screen name="recording/[id]" />
           <Stack.Screen name="studio" />
+          <Stack.Screen name="tips" />
           <Stack.Screen name="edit/track" options={{ ...modal, title: 'Edit info' }} />
           <Stack.Screen name="edit/album/[id]" options={{ ...modal, title: 'Edit album' }} />
           <Stack.Screen name="lyrics/[id]" options={{ ...modal, title: 'Lyrics' }} />

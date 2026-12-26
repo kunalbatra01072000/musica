@@ -13,13 +13,14 @@ import { listRecordings, listStudioAssets } from '@/db/repos/studio';
 import { WITH_PLAYS, useQuery } from '@/hooks/useQuery';
 import { remixAvailable } from '@/remix/job';
 import { useStudio } from '@/studio/model';
-import { space } from '@/theme/tokens';
+import { layout, space } from '@/theme/tokens';
 import { DragToQueue, useDragLock } from '@/ui/albumDrag';
 import { ListRow } from '@/ui/items';
 import { confirmDeletePlaylist, newPlaylistFlow } from '@/ui/playlistActions';
 import { EmptyState, IconButton, Mosaic, plural, RowSkeletons } from '@/ui/primitives';
 import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
+import { Tip } from '@/ui/TipCard';
 import { showActions } from '@/ui/sheets';
 
 function playlistActions(p: PlaylistSummary) {
@@ -121,6 +122,9 @@ export default function Playlists() {
           scrollEnabled={!lifted}
           ListHeaderComponent={
             <>
+              {(data?.length ?? 0) > 0 && (
+                <Tip id="dragToPlayer" style={{ marginHorizontal: layout.gutter, marginBottom: space.sm }} />
+              )}
               {remixAvailable() && (
                 <ListRow
                   title="Remixes"
