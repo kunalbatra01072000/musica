@@ -156,7 +156,8 @@ export default function RemixScreen() {
               {remix.kind === 'evolution'
                 ? `Evolution${years.length > 1 ? ` · ${years[0]}–${years[years.length - 1]}` : ''}`
                 : remixLabel(remix.kind, remix.plan.recipe, !!remix.rules)}{' '}
-              · {plural(chapters.length, 'song')} · {fmtDuration(track.duration)}
+              · {plural(chapters.length, remix.plan.recipe?.mode === 'edit' ? 'part' : 'song')} ·{' '}
+              {fmtDuration(track.duration)}
             </Txt>
           )}
           <View style={styles.buttons}>
