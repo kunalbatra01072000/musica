@@ -39,6 +39,16 @@ import {
   saveTake,
 } from '@/studio/recordings';
 import { takeSpan } from '@/studio/layers';
+import {
+  crossedEnd,
+  loopSpan,
+  newPractice,
+  nextPass,
+  PASSES_PER_LOOP,
+  type Practice,
+  practiceGuide,
+  rangeLabel,
+} from '@/studio/practice';
 import { ScoreKeeper, stars } from '@/studio/scoring';
 import {
   defaultSection,
@@ -148,21 +158,33 @@ export default function Sing() {
   // The recording being sung over, mixed into a backing (vocal layering).
   const [layer, setLayer] = useState<Backing | null>(null);
   const layerRef = useRef<Backing | null>(null);
+  // Practice loop (a line or lines over and over, with a count-in).
+  const [practice, setPracticeState] = useState<Practice | null>(null);
+  const practiceRef = useRef<Practice | null>(null);
+  const linesRef = useRef<KaraokeLine[]>([]);
+  const durationRef = useRef(0);
+  // Bumped to stop a count-in that's under way (closing the loop, recording, leaving).
+  const countRun = useRef(0);
 
   const mix: StudioMixSettings | null = prefs ? { ...prefs, key } : null;
   useEffect(() => {
     mixRef.current = mix;
     instrumentalRef.current = layerRef.current?.uri ?? (asset && absUri(asset.instrumentalPath)) ?? null;
+    linesRef.current = lines;
+    durationRef.current = duration;
   });
 
   /**
    * What the phone plays: over a recording the backing is already in its key (and may have the
-   * guide in it); no guide vocal while a take is recorded on the speaker.
+   * guide in it); no guide vocal while a take is recorded on the speaker; in a "learn it" loop
+   * the guide fades pass by pass.
    */
   const engineMix = (m: StudioMixSettings): StudioMixSettings => {
     const l = layerRef.current;
     const base = l ? layerMix(m, l.guideBaked) : m;
-    return recordingRef.current && speakerTake.current ? { ...base, guide: 0 } : base;
+    if (recordingRef.current && speakerTake.current) return { ...base, guide: 0 };
+    const p = practiceRef.current;
+    return p && !(l?.guideBaked) ? { ...base, guide: practiceGuide(p, base.guide) } : base;
   };
 
   // ---------- Load / prepare ----------
@@ -331,6 +353,10 @@ export default function Sing() {
       const sec = sectionRef.current;
       const before = lastPos.current;
       lastPos.current = e.position;
+      if (practiceRef.current && !recordingRef.current) {
+        if (e.playing) loopTick.current(before, e.position);
+        return;
+      }
       if (sec && e.playing && e.position >= sec.end) {
         if (recordingRef.current) void finishTake();
         else if (before < sec.end && sec.end - before < 1) studio.pause();
@@ -412,7 +438,13 @@ export default function Sing() {
     const studio = MusicaStudio;
     if (!studio || countIn) return;
     if (playing) studio.pause();
-    else {
+    else if (practiceRef.current) {
+      // Looping: carry on, or start the pass over when outside the loop.
+      const loop = loopSpan(practiceRef.current, lines, duration);
+      const pos = useLive.getState().position;
+      if (loop && (pos < loop.start - 0.5 || pos >= loop.end - 0.3)) void runPass(practiceRef.current);
+      else studio.play();
+    } else {
       const end = Math.min(section?.end ?? duration, duration);
       const pos = useLive.getState().position;
       const limit = limitRef.current;
@@ -427,6 +459,10 @@ export default function Sing() {
 
   const restart = () => {
     if (recording) return;
+    if (practiceRef.current) {
+      void runPass(practiceRef.current);
+      return;
+    }
     const start = section?.start ?? 0;
     MusicaStudio?.seek(start);
     scorer.current?.reset();
@@ -447,6 +483,79 @@ export default function Sing() {
 
   const lineText = (i: number) => lines[i]?.words.map((w) => w.text).join(' ') ?? '';
 
+  // ---------- Practice loop ----------
+
+  /** 3-2-1 (with a tap on each beat); false if it was stopped meanwhile. */
+  const countDown = async (): Promise<boolean> => {
+    const run = ++countRun.current;
+    for (const n of [3, 2, 1]) {
+      if (run !== countRun.current || !mounted.current) return false;
+      setCountIn(n);
+      haptic.tap();
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    setCountIn(0);
+    return run === countRun.current && mounted.current;
+  };
+
+  const stopCount = () => {
+    countRun.current++;
+    setCountIn(0);
+  };
+
+  const applyPractice = (p: Practice | null) => {
+    practiceRef.current = p;
+    setPracticeState(p);
+    if (mixRef.current) MusicaStudio?.setMix(engineMix(mixRef.current));
+  };
+
+  /** Plays the loop playing now from its start (after the count-in when it's on). */
+  const runPass = async (p: Practice) => {
+    const studio = MusicaStudio;
+    const loop = loopSpan(p, linesRef.current, durationRef.current);
+    if (!studio || !loop) return;
+    studio.pause();
+    studio.seek(loop.start);
+    lastPos.current = loop.start;
+    useLive.setState({ position: loop.start });
+    if (p.countIn && !(await countDown())) return;
+    if (practiceRef.current !== p) return;
+    studio.play();
+  };
+
+  const startPractice = (p: Practice) => {
+    if (recordingRef.current) return;
+    haptic.impact();
+    stopCount();
+    applyPractice(p);
+    void runPass(p);
+  };
+
+  const stopPractice = () => {
+    stopCount();
+    applyPractice(null);
+  };
+
+  // Read from the engine's tick listener, so it always sees the latest loop.
+  const loopTick = useRef<(before: number, now: number) => void>(() => {});
+  useEffect(() => {
+    loopTick.current = (before, now) => {
+      const p = practiceRef.current;
+      const loop = p && loopSpan(p, linesRef.current, durationRef.current);
+      if (!p || !loop || !crossedEnd(before, now, loop)) return;
+      const next = nextPass(p);
+      applyPractice(next);
+      void runPass(next);
+    };
+  });
+
+  const togglePracticeOption = (opt: 'learn' | 'countIn') => {
+    const p = practiceRef.current;
+    if (!p) return;
+    haptic.tap();
+    applyPractice({ ...p, [opt]: !p[opt], ...(opt === 'learn' ? { pass: 0 } : {}) });
+  };
+
   const lineActions = (i: number) => {
     const line = lines[i];
     if (!line || !section || recording) return;
@@ -455,9 +564,32 @@ export default function Sing() {
       toast('That line is outside your take', 'information-circle');
       return;
     }
+    const looping = practiceRef.current;
+    const one = looping?.ranges.length === 1 ? looping.ranges[0]! : null;
     showActions({
       title: lineText(i),
       actions: [
+        {
+          label: 'Loop this line',
+          icon: 'repeat',
+          onPress: () => startPractice(newPractice([[i, i]], looping?.learn, looping?.countIn)),
+        },
+        ...(one && (i < one[0] || i > one[1])
+          ? [
+              {
+                label: i > one[1] ? 'Loop up to this line' : 'Loop from this line',
+                icon: 'git-compare-outline' as const,
+                onPress: () =>
+                  startPractice(
+                    newPractice(
+                      [[Math.min(i, one[0]), Math.max(i, one[1])]],
+                      looping?.learn,
+                      looping?.countIn,
+                    ),
+                  ),
+              },
+            ]
+          : []),
         { label: 'Sing from here', icon: 'play-outline', onPress: () => jump(line.start - 1) },
         {
           label: 'Start recording here',
@@ -626,6 +758,7 @@ export default function Sing() {
         'headset',
       );
     haptic.impact();
+    if (practiceRef.current) stopPractice();
     const from = sectionRef.current?.start ?? 0;
     studio.pause();
     studio.seek(from);
@@ -914,6 +1047,36 @@ export default function Sing() {
                 -{fmtTime(Math.max(0, duration - position))}
               </Txt>
             </View>
+            {practice && (
+              <View style={styles.loopBar} accessibilityLiveRegion="polite">
+                <Ionicons name="repeat" size={16} color="#FFD54A" />
+                <Txt variant="caption" tone="white" style={{ flex: 1, letterSpacing: 0 }} numberOfLines={1}>
+                  {practiceLabel(practice)}
+                </Txt>
+                <Pressable
+                  style={[styles.loopChip, practice.learn && styles.loopChipOn]}
+                  onPress={() => togglePracticeOption('learn')}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: practice.learn }}
+                  accessibilityHint="The guide singer starts loud and fades out over three passes"
+                >
+                  <Txt variant="caption" tone="white" style={{ letterSpacing: 0 }}>
+                    Learn it
+                  </Txt>
+                </Pressable>
+                <Pressable
+                  style={[styles.loopChip, practice.countIn && styles.loopChipOn]}
+                  onPress={() => togglePracticeOption('countIn')}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: practice.countIn }}
+                >
+                  <Txt variant="caption" tone="white" style={{ letterSpacing: 0 }}>
+                    Count-in
+                  </Txt>
+                </Pressable>
+                <IconButton name="close" label="Stop looping" color="#fff" onPress={stopPractice} />
+              </View>
+            )}
             <View style={styles.sectionRow}>
               {section && (
                 <Pressable
@@ -1081,6 +1244,13 @@ export default function Sing() {
               canJump={!recording}
               onJump={jump}
               onSection={setSection}
+              onLoop={(l) => {
+                const i = lines.indexOf(l);
+                if (i >= 0)
+                  startPractice(
+                    newPractice([[i, i]], practiceRef.current?.learn, practiceRef.current?.countIn),
+                  );
+              }}
             />
           )}
         </>
@@ -1317,7 +1487,31 @@ const styles = StyleSheet.create({
     padding: space.xl,
   },
   summary: { borderRadius: radius.xl, padding: space.xl, gap: space.md, alignItems: 'center' },
+  loopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingLeft: space.md,
+    borderRadius: radius.full,
+    backgroundColor: 'rgba(255,213,74,0.16)',
+  },
+  loopChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
+  },
+  loopChipOn: { backgroundColor: 'rgba(255,213,74,0.45)', borderColor: 'transparent' },
 });
+
+/** "Looping line 4 · pass 2", or with several loops "Line 4 (2 of 3) · pass 1 of 3". */
+function practiceLabel(p: Practice): string {
+  const r = p.ranges[p.at];
+  if (!r) return 'Looping';
+  if (p.ranges.length === 1) return `Looping ${rangeLabel(r).toLowerCase()} · pass ${p.pass + 1}`;
+  return `${rangeLabel(r)} (${p.at + 1} of ${p.ranges.length}) · pass ${p.pass + 1} of ${PASSES_PER_LOOP}`;
+}
 
 /** A labelled round button beside Record (Start over, Practice). */
 function TransportButton({

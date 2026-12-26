@@ -21,6 +21,7 @@ export function LinesSheet({
   canJump,
   onJump,
   onSection,
+  onLoop,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -31,6 +32,8 @@ export function LinesSheet({
   canJump: boolean;
   onJump: (seconds: number) => void;
   onSection: (s: Section) => void;
+  /** Practice: loop this line. */
+  onLoop?: (line: KaraokeLine) => void;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -64,6 +67,20 @@ export function LinesSheet({
                     {lineText(l) || '♪'}
                   </Txt>
                 </Pressable>
+                {onLoop && canJump && (
+                  <Pressable
+                    style={[styles.chip, { backgroundColor: colors.fill }]}
+                    onPress={() => {
+                      onLoop(l);
+                      onClose();
+                    }}
+                    accessibilityLabel={`Loop ${lineText(l)}`}
+                  >
+                    <Txt variant="caption" style={styles.chipText}>
+                      Loop
+                    </Txt>
+                  </Pressable>
+                )}
                 <Pressable
                   style={[styles.chip, { backgroundColor: colors.fill }]}
                   onPress={() => onSection(startAtLine(section, l, duration))}

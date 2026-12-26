@@ -45,6 +45,10 @@ const TIPS: { icon: IconName; text: string }[] = [
     icon: 'radio-button-on',
     text: 'Practice plays along without recording; tap a lyric line to jump there. Record counts 3-2-1, then records the chosen part: long intros and endings are skipped, and the chip above Record (or a long-press on a line) picks where to start and stop. Saved takes are in My recordings, ready to re-mix or share.',
   },
+  {
+    icon: 'repeat',
+    text: 'Stuck on a line? Long-press it and choose Loop this line (or Loop in Lines): it plays over and over after a 3-2-1 count-in. Learn it starts with the singer loud and fades them out over three passes.',
+  },
 ];
 
 /** Settings → Studio: karaoke on/off, the model, prepared songs and recordings. */
