@@ -655,6 +655,16 @@ export async function setFavorite(db: Db, ids: number[], favorite: boolean): Pro
   });
 }
 
+/** Star rating 1–5, or 0 for none. Ratings live in the DB only, like other edits. */
+export async function setRating(db: Db, ids: number[], rating: number): Promise<void> {
+  const r = Math.max(0, Math.min(5, Math.round(rating)));
+  if (!ids.length) return;
+  await db.run(
+    `UPDATE tracks SET rating = ? WHERE id IN (${ids.map(() => '?').join(',')})`,
+    [r, ...ids],
+  );
+}
+
 export async function recordPlay(
   db: Db,
   trackId: number,

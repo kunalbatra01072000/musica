@@ -14,6 +14,7 @@ import { radius, space, type as typeScale } from '../../theme/tokens';
 import { bumpLibrary } from '../../store/library';
 import { genreIcon } from '../../ui/tagIcons';
 import { haptic, type IconName, PressableScale, Txt } from '../../ui/primitives';
+import { openRatingSheet } from '../../ui/rating';
 import { showCustomSheet } from '../../ui/sheets';
 import { refreshQueue } from '../engine';
 
@@ -22,8 +23,12 @@ const MAX_GENRES = 3;
 
 async function songTags(trackId: number) {
   const db = await openDb();
-  const [genres, mood] = await Promise.all([trackGenres(db, trackId), songMood(db, trackId)]);
-  return { genres: genres.map((g) => g.name), ...mood };
+  const [genres, mood, row] = await Promise.all([
+    trackGenres(db, trackId),
+    songMood(db, trackId),
+    db.get<{ rating: number }>('SELECT rating FROM tracks WHERE id = ?', [trackId]),
+  ]);
+  return { genres: genres.map((g) => g.name), ...mood, rating: row?.rating ?? 0 };
 }
 
 /**
@@ -77,6 +82,22 @@ export function TagPills({
       ) : (
         <Pill icon="happy-outline" label="No mood yet. Pick a mood" onPress={open} dashed />
       )}
+      <View style={styles.divider} />
+      {data.rating ? (
+        <Pill
+          icon="star"
+          text={String(data.rating)}
+          label={`Rated ${data.rating} of 5 stars. Change rating`}
+          onPress={() => openRatingSheet([trackId], data.rating, title)}
+        />
+      ) : (
+        <Pill
+          icon="star-outline"
+          label="Not rated. Rate this song"
+          onPress={() => openRatingSheet([trackId], 0, title)}
+          dashed
+        />
+      )}
     </Animated.View>
   );
 }
@@ -110,9 +131,8 @@ function Pill({
         picked && { backgroundColor: 'rgba(255,255,255,0.3)' },
       ]}
     >
-      {icon ? (
-        <Ionicons name={icon} size={14} color="#fff" />
-      ) : (
+      {icon && <Ionicons name={icon} size={14} color="#fff" />}
+      {!!text && (
         <Txt variant="caption" tone="white" style={{ fontWeight: '700' }}>
           {text}
         </Txt>
@@ -342,9 +362,12 @@ function SheetChip({
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 28 },
   pill: {
-    width: 30,
+    minWidth: 30,
     height: 26,
+    paddingHorizontal: 8,
     borderRadius: 13,
+    flexDirection: 'row',
+    gap: 3,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.16)',

@@ -160,7 +160,9 @@ export function IconButton({
   size = 22,
   color,
   onPress,
+  onLongPress,
   label,
+  hint,
   style,
   filled,
   disabled,
@@ -169,7 +171,9 @@ export function IconButton({
   size?: number;
   color?: string;
   onPress?: () => void;
+  onLongPress?: () => void;
   label: string;
+  hint?: string;
   style?: StyleProp<ViewStyle>;
   filled?: boolean;
   disabled?: boolean;
@@ -178,10 +182,12 @@ export function IconButton({
   return (
     <PressableScale
       onPress={onPress}
+      onLongPress={onLongPress}
       disabled={disabled}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={hint}
       scaleTo={0.88}
       hapticOnPress
       style={[

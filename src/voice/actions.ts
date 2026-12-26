@@ -1,6 +1,6 @@
 import { listTracksFor } from '../auto/tree';
 import { openDb } from '../db/client';
-import { artistTracks, setFavorite } from '../db/repos/library';
+import { artistTracks, setFavorite, setRating } from '../db/repos/library';
 import { moodById } from '../mood/moods';
 import { collectionFromKey } from '../playlists/collections';
 import {
@@ -250,6 +250,25 @@ export async function runCommand(cmd: VoiceCommand, after: (o: Outcome) => void)
         subtitle: now.title,
         icon: cmd.on ? 'heart' : 'heart-dislike',
         artwork: now.artwork,
+      });
+    }
+    case 'rate': {
+      if (!now) return needsQueue();
+      const db = await openDb();
+      const before = now.rating ?? 0;
+      await setRating(db, [now.id], cmd.stars);
+      bumpLibrary();
+      void refreshQueue();
+      return done({
+        title: cmd.stars ? `Rated ${'★'.repeat(cmd.stars)}` : 'Rating cleared',
+        subtitle: now.title,
+        icon: cmd.stars ? 'star' : 'star-outline',
+        artwork: now.artwork,
+        undo: () =>
+          void setRating(db, [now.id], before).then(() => {
+            bumpLibrary();
+            void refreshQueue();
+          }),
       });
     }
     case 'nowPlaying':

@@ -31,6 +31,7 @@ import { absUri } from '../../lib/paths';
 import { useTheme } from '../../theme/ThemeProvider';
 import { layout, motion, radius, space } from '../../theme/tokens';
 import { goToArtist, openTrackActions, toggleFavorite } from '../../ui/actions';
+import { openRatingSheet } from '../../ui/rating';
 import { useLyricsWriting } from '../../lyrics/generateFlow';
 import { useStudio } from '../../studio/model';
 import { sing } from '../../studio/sing';
@@ -424,6 +425,8 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
                   label={track.favorite ? 'Unlove' : 'Love'}
                   color={track.favorite ? (palette?.accent ?? '#fff') : '#fff'}
                   onPress={() => void toggleFavorite([track.id], !track.favorite)}
+                  onLongPress={() => openRatingSheet([track.id], track.rating ?? 0, track.title)}
+                  hint="Long press to rate"
                 />
               )}
             </View>

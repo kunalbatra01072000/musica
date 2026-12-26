@@ -26,6 +26,7 @@ import {
   search,
   setArtistArtwork,
   setFavorite,
+  setRating,
   setTrackArtwork,
   singlesMissingArtwork,
   splitSharedSingles,
@@ -465,6 +466,23 @@ describe('library edits', () => {
     expect(paths).toHaveLength(1);
     expect((await listAlbums(db)).map((a) => a.title)).not.toContain('Unknown Album');
     expect(await cleanupOrphans(db)).toEqual([]);
+  });
+
+  it('rates songs (clamped 0–5) and smart rules use the rating', async () => {
+    const { db, outcomes } = await seed();
+    const ids = outcomes
+      .filter((o) => o.status === 'added')
+      .map((o) => (o as { trackId: number }).trackId);
+    await setRating(db, ids.slice(0, 2), 5);
+    await setRating(db, [ids[2]!], 9);
+    await setRating(db, [ids[3]!], 3);
+    expect((await getTrack(db, ids[2]!))!.rating).toBe(5);
+    const top = await queryRules(db, {
+      root: { match: 'all', rules: [{ field: 'rating', op: 'gte', value: 4 }] },
+    });
+    expect(top.map((t) => t.id).sort()).toEqual(ids.slice(0, 3).sort());
+    await setRating(db, [ids[0]!], 0);
+    expect((await getTrack(db, ids[0]!))!.rating).toBe(0);
   });
 });
 

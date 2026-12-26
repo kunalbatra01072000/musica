@@ -38,6 +38,7 @@ export type VoiceCommand =
   | { intent: 'shuffle'; on: boolean }
   | { intent: 'repeat'; mode: RepeatMode }
   | { intent: 'love'; on: boolean }
+  | { intent: 'rate'; stars: number }
   | { intent: 'nowPlaying' }
   | { intent: 'help' }
   | { intent: 'createPlaylist'; name: string; add?: Subject }
@@ -375,6 +376,30 @@ const LOVE_ON = re(
 const LOVE_OFF = re(
   'unlove|unlike|unheart|unfavorite|unfavourite|(?:unlove|unlike) (?:this|it|this song)|remove (?:this |it |this song )?from (?:my )?(?:loved|loved songs|favorites|favourites|liked songs)|i dont (?:like|love) (?:this|it)(?: song)?',
 );
+
+const STARS: Record<string, number> = {
+  one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4, chaar: 4, five: 5, paanch: 5, panch: 5,
+};
+const STAR_N = '([1-5]|one|two|three|four|five|ek|do|teen|chaar|char|paanch|panch)';
+const THIS = '(?: this| it| this song| this one| the song| this track)?';
+const RATE_CLEAR = re(
+  `(?:clear|remove|reset|delete) (?:the |its |this |my )?(?:rating|stars)|unrate${THIS}|(?:iski|is gaane ki) rating hatao`,
+);
+const RATE = [
+  re(`(?:rate|give|mark)${THIS}(?: as| a)? ${STAR_N} stars?(?: rating)?(?: please)?`),
+  re(`${STAR_N} stars?(?: rating)?(?: for)?${THIS}`),
+  re(`(?:isko|ise|isse|ye gaana|is gaane ko) ${STAR_N} stars?(?: rating)? (?:do|de do|dena|dedo)`),
+];
+
+/** "Rate this 4 stars", "give it five stars", "isko 5 star do", "clear the rating". */
+function rateRule(s: string): VoiceCommand | null {
+  if (RATE_CLEAR.test(s)) return { intent: 'rate', stars: 0 };
+  for (const r of RATE) {
+    const m = r.exec(s);
+    if (m?.[1]) return { intent: 'rate', stars: Number(m[1]) || STARS[m[1]]! };
+  }
+  return null;
+}
 
 const UNIT = '(seconds?|secs?|minutes?|mins?)';
 
@@ -884,6 +909,8 @@ export function parseCommand(text: string, awaiting: Awaiting = null): VoiceComm
   if (REPEAT_ONE.test(s)) return { intent: 'repeat', mode: 'one' };
   if (LOVE_OFF.test(s)) return { intent: 'love', on: false };
   if (LOVE_ON.test(s)) return { intent: 'love', on: true };
+  const rate = rateRule(s);
+  if (rate) return rate;
   if (SHOW_LYRICS.test(s)) return { intent: 'lyrics', get: false };
   if (GET_LYRICS.test(s)) return { intent: 'lyrics', get: true };
   if (YES.test(s)) return { intent: 'yes' };

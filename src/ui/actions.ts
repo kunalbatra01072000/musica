@@ -34,6 +34,7 @@ import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
 import { releaseLabel } from './items';
 import { plural } from './primitives';
+import { openRatingSheet } from './rating';
 import { confirm, showActions, showPrompt, type SheetAction } from './sheets';
 
 export async function toggleFavorite(ids: number[], favorite: boolean) {
@@ -256,6 +257,11 @@ function showTrackActions(
       label: t.favorite ? 'Unlove' : 'Love',
       icon: t.favorite ? 'heart-dislike-outline' : 'heart-outline',
       onPress: () => void toggleFavorite([t.id], !t.favorite),
+    },
+    {
+      label: t.rating ? `Rating · ${'★'.repeat(t.rating)}` : 'Rate…',
+      icon: t.rating ? 'star' : 'star-outline',
+      onPress: () => openRatingSheet([t.id], t.rating ?? 0, t.title),
     },
   ];
   const { album, artistOf } = targets;
