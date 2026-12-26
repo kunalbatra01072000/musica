@@ -745,6 +745,7 @@ export default function Sing() {
           <Button
             title="Cancel"
             kind="ghost"
+            onDark
             onPress={() => {
               void cancelQueued(trackId);
               router.back();
@@ -759,7 +760,7 @@ export default function Sing() {
           <Txt variant="headline" tone="white" style={{ textAlign: 'center' }}>
             {error === 'Cancelled' ? 'Stopped' : error}
           </Txt>
-          <Button title="Close" kind="secondary" onPress={() => router.back()} />
+          <Button title="Close" kind="secondary" onDark onPress={() => router.back()} />
         </View>
       )}
 

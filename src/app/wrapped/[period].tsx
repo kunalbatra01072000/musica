@@ -633,8 +633,9 @@ export default function Wrapped() {
             <Button
               title="Play your top songs"
               icon="play"
-              kind="secondary"
-              style={{ backgroundColor: '#fff', alignSelf: 'stretch' }}
+              kind="primary"
+              onDark
+              style={{ alignSelf: 'stretch' }}
               onPress={() => {
                 router.back();
                 void playTracks(tracks, 0, { shuffle: false, context: `Top songs ${range.label}` });
