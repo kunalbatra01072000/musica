@@ -19,3 +19,29 @@ export async function linesFor(
       : null;
   return karaokeLines(lyricLines, a.words, duration);
 }
+
+/** A lyric line in a lyric video (src/studio/video.ts): words as [start, end, text]. */
+export interface VideoLine {
+  start: number;
+  end: number;
+  words: [number, number, string][];
+}
+
+/**
+ * The song's lines on the video's clock: the recording's mix starts `offset` seconds into the
+ * song and lasts `duration`. Lines outside it are left out; words keep their own timing.
+ */
+export function videoLines(lines: KaraokeLine[], offset: number, duration: number): VideoLine[] {
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  return lines
+    .filter((l) => l.end > offset && l.start < offset + duration && l.words.length)
+    .map((l) => ({
+      start: r3(l.start - offset),
+      end: r3(l.end - offset),
+      words: l.words.map((w): [number, number, string] => [
+        r3(w.start - offset),
+        r3(w.end - offset),
+        w.text,
+      ]),
+    }));
+}

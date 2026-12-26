@@ -56,6 +56,8 @@ interface PrepareState {
   timingId: number | null;
   /** The karaoke screen is open. */
   singing: boolean;
+  /** A lyric video is being made. */
+  exporting: boolean;
 }
 
 export const usePrepare = create<PrepareState>(() => ({
@@ -67,6 +69,7 @@ export const usePrepare = create<PrepareState>(() => ({
   queue: [],
   timingId: null,
   singing: false,
+  exporting: false,
 }));
 
 /** iOS doesn't let apps use the GPU in the background, which the speech model needs. */
@@ -75,7 +78,7 @@ export const canTimeWords = () => Platform.OS !== 'ios' || AppState.currentState
 /** Background lyrics wait while Studio is preparing a song or you're singing (CPU and memory). */
 export const studioBusy = () => {
   const s = usePrepare.getState();
-  return s.trackId !== null || s.timingId !== null || s.singing;
+  return s.trackId !== null || s.timingId !== null || s.singing || s.exporting;
 };
 
 /** Called by the karaoke screen when it opens and closes. */

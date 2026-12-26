@@ -23,6 +23,9 @@ public class MusicaStudioModule: Module {
   /// Remixes render on their own queue (long mixes take a while).
   private let remixing = DispatchQueue(label: "musica.studio.remix", qos: .utility)
   private var remixCancelled = false
+  /// Lyric videos encode on their own queue.
+  private let filming = DispatchQueue(label: "musica.studio.video", qos: .utility)
+  private var videoCancelled = false
 
   private var lifecycleObservers: [NSObjectProtocol] = []
 
@@ -50,7 +53,32 @@ public class MusicaStudioModule: Module {
       }
     }
 
-    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress")
+
+    AsyncFunction("renderVideo") { (specJson: String, outPath: String, promise: Promise) in
+      self.videoCancelled = false
+      self.filming.async {
+        do {
+          let out = fileURL(outPath)
+          var last = -1.0
+          let duration = try LyricVideo.render(
+            specJson: specJson, out: out, cancelled: { self.videoCancelled }
+          ) { p in
+            if p - last >= 0.01 || p >= 1 {
+              last = p
+              self.sendEvent("onVideoProgress", ["progress": p])
+            }
+          }
+          promise.resolve(["path": out.absoluteString, "duration": duration])
+        } catch {
+          promise.reject(StudioException(StudioError.message(error)))
+        }
+      }
+    }
+
+    Function("cancelVideo") {
+      self.videoCancelled = true
+    }
 
     AsyncFunction("renderMix") { (planJson: String, outPath: String, promise: Promise) in
       self.remixCancelled = false

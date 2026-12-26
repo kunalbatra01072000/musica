@@ -30,6 +30,9 @@ class MusicaStudioModule : Module() {
   /** Remixes render on their own thread too (they can take a while for long mixes). */
   private val remixing = Executors.newSingleThreadExecutor()
   @Volatile private var remixCancelled = false
+  /** Lyric videos encode on their own thread. */
+  private val filming = Executors.newSingleThreadExecutor()
+  @Volatile private var videoCancelled = false
   private val main = Handler(Looper.getMainLooper())
   private var separator: Separator? = null
   @Volatile private var engine: StudioEngine? = null
@@ -59,7 +62,32 @@ class MusicaStudioModule : Module() {
     // What renderMix understands beyond the first remixes (src/remix/plan.ts checks before using).
     Constant("mixFeatures") { listOf("tape", "reverb", "crackle", "spanCache") }
 
-    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress")
+
+    AsyncFunction("renderVideo") { specJson: String, outPath: String, promise: Promise ->
+      val ctx = context
+      videoCancelled = false
+      filming.execute {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        try {
+          val out = fileOf(outPath)
+          var last = -1.0
+          val duration = LyricVideo.render(ctx, specJson, out, { videoCancelled }) { p ->
+            if (p - last >= 0.01 || p >= 1.0) {
+              last = p
+              sendEvent("onVideoProgress", mapOf("progress" to p))
+            }
+          }
+          promise.resolve(mapOf("path" to Uri.fromFile(out).toString(), "duration" to duration))
+        } catch (e: Throwable) {
+          promise.reject(CodedException(e.message ?: e.toString(), e))
+        }
+      }
+    }
+
+    Function("cancelVideo") {
+      videoCancelled = true
+    }
 
     AsyncFunction("renderMix") { planJson: String, outPath: String, promise: Promise ->
       val ctx = context
@@ -268,6 +296,7 @@ class MusicaStudioModule : Module() {
       work.shutdown()
       separating.shutdown()
       remixing.shutdown()
+      filming.shutdown()
     }
   }
 

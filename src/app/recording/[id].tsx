@@ -36,7 +36,8 @@ import { preparedAsset } from '@/studio/prepare';
 import { savedLineScores, takeReport } from '@/studio/report';
 import { TakeReportView } from '@/studio/ui/TakeReport';
 import { MixSheet } from '@/studio/ui/MixSheet';
-import { toast } from '@/store/toast';
+import { toast, useToast } from '@/store/toast';
+import { cancelLyricVideo, shareLyricVideo, videoAvailable } from '@/studio/video';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space, type as typeScale } from '@/theme/tokens';
 import { pickArtworkImage } from '@/ui/artworkPicker';
@@ -119,6 +120,33 @@ export default function RecordingScreen() {
       }
     } catch (e) {
       toast(userMessage(e, 'Couldn’t re-mix this recording'), 'alert-circle');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Makes the lyric video (a progress toast with Cancel), then opens the share sheet. */
+  const shareVideo = async () => {
+    const id = useToast.getState().show({
+      message: 'Making your lyric video… 0%',
+      icon: 'film',
+      progress: 0,
+      sticky: true,
+      action: { label: 'Cancel', onPress: cancelLyricVideo },
+    });
+    setBusy(true);
+    try {
+      await shareLyricVideo(r, (p) =>
+        useToast
+          .getState()
+          .update(id, { progress: p, message: `Making your lyric video… ${Math.round(p * 100)}%` }),
+      );
+      useToast.getState().hide(id);
+    } catch (e) {
+      useToast.getState().hide(id);
+      const msg = String((e as Error)?.message ?? e);
+      if (msg.includes('Cancelled')) toast('Video cancelled', 'close-circle');
+      else toast(userMessage(e, 'Couldn’t make the video'), 'alert-circle');
     } finally {
       setBusy(false);
     }
@@ -243,11 +271,25 @@ export default function RecordingScreen() {
             icon="share-outline"
             kind="secondary"
             disabled={!r.mixPath || busy}
-            onPress={() =>
-              void shareRecording(r).catch((e) =>
-                toast(userMessage(e, 'Couldn’t open sharing. Try again'), 'alert-circle'),
-              )
-            }
+            onPress={() => {
+              const audio = () =>
+                void shareRecording(r).catch((e) =>
+                  toast(userMessage(e, 'Couldn’t open sharing. Try again'), 'alert-circle'),
+                );
+              if (!videoAvailable()) return audio();
+              showActions({
+                title: 'Share',
+                subtitle: r.title,
+                actions: [
+                  { label: 'Audio (M4A)', icon: 'musical-note-outline', onPress: audio },
+                  {
+                    label: 'Lyric video (MP4)',
+                    icon: 'film-outline',
+                    onPress: () => void shareVideo(),
+                  },
+                ],
+              });
+            }}
             style={{ flex: 1 }}
           />
         </View>

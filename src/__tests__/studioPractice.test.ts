@@ -15,6 +15,7 @@ import { DEFAULT_SING_PREFS } from '../studio/model';
 import { presetOf, VOCAL_PRESETS, withPreset } from '../studio/presets';
 import { bestLag, onsetEnvelope } from '../studio/align';
 import { CHECK_SECONDS, CLICK_TIMES, clickTrackWav, plausibleLatency, routeId } from '../studio/latency';
+import { videoLines } from '../studio/lines';
 import { alternateVerses, isDuet, partsFor, storedParts, sungBy } from '../studio/parts';
 import { PUNCH_FADE, punchPlan, punchRegion, punchSection } from '../studio/punch';
 import { testDb } from './fixtures/db';
@@ -391,5 +392,23 @@ describe('latency check', () => {
     // The same bar measureTakeDelay sets for trusting a result.
     expect(lag.corr).toBeGreaterThanOrEqual(0.08);
     expect(lag.ratio).toBeGreaterThanOrEqual(1.6);
+  });
+});
+
+describe('lyric video', () => {
+  it('puts the lines the take covers on the video clock', () => {
+    const w = (start: number, end: number, text: string) => ({ start, end, text });
+    const lines: KaraokeLine[] = [
+      { start: 5, end: 8, words: [w(5, 6, 'before')] },
+      { start: 29, end: 32, words: [w(29, 30.5, 'starts'), w(30.5, 32, 'early')] },
+      { start: 40, end: 44, words: [w(40, 41, 'in'), w(41.2, 44, 'take')] },
+      { start: 50, end: 52, words: [] },
+      { start: 95, end: 99, words: [w(95, 96, 'after')] },
+    ];
+    // A mix from 30 s of the song, 60 s long.
+    expect(videoLines(lines, 30, 60)).toEqual([
+      { start: -1, end: 2, words: [[-1, 0.5, 'starts'], [0.5, 2, 'early']] },
+      { start: 10, end: 14, words: [[10, 11, 'in'], [11.2, 14, 'take']] },
+    ]);
   });
 });

@@ -85,6 +85,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         },
       ],
       LSSupportsOpeningDocumentsInPlace: false,
+      // Lyric videos (Studio): the share sheet's "Save Video" adds them to Photos. A usage
+      // string, not an entitlement, so free Apple ID installs are unaffected.
+      NSPhotoLibraryAddUsageDescription:
+        'musica saves the lyric videos you share to your photo library when you choose Save Video.',
     },
   },
   android: {

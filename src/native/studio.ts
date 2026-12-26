@@ -35,6 +35,7 @@ export interface StudioRoute {
 type Events = {
   onSeparateProgress(e: { progress: number }): void;
   onRemixProgress(e: { progress: number }): void;
+  onVideoProgress(e: { progress: number }): void;
   onTick(e: StudioTick): void;
   /** The song reached its end. */
   onEnded(): void;
@@ -113,6 +114,12 @@ declare class MusicaStudioModule extends NativeModule<Events> {
    */
   renderMix?(planJson: string, outPath: string): Promise<{ path: string; duration: number }>;
   cancelRemix?(): void;
+  /**
+   * Lyric video: renders src/studio/video.ts's spec to a 9:16 H.264 MP4 with the recording's
+   * audio. Progress arrives as onVideoProgress events. Missing in builds made before it.
+   */
+  renderVideo?(specJson: string, outPath: string): Promise<{ path: string; duration: number }>;
+  cancelVideo?(): void;
   /** A square JPEG cover from up to four artworks. */
   collage?(paths: string[], outPath: string): Promise<string>;
 }
