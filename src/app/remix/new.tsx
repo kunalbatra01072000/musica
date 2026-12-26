@@ -47,8 +47,9 @@ import { remixable, whyNoneRemixable } from '@/remix/eligible';
 import { type RemixRequest, useRemixJob } from '@/remix/job';
 import { type EditKind, LOOP_MINUTES, RADIO_SECONDS } from '@/remix/edit';
 import { estimateLength, lengthLabel } from '@/remix/length';
-import type { Recipe } from '@/remix/plan';
+import { DEFAULT_CADENCE, type Recipe } from '@/remix/plan';
 import { startRemix } from '@/remix/start';
+import { JourneyPicker, type JourneyChoice } from '@/remix/ui/JourneyPicker';
 import { OptionRow } from '@/remix/ui/OptionRow';
 import { RemixProgress } from '@/remix/ui/RemixProgress';
 import { LengthSlider } from '@/remix/ui/LengthSlider';
@@ -449,8 +450,10 @@ function PickForRemix({
   const [auto, setAuto] = useState(true);
   const [scale, setScale] = useState(1);
   const [mode, setMode] = useState<'mix' | 'medley'>('mix');
+  const [journey, setJourney] = useState<JourneyChoice>('classic');
+  const [cadence, setCadence] = useState(DEFAULT_CADENCE);
   const cap = mode === 'medley' ? MAX_MEDLEY_SONGS : MAX_SONGS;
-  const recipe: Recipe | undefined = mode === 'medley' ? { mode: 'medley' } : undefined;
+  const recipe = recipeOf(mode, journey, cadence);
   const songs = useMemo(() => data?.songs ?? [], [data]);
   // A preset (selection, album) may include songs that can't be remixed.
   const picked = useMemo(() => {
@@ -601,7 +604,7 @@ function PickForRemix({
           extraData={{ order, auto }}
           keyExtractor={(t) => String(t.id)}
           keyboardDismissMode="on-drag"
-          contentContainerStyle={{ paddingBottom: 400 }}
+          contentContainerStyle={{ paddingBottom: 470 }}
           renderItem={({ item }) => (
             <TrackItem
               track={item}
@@ -690,6 +693,12 @@ function PickForRemix({
               : undefined
           }
         />
+        <JourneyPicker
+          journey={journey}
+          cadence={cadence}
+          onJourney={setJourney}
+          onCadence={setCadence}
+        />
         <Button
           title={
             picked.length < 2
@@ -705,6 +714,20 @@ function PickForRemix({
       </View>
     </View>
   );
+}
+
+/** The recipe for the maker's choices (none for a classic DJ mix). */
+function recipeOf(
+  mode: 'mix' | 'medley',
+  journey: JourneyChoice,
+  cadence: number,
+): Recipe | undefined {
+  const r: Recipe = {
+    ...(mode === 'medley' ? { mode: 'medley' as const } : {}),
+    ...(journey !== 'classic' ? { journey } : {}),
+    ...(journey === 'workout' ? { cadence } : {}),
+  };
+  return Object.keys(r).length ? r : undefined;
 }
 
 /** Smart remix: rules (as in smart playlists) choose the songs, at most MAX_SONGS. */
@@ -736,6 +759,8 @@ function SmartRemix({
     [key, error],
   );
   const [scale, setScale] = useState(1);
+  const [journey, setJourney] = useState<JourneyChoice>('classic');
+  const [cadence, setCadence] = useState(DEFAULT_CADENCE);
   const songs = data?.tracks ?? [];
   // A remix named after the playlist only while it uses the playlist's rules as they are.
   const name = saved && !edited ? pl?.name : undefined;
@@ -750,7 +775,7 @@ function SmartRemix({
         }}
       />
       <ScrollView
-        contentContainerStyle={{ padding: layout.gutter, gap: space.lg, paddingBottom: 340 }}
+        contentContainerStyle={{ padding: layout.gutter, gap: space.lg, paddingBottom: 420 }}
         keyboardShouldPersistTaps="handled"
       >
         <Txt variant="subhead" tone="secondary">
@@ -807,6 +832,12 @@ function SmartRemix({
             onChange={setScale}
           />
         )}
+        <JourneyPicker
+          journey={journey}
+          cadence={cadence}
+          onJourney={setJourney}
+          onCadence={setCadence}
+        />
         <Button
           title={
             songs.length < 2
@@ -815,7 +846,15 @@ function SmartRemix({
           }
           icon="sparkles"
           disabled={!!error || songs.length < 2}
-          onPress={() => onStart({ kind: 'mix', rules, rulesName: name, scale })}
+          onPress={() =>
+            onStart({
+              kind: 'mix',
+              rules,
+              rulesName: name,
+              scale,
+              recipe: recipeOf('mix', journey, cadence),
+            })
+          }
         />
       </View>
     </View>

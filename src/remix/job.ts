@@ -50,6 +50,7 @@ import {
 } from './analyze';
 import { breathe } from './dsp';
 import { canEdit, editName, planEdit } from './edit';
+import { JOURNEYS } from './labels';
 import { syncRemixLyrics } from './lyrics';
 import { albumRemixSongs, pickEras } from './select';
 import { remixLengthScale } from './settings';
@@ -211,6 +212,8 @@ function remixTitle(req: RemixRequest, songs: TrackRow[]): string {
     ? `${req.rulesName?.trim() || baseTitle({ kind: 'mix' }, songs)}: Smart Remix`
     : baseTitle(req, songs);
   if (req.recipe?.mode === 'medley') return `${base.replace(/ Remix$/, '')}: Medley`;
+  if (req.recipe?.journey)
+    return `${base.replace(/ Remix$/, '')}: ${JOURNEYS[req.recipe.journey].name}`;
   return base;
 }
 

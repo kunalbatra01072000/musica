@@ -4,7 +4,14 @@ import type { Db } from '../db/types';
 import type { Rhythm } from '../remix/analyze';
 import { canEdit, editName, planEdit, twins } from '../remix/edit';
 import { parseRecipe, remixLabel } from '../remix/labels';
-import { planRemix, type RemixSong } from '../remix/plan';
+import {
+  journeyArc,
+  journeyTempo,
+  MAX_STRETCH,
+  planRemix,
+  pulse,
+  type RemixSong,
+} from '../remix/plan';
 import { testDb } from './fixtures/db';
 
 /** A steady song: `nBars` bars at `bpm`, an 8-bar chorus at `chorus` (and again 16 bars on). */
@@ -175,6 +182,86 @@ describe('edits of one song', () => {
     expect(twins(segs, chorus).map((j) => segs[j]!.start)).toEqual([40]);
     expect(editName('loop', 20)).toBe('20-min Loop');
     expect(remixLabel('mix', { mode: 'edit', edit: 'radio' })).toBe('Radio edit');
+  });
+});
+
+describe('journeys', () => {
+  it('shapes tempo and energy over the mix', () => {
+    expect(journeyTempo('workout', 0, 160)).toBe(120);
+    expect(journeyTempo('workout', 0.5, 160)).toBe(160);
+    expect(journeyTempo('workout', 1, 160)).toBeCloseTo(104);
+    expect(journeyTempo(undefined, 0.5)).toBeNull();
+    expect(pulse(82, 160)).toBe(164);
+    expect(pulse(170, 85)).toBe(85);
+    expect(journeyArc('sleep', 1)).toBeLessThan(journeyArc('sleep', 0));
+    expect(journeyArc('party', 0.5)).toBe(1);
+  });
+
+  it('runs a workout at the cadence: tempo order, rides toward the pace, BPM captions', () => {
+    const bpms = [168, 121, 82, 160, 104, 172, 150, 163];
+    const songs = bpms.map((b, i) => song(i + 1, b, [0, 7, 2, 9][i % 4]!));
+    const plan = planRemix(songs, {
+      seed: 2,
+      keepOrder: false,
+      kind: 'mix',
+      recipe: { journey: 'workout', cadence: 165 },
+    });
+    const order = plan.order.map((id) => bpms[id - 1]!);
+    // Warm-up first, cool-down last, the run in between near the cadence.
+    const near = (b: number, want: number) => Math.abs(pulse(b, want) - want);
+    expect(near(order[0]!, journeyTempo('workout', 0, 165)!)).toBeLessThan(10);
+    expect(near(order[order.length - 1]!, journeyTempo('workout', 1, 165)!)).toBeLessThan(10);
+    for (const b of order.slice(2, -2)) expect(near(b, 165)).toBeLessThan(16);
+    for (const c of plan.clips)
+      for (const [, r] of c.rate) expect(Math.abs(r - 1)).toBeLessThanOrEqual(MAX_STRETCH + 1e-3);
+    // A 160 BPM song in the run is sped up toward 165 through its body.
+    const at160 = plan.clips.find((c) => c.part === 'mix' && bpms[songs[c.song]!.id - 1] === 160)!;
+    expect(Math.max(...at160.rate.map(([, r]) => r))).toBeGreaterThan(1.02);
+    expect(plan.chapters.every((c) => /^\d+ BPM$/.test(c.caption ?? ''))).toBe(true);
+    expect(plan.recipe).toEqual({ journey: 'workout', cadence: 165 });
+  });
+
+  it('winds down gently: long blends or fades, no risers, quieter and darker at the end', () => {
+    const songs = [
+      song(1, 96, 0),
+      song(2, 128, 7),
+      song(3, 90, 2),
+      song(4, 140, 6),
+      song(5, 78, 9),
+    ];
+    const plan = planRemix(songs, {
+      seed: 3,
+      keepOrder: false,
+      kind: 'mix',
+      recipe: { journey: 'sleep' },
+    });
+    expect(plan.fx).toEqual([]);
+    for (const c of plan.chapters.slice(1)) expect(['blend', 'fade']).toContain(c.transition);
+    const last = plan.clips.filter(
+      (c) => c.song === songs.findIndex((s) => s.id === plan.order[4]),
+    );
+    expect(last.some((c) => c.lp.length && c.lp[c.lp.length - 1]![1] === 400)).toBe(true);
+    const firstGain = plan.clips.find(
+      (c) => c.song === songs.findIndex((s) => s.id === plan.order[0]),
+    )!;
+    expect(Math.max(...last.map((c) => c.gain))).toBeLessThan(firstGain.gain);
+    // Never sped up to wind down.
+    for (const c of plan.clips)
+      for (const [, r] of c.rate) expect(r).toBeLessThanOrEqual(1 + MAX_STRETCH);
+  });
+
+  it('lets a party take the Camelot energy boost as a blend', () => {
+    const pair = [song(1, 124, 0), song(2, 124, 2)]; // 8B → 10B
+    const party = planRemix(pair, {
+      seed: 1,
+      keepOrder: true,
+      kind: 'mix',
+      recipe: { journey: 'party' },
+    });
+    const classic = planRemix(pair, { seed: 1, keepOrder: true, kind: 'mix' });
+    expect(party.chapters[1]!.transition).toBe('blend');
+    expect(classic.chapters[1]!.transition).not.toBe('blend');
+    expect(remixLabel('mix', { journey: 'party' })).toBe('Party mix');
   });
 });
 

@@ -44,7 +44,18 @@ export interface Recipe {
   edit?: 'extended' | 'radio' | 'loop';
   /** Loop edits: about how long (minutes). */
   minutes?: number;
+  /** The shape of the mix over time (Classic when missing). */
+  journey?: Journey;
+  /** Workout: running cadence the run block aims for (steps / beats per minute). */
+  cadence?: number;
 }
+
+/** workout: a tempo ramp to a cadence; party: an early, long peak; sleep: winding down. */
+export type Journey = 'workout' | 'party' | 'sleep';
+
+/** Running cadences offered (steps per minute). */
+export const CADENCES = [140, 150, 155, 160, 165, 170, 175, 180, 185];
+export const DEFAULT_CADENCE = 165;
 
 export interface PlanOptions {
   seed: number;
@@ -217,6 +228,8 @@ interface Prep {
   minor: boolean;
   keyConf: number;
   gain: number;
+  /** Playback speed through the body of the song (journeys ride songs toward a tempo). */
+  base: number;
 }
 
 function barStart(p: Prep, k: number): number {
@@ -280,6 +293,7 @@ function prepare(songs: RemixSong[]): Prep[] {
       minor: r.minor,
       keyConf: r.keyConfidence,
       gain: Math.pow(10, clamp(target - r.loudness, -9, 9) / 20),
+      base: 1,
     };
     const segs = grid ? r.segments.filter((s) => s.end - s.start >= 4) : [];
     let best: Segment | null = null;
@@ -323,8 +337,15 @@ function prepare(songs: RemixSong[]): Prep[] {
 // ---------- Ordering ----------
 
 /** How far apart two songs' keys are (1 when unsure). Clashing keys get gentler transitions. */
-function keyFit(a: Prep, b: Prep): number {
+function keyFit(a: Prep, b: Prep, style: Style = DEFAULT_STYLE): number {
   if (a.keyConf < 0.15 || b.keyConf < 0.15) return 1;
+  // Party: two hours clockwise on the Camelot wheel is the DJs' "energy boost", a wanted lift.
+  if (
+    style.journey === 'party' &&
+    a.minor === b.minor &&
+    (camelot(b.key, b.minor) - camelot(a.key, a.minor) + 12) % 12 === 2
+  )
+    return 1;
   return keyDistance(a.key, a.minor, b.key, b.minor);
 }
 
@@ -343,11 +364,11 @@ function similarity(a: Prep, b: Prep): number | null {
   return aa && bb ? ab / Math.sqrt(aa * bb) : null;
 }
 
-function pairCost(a: Prep, b: Prep): number {
+function pairCost(a: Prep, b: Prep, style: Style = DEFAULT_STYLE): number {
   const { gap } = tempoMatch(a.bpm, b.bpm);
   const tempo =
     a.grid && b.grid ? (beatMatchable(gap) ? gap / Math.log(1 + 2 * MAX_STRETCH) : 2 + gap) : 1;
-  const key = keyFit(a, b) * 0.35;
+  const key = keyFit(a, b, style) * 0.35;
   const energy = Math.abs(a.intensity - b.intensity) * 0.5;
   const sim = similarity(a, b);
   return tempo + key + energy + (sim === null ? 0.3 : (1 - sim) * 0.6);
@@ -357,19 +378,77 @@ function pairCost(a: Prep, b: Prep): number {
 export const arc = (pos: number) =>
   pos < 0.75 ? 0.3 + 0.7 * (pos / 0.75) : 1 - 0.4 * ((pos - 0.75) / 0.25);
 
-export function orderSongs(preps: Prep[], random: () => number): number[] {
+/** The energy a journey wants at a point of the mix (0..1 of the way through). */
+export function journeyArc(journey: Journey | undefined, pos: number): number {
+  if (journey === 'party')
+    return pos < 0.35 ? 0.5 + 0.5 * (pos / 0.35) : pos < 0.9 ? 1 : 1 - 1.5 * (pos - 0.9);
+  if (journey === 'sleep') return 0.7 - 0.65 * pos;
+  if (journey === 'workout')
+    return pos < 0.15 ? 0.45 + 0.45 * (pos / 0.15) : pos < 0.85 ? 1 : 1 - 3.5 * (pos - 0.85);
+  return arc(pos);
+}
+
+/**
+ * The tempo a journey wants (BPM, counting half and double time as the same pulse), or null.
+ * Workout: warm up from ¾ of the cadence, hold it, cool down to about ⅔. Sleep: from a
+ * relaxed walk to resting heart rate.
+ */
+export function journeyTempo(
+  journey: Journey | undefined,
+  pos: number,
+  cadence = DEFAULT_CADENCE,
+): number | null {
+  if (journey === 'workout') {
+    if (pos < 0.15) return cadence * (0.75 + 0.25 * (pos / 0.15));
+    if (pos < 0.85) return cadence;
+    return cadence * (1 - 0.35 * ((pos - 0.85) / 0.15));
+  }
+  if (journey === 'sleep') return 100 - 30 * pos;
+  return null;
+}
+
+/** A tempo counted at the half / double time nearest a target (an 80 BPM groove runs at 160). */
+export function pulse(bpm: number, target: number): number {
+  return [bpm / 2, bpm, bpm * 2].reduce((best, x) =>
+    Math.abs(Math.log(x / target)) < Math.abs(Math.log(best / target)) ? x : best,
+  );
+}
+
+/** How far a song's tempo is from what the journey wants there (0 when it doesn't care). */
+function tempoMiss(p: Prep, pos: number, style: Style): number {
+  const want = journeyTempo(style.journey, pos, style.cadence);
+  if (want === null || !p.grid) return want === null ? 0 : 0.3;
+  return Math.abs(Math.log(pulse(p.bpm, want) / want));
+}
+
+export function orderSongs(
+  preps: Prep[],
+  random: () => number,
+  style: Style = DEFAULT_STYLE,
+): number[] {
   const n = preps.length;
+  const want = (pos: number) => journeyArc(style.journey, pos);
   if (n <= 2)
-    return preps.map((p) => p.i).sort((a, b) => preps[a]!.intensity - preps[b]!.intensity);
+    return preps
+      .map((p) => p.i)
+      .sort((a, b) =>
+        style.journey === 'sleep'
+          ? preps[b]!.intensity - preps[a]!.intensity
+          : preps[a]!.intensity - preps[b]!.intensity,
+      );
   // A little seeded noise so "Remix again" explores other good orders.
   const cost = preps.map((a) =>
-    preps.map((b) => (a === b ? 0 : pairCost(a, b) * (0.92 + 0.16 * random()))),
+    preps.map((b) => (a === b ? 0 : pairCost(a, b, style) * (0.92 + 0.16 * random()))),
   );
+  // Journeys with a tempo curve weigh it heavily: a workout must hold its cadence.
+  const tempoW = style.journey === 'workout' ? 6 : style.journey === 'sleep' ? 2 : 0;
+  const fit = (j: number, pos: number) =>
+    1.2 * Math.abs(preps[j]!.intensity - want(pos)) + tempoW * tempoMiss(preps[j]!, pos, style);
   const total = (o: number[]) => {
     let c = 0;
     for (let k = 0; k < n; k++) {
       if (k) c += cost[o[k - 1]!]![o[k]!]!;
-      c += 1.2 * Math.abs(preps[o[k]!]!.intensity - arc(k / (n - 1)));
+      c += fit(o[k]!, k / (n - 1));
     }
     return c;
   };
@@ -384,7 +463,7 @@ export function orderSongs(preps: Prep[], random: () => number): number[] {
       let pick = -1;
       let pc = Infinity;
       for (const j of left) {
-        const c = cost[last]![j]! + 1.2 * Math.abs(preps[j]!.intensity - arc(pos));
+        const c = cost[last]![j]! + fit(j, pos);
         if (c < pc) {
           pc = c;
           pick = j;
@@ -436,10 +515,14 @@ interface Transition {
   riser: boolean;
 }
 
-/** Per-remix choices that shape transitions and windows (from the recipe). */
+/** Per-remix choices that shape order, transitions and windows (from the recipe). */
 interface Style {
   medley: boolean;
+  journey?: Journey;
+  cadence?: number;
 }
+
+const DEFAULT_STYLE: Style = { medley: false };
 
 function chooseTransition(
   a: Prep,
@@ -449,7 +532,7 @@ function chooseTransition(
   random: () => number,
   /** < 1 for short remixes: overlaps shrink with it. */
   tight = 1,
-  style: Style = { medley: false },
+  style: Style = DEFAULT_STYLE,
 ): Transition {
   const base: Transition = {
     kind: 'echo',
@@ -460,13 +543,22 @@ function chooseTransition(
     rateB: 1,
     riser: false,
   };
-  const riser = b.hook.energy - a.hook.energy > 0.25 || (b.intensity > 0.75 && random() < 0.5);
+  const sleep = style.journey === 'sleep';
+  const riser =
+    !sleep &&
+    (b.hook.energy - a.hook.energy > 0.25 ||
+      (b.intensity > 0.75 && random() < (style.journey === 'party' ? 0.85 : 0.5)));
+  // Winding down: long crossfades where beats can't be matched, never a hard echo cut.
+  const away = (): Transition => (sleep ? { ...base, kind: 'fade' } : { ...base, riser });
   if (!a.grid || !b.grid) return { ...base, kind: 'fade', riser: false };
-  const { k, gap } = tempoMatch(a.bpm, b.bpm);
-  if (!beatMatchable(gap)) return { ...base, riser };
-  const mid = Math.sqrt(a.bpm * b.bpm * k);
+  // Journeys ride songs toward a tempo: match the beats at the speeds they play at.
+  const { k, gap } = tempoMatch(a.bpm * a.base, b.bpm * b.base);
+  if (!beatMatchable(gap)) return away();
+  const mid = Math.sqrt(a.bpm * a.base * b.bpm * b.base * k);
   const rateA = mid / a.bpm;
   const rateB = mid / (b.bpm * k);
+  if (Math.abs(rateA - 1) > MAX_STRETCH + 1e-9 || Math.abs(rateB - 1) > MAX_STRETCH + 1e-9)
+    return away();
   const both = a.steady && b.steady;
   const stems = !!a.song.stems && !!b.song.stems;
   const used = (t: TransitionKind) => recent.slice(-2).includes(t);
@@ -491,6 +583,11 @@ function chooseTransition(
     // Hook to hook: mostly echo throws onto the next downbeat, sometimes a quick blend.
     if (keyDist <= 1 && !used('blend') && random() < 0.4) return pick('blend', 4, 8);
     return { ...base, riser: false };
+  }
+  if (sleep) {
+    // Long, smooth blends only (no mashups, risers or echo throws).
+    if (keyDist <= 2) return pick('blend', 16, 32);
+    return { ...base, kind: 'fade' };
   }
   if (stems && keyDist <= 1) {
     if (!used('mashup') && random() < 0.75) return pick('mashup', 8, 20);
@@ -648,20 +745,21 @@ function timeAt(pl: Placed, s: number): number {
   return s >= s0 ? pl.anchor + playTime(pl.rate, s0, s) : pl.anchor - playTime(pl.rate, s, s0);
 }
 
-function rateCurve(p: Prep, w: Window, rIn: number, rOut: number): [number, number][] {
+function rateCurve(p: Prep, w: Window, rIn: number, rOut: number, base = 1): [number, number][] {
   const s = (k: number) => barStart(p, k);
   const a = w.in;
   const b = w.in + w.entry;
   const c = w.out - w.exit;
   const d = w.out;
-  if (Math.abs(rIn - 1) < 1e-6 && Math.abs(rOut - 1) < 1e-6) return [[r3(s(a)), 1]];
+  if (Math.abs(rIn - base) < 1e-6 && Math.abs(rOut - base) < 1e-6)
+    return [[r3(s(a)), Math.round(base * 10000) / 10000]];
   const ramp = 4;
   const pts: [number, number][] = [
     [s(a), rIn],
     [s(b), rIn],
   ];
   if (c - b >= 2 * ramp) {
-    pts.push([s(b + ramp), 1], [s(c - ramp), 1]);
+    pts.push([s(b + ramp), base], [s(c - ramp), base]);
   }
   pts.push([s(c), rOut], [s(d), rOut]);
   return pts.map(([x, y]) => [r3(x), Math.round(y * 10000) / 10000]);
@@ -672,12 +770,26 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
   const random = rng(opts.seed);
   const scale = opts.scale ?? 1;
   const preps = prepare(songs);
+  const recipe = opts.recipe;
+  const style: Style = {
+    medley: recipe?.mode === 'medley',
+    journey: recipe?.journey,
+    cadence: recipe?.cadence ?? DEFAULT_CADENCE,
+  };
   const order =
-    opts.kind === 'evolution' || opts.keepOrder ? preps.map((p) => p.i) : orderSongs(preps, random);
+    opts.kind === 'evolution' || opts.keepOrder
+      ? preps.map((p) => p.i)
+      : orderSongs(preps, random, style);
   const seq = order.map((i) => preps[i]!);
   const n = seq.length;
-  const recipe = opts.recipe;
-  const style: Style = { medley: recipe?.mode === 'medley' };
+  const fadeSec = style.journey === 'sleep' ? 8 : 4;
+  // Journeys with a tempo curve ride each song toward it (pitch kept, at most 6% so blends fit).
+  seq.forEach((p, i) => {
+    const want = journeyTempo(style.journey, n > 1 ? i / (n - 1) : 0, style.cadence);
+    if (want === null || !p.grid) return;
+    const r = want / pulse(p.bpm, want);
+    p.base = Math.round(clamp(r, 1 - 0.06, style.journey === 'sleep' ? 1 : 1 + 0.06) * 1e4) / 1e4;
+  });
 
   // Transitions along the order.
   const transitions: Transition[] = [];
@@ -685,7 +797,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
   for (let i = 1; i < n; i++) {
     const a = seq[i - 1]!;
     const b = seq[i]!;
-    const t = chooseTransition(a, b, keyFit(a, b), kinds, random, Math.min(1, scale), style);
+    const t = chooseTransition(a, b, keyFit(a, b, style), kinds, random, Math.min(1, scale), style);
     transitions.push(t);
     kinds.push(t.kind);
   }
@@ -703,9 +815,9 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
       budgetSeconds(n, p, scale),
       style.medley,
     );
-    const rIn = tin && tin.barsB > 0 ? tin.rateB : 1;
-    const rOut = tout && tout.barsA > 0 ? tout.rateA : 1;
-    return { p, w, rate: rateCurve(p, w, rIn, rOut), anchor: 0 };
+    const rIn = tin && tin.barsB > 0 ? tin.rateB : p.base;
+    const rOut = tout && tout.barsA > 0 ? tout.rateA : p.base;
+    return { p, w, rate: rateCurve(p, w, rIn, rOut, p.base), anchor: 0 };
   });
 
   // Timeline anchors.
@@ -717,7 +829,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     const end = barStart(A.p, A.w.out);
     if (t.kind === 'echo') B.anchor = timeAt(A, end);
     else if (t.kind === 'fade')
-      B.anchor = timeAt(A, end) - Math.min(4, timeAt(A, end) - timeAt(A, exitStart));
+      B.anchor = timeAt(A, end) - Math.min(fadeSec, timeAt(A, end) - timeAt(A, exitStart));
     else B.anchor = timeAt(A, exitStart);
   }
 
@@ -801,7 +913,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
       const t0 = tIn;
       main.vol = [
         [r3(t0), 0],
-        [r3(t0 + 4), 1],
+        [r3(t0 + fadeSec), 1],
       ];
     } else if (tin.kind === 'mashup') {
       // Its instrumental comes in under the previous song's vocals, then the full song takes over.
@@ -846,7 +958,12 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
 
     // ----- Exit -----
     const vol = main.vol;
-    if (!tout) {
+    if (!tout && style.journey === 'sleep') {
+      // Drifting off: the last song slowly darkens and fades over its last 45 s or so.
+      const fadeFrom = Math.max(tMainStart + 1, tOut - 45);
+      vol.push([r3(fadeFrom), 1], [r3(tOut), 0]);
+      main.lp = [...main.lp, [r3(fadeFrom), OPEN_LP], [r3(tOut), 400]];
+    } else if (!tout) {
       // Finale: ride out the last phrase and echo away.
       const fadeFrom = timeAt(pl, barStart(p, Math.max(w.in, w.out - 2)));
       vol.push([r3(fadeFrom), 1], [r3(tOut), 0]);
@@ -881,7 +998,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
       main.echoDelay = r3(clamp(0.75 * beat, 0.12, 0.9));
       main.to = r3(Math.min(p.song.rhythm.duration, sOut + 0.05));
     } else if (tout.kind === 'fade') {
-      vol.push([r3(tOut - 4), 1], [r3(tOut), 0]);
+      vol.push([r3(tOut - fadeSec), 1], [r3(tOut), 0]);
     } else if (tout.kind === 'mashup') {
       // Music drops away under its own vocals, which carry on over the next song's beat.
       vol.push([r3(tMainEnd - 0.01), 1], [r3(tMainEnd + beat / 4), 0]);
@@ -928,6 +1045,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     }
     main.vol = sortLane(vol);
     main.hp = sortLane(main.hp);
+    main.lp = sortLane(main.lp);
     main.bass = sortLane(main.bass);
     clips.push(main);
 
@@ -941,17 +1059,28 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
         fx.push({ type: 'impact', at: r3(hookAt), length: 1.5, gain: 0.5 });
     }
 
+    // A workout shows the pace each song runs at.
+    const want = journeyTempo(style.journey, n > 1 ? i / (n - 1) : 0, style.cadence);
+    const pace =
+      style.journey === 'workout' && want !== null && p.grid
+        ? `${Math.round(pulse(p.bpm * p.base, want))} BPM`
+        : undefined;
     chapters.push({
       song: p.i,
       trackId: p.song.id,
       title: p.song.title,
       artist: p.song.artist,
-      caption: p.song.caption,
+      caption: p.song.caption ?? pace,
       at: r3(Math.max(0, tin && tin.barsA > 0 ? (tIn + tEntryEnd) / 2 : tIn)),
       transition: tin?.kind ?? 'start',
     });
   });
 
+  if (style.journey === 'sleep' && n > 1) {
+    // Quieter as it goes: about 3.5 dB down by the last song.
+    const at = new Map(seq.map((p, k) => [p.i, k / (n - 1)]));
+    for (const c of clips) c.gain = r3(c.gain * (1 - 0.33 * (at.get(c.song) ?? 0)));
+  }
   // Shift everything so the mix starts at 0.
   const t0 = Math.min(...clips.map((c) => c.at), ...fx.map((f) => f.at));
   if (Math.abs(t0) > 1e-6) {

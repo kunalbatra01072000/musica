@@ -1,5 +1,11 @@
 import type { RemixKind } from '../db/repos/remix';
-import type { Recipe } from './plan';
+import type { Journey, Recipe } from './plan';
+
+export const JOURNEYS: Record<Journey, { name: string; label: string }> = {
+  workout: { name: 'Workout', label: 'Workout mix' },
+  party: { name: 'Party', label: 'Party mix' },
+  sleep: { name: 'Wind-down', label: 'Wind-down mix' },
+};
 
 /** What kind of remix this is, in a few words ("Evolution", "Medley", "2010s megamix"). */
 export function remixLabel(kind: RemixKind, recipe?: Recipe | null, smart = false): string {
@@ -12,6 +18,7 @@ export function remixLabel(kind: RemixKind, recipe?: Recipe | null, smart = fals
       : recipe.edit === 'loop'
         ? `${recipe.minutes ?? 10}-min loop`
         : 'Extended mix';
+  if (recipe?.journey) return JOURNEYS[recipe.journey].label;
   return smart ? 'Smart remix' : 'Remix';
 }
 
