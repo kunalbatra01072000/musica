@@ -3,7 +3,7 @@ import type { MoodScores } from '../../ml/mood';
 import type { Candidate } from '../../radio/radio';
 import type { Db } from '../types';
 import { mainGenres, meanStyles, suggestFromStyles } from '../../ml/genres';
-import { addGenreToTracks, LONG_FORM_SECONDS, normKey, UNKNOWN_ALBUM } from './library';
+import { addGenreToTracks, LONG_FORM_SECONDS, normKey, NOT_REMIX, UNKNOWN_ALBUM } from './library';
 
 /** Bump when the model or preprocessing changes, so tracks get re-analysed. */
 export const MODEL_ID = 'discogs-effnet-1';
@@ -83,7 +83,10 @@ export async function analysisProgress(db: Db): Promise<{ done: number; failed: 
 
 /** Every track with its tags and (if analysed) embedding, for radio and smart shuffle. */
 export async function loadCandidates(db: Db, ids?: number[]): Promise<Candidate[]> {
-  const where = ids?.length ? `WHERE t.id IN (${ids.map(() => '?').join(',')})` : '';
+  // The whole library (radio, autoplay) never includes remixes; an explicit list keeps them.
+  const where = ids?.length
+    ? `WHERE t.id IN (${ids.map(() => '?').join(',')})`
+    : `WHERE ${NOT_REMIX}`;
   const rows = await db.all<{
     id: number;
     artistId: number | null;

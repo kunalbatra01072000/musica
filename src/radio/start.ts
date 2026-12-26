@@ -1,7 +1,6 @@
 import { openDb } from '../db/client';
 import { loadCandidates } from '../db/repos/analysis';
-import { getTracksByIds, type TrackRow } from '../db/repos/library';
-import { remixTrackIds } from '../db/repos/remix';
+import { getTracksByIds, type TrackRow, withoutRemixes } from '../db/repos/library';
 import { centroid } from '../ml/embedding';
 import { playTracks, addToQueue } from '../player/engine';
 import { type PlayerState, usePlayer } from '../player/store';
@@ -138,10 +137,8 @@ async function autoplay() {
       seedTracks.map((t) => t.id),
     );
     seed.ids = new Set(queue.map((t) => t.id));
-    const remixes = await remixTrackIds(db);
-    const order = radioOrder(seed, all, { limit: AUTOPLAY_BATCH * 2, spaceArtists: true }).filter(
-      (id) => !remixes.has(id),
-    );
+    // loadCandidates leaves remixes out (they're never autoplayed).
+    const order = radioOrder(seed, all, { limit: AUTOPLAY_BATCH * 2, spaceArtists: true });
     const tracks = (await getTracksByIds(db, order))
       .filter((t) => !t.longForm)
       .slice(0, AUTOPLAY_BATCH);
@@ -158,7 +155,10 @@ async function autoplay() {
 
 usePlayer.subscribe((s, prev) => {
   if (s.context !== prev.context) useAutoplayed.setState({ ids: new Set() });
-  if (shouldAutoplay(s, !!active && s.context === active.context) && s.queue.length !== autoplayedAt)
+  if (
+    shouldAutoplay(s, !!active && s.context === active.context) &&
+    s.queue.length !== autoplayedAt
+  )
     void autoplay().catch(() => undefined);
 });
 
@@ -176,7 +176,10 @@ usePlayer.subscribe((s) => {
 /** Orders tracks so each song flows into the next (falls back to random for unanalysed songs). */
 export async function smartShuffleTracks(tracks: TrackRow[]): Promise<TrackRow[]> {
   const db = await openDb();
-  const cands = await loadCandidates(db, tracks.map((t) => t.id));
+  const cands = await loadCandidates(
+    db,
+    tracks.map((t) => t.id),
+  );
   const byId = new Map(tracks.map((t) => [t.id, t]));
   return smartShuffle(cands)
     .map((id) => byId.get(id))
@@ -191,7 +194,10 @@ export async function playSmartShuffle(tracks: TrackRow[], context: string): Pro
 }
 
 /** Every "Shuffle" button: smart shuffle when it's on (and worth it), plain shuffle otherwise. */
-export function shufflePlay(tracks: TrackRow[], context: string): Promise<void> {
-  if (usePlayer.getState().smartShuffle && tracks.length > 2) return playSmartShuffle(tracks, context);
+export function shufflePlay(list: TrackRow[], context: string): Promise<void> {
+  // Shuffling a list of songs never deals out remixes (a list of only remixes still plays).
+  const tracks = withoutRemixes(list);
+  if (usePlayer.getState().smartShuffle && tracks.length > 2)
+    return playSmartShuffle(tracks, context);
   return playTracks(tracks, 0, { shuffle: true, context });
 }

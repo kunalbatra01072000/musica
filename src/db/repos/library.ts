@@ -117,6 +117,23 @@ export const TRACK_SELECT = `
   LEFT JOIN artists aa ON aa.id = al.album_artist_id`;
 
 export const normKey = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/**
+ * Remixes only play when asked for (their page, Home, the Remixes playlist, voice "play my …
+ * remix"). Everything that picks songs on its own (moods, radio, autoplay, special albums, smart
+ * playlists, shuffle all, the car) leaves them out with this SQL condition or `withoutRemixes`.
+ */
+export const NOT_REMIX = 't.id NOT IN (SELECT track_id FROM remixes)';
+
+/** A rendered remix (its file is remix-<uuid>.m4a; the name can't be edited). */
+export const isRemixRow = (t: Pick<TrackRow, 'originalName'> | null | undefined) =>
+  !!t?.originalName?.startsWith('remix-');
+
+/** `tracks` without remixes, unless every one of them is a remix (a list of remixes on purpose). */
+export function withoutRemixes<T extends Pick<TrackRow, 'originalName'>>(tracks: T[]): T[] {
+  const songs = tracks.filter((t) => !isRemixRow(t));
+  return songs.length ? songs : tracks;
+}
 export const albumKey = (title: string, albumArtist: string) =>
   `${normKey(title)}\u0001${normKey(albumArtist)}`;
 /** Key of a song's own single (no album): unique, so same-titled songs never share a release. */
@@ -639,10 +656,12 @@ export async function queryRules(
   rules: SmartRules,
   seed = 0,
   now = Date.now(),
+  { includeRemixes = false }: { includeRemixes?: boolean } = {},
 ): Promise<TrackRow[]> {
   const c = compileRules(rules, now, seed);
+  const where = includeRemixes ? c.where : `(${c.where}) AND ${NOT_REMIX}`;
   return db.all<TrackRow>(
-    `${TRACK_SELECT} WHERE ${c.where} ORDER BY ${c.orderBy}${c.limit ? ` LIMIT ${c.limit}` : ''}`,
+    `${TRACK_SELECT} WHERE ${where} ORDER BY ${c.orderBy}${c.limit ? ` LIMIT ${c.limit}` : ''}`,
     c.params,
   );
 }
@@ -651,7 +670,7 @@ export async function countRules(db: Db, rules: SmartRules, now = Date.now()): P
   const c = compileRules({ ...rules, sort: undefined }, now);
   const sql = `SELECT COUNT(*) AS n FROM (SELECT t.id FROM tracks t
     LEFT JOIN artists ar ON ar.id = t.artist_id LEFT JOIN albums al ON al.id = t.album_id
-    LEFT JOIN artists aa ON aa.id = al.album_artist_id WHERE ${c.where}${c.limit ? ` LIMIT ${c.limit}` : ''})`;
+    LEFT JOIN artists aa ON aa.id = al.album_artist_id WHERE (${c.where}) AND ${NOT_REMIX}${c.limit ? ` LIMIT ${c.limit}` : ''})`;
   return (await db.get<{ n: number }>(sql, c.params))?.n ?? 0;
 }
 
@@ -668,10 +687,10 @@ export async function setFavorite(db: Db, ids: number[], favorite: boolean): Pro
 export async function setRating(db: Db, ids: number[], rating: number): Promise<void> {
   const r = Math.max(0, Math.min(5, Math.round(rating)));
   if (!ids.length) return;
-  await db.run(
-    `UPDATE tracks SET rating = ? WHERE id IN (${ids.map(() => '?').join(',')})`,
-    [r, ...ids],
-  );
+  await db.run(`UPDATE tracks SET rating = ? WHERE id IN (${ids.map(() => '?').join(',')})`, [
+    r,
+    ...ids,
+  ]);
 }
 
 export async function recordPlay(

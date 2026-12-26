@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { openDb } from '../db/client';
-import { getTracksByIds, type TrackRow } from '../db/repos/library';
+import { getTracksByIds, isRemixRow, type TrackRow } from '../db/repos/library';
 import { getRemixByTrack, type Remix } from '../db/repos/remix';
 import { useQuery } from '../hooks/useQuery';
 import { useCurrentTrack, usePlayer } from '../player/store';
@@ -9,8 +9,7 @@ import { useLibraryVersion } from '../store/library';
 import type { Chapter } from './plan';
 
 /** Remixes are rendered to files named remix-<uuid>.m4a (the name can't be edited). */
-export const isRemixTrack = (t: Pick<TrackRow, 'originalName'> | null | undefined) =>
-  !!t?.originalName?.startsWith('remix-');
+export const isRemixTrack = isRemixRow;
 
 const cache = new Map<number, Remix | null>();
 

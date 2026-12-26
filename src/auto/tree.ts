@@ -9,6 +9,7 @@ import {
   listArtists,
   listArtistsPage,
   listTracks,
+  withoutRemixes,
   search,
   type AlbumRow,
   type ArtistRow,
@@ -89,7 +90,7 @@ export async function listTracksFor(
   const arg = colon < 0 ? '' : list.slice(colon + 1);
   switch (kind) {
     case 'shuffle':
-      return { tracks: await listTracks(db, 'title'), name: 'All songs', shuffle: true };
+      return { tracks: withoutRemixes(await listTracks(db, 'title')), name: 'All songs', shuffle: true };
     case 'album': {
       const a = await getAlbum(db, num(arg));
       return { tracks: a ? await albumTracks(db, a.id) : [], name: a?.title ?? '' };

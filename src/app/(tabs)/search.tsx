@@ -13,7 +13,14 @@ import {
 } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { listGenres, search, type SearchResults, type TrackRow } from '@/db/repos/library';
+import {
+  isRemixRow,
+  listGenres,
+  search,
+  type SearchResults,
+  type TrackRow,
+  withoutRemixes,
+} from '@/db/repos/library';
 import { useQuery } from '@/hooks/useQuery';
 import { type Mood, moodFromText, MOODS } from '@/mood/moods';
 import { playMood } from '@/mood/play';
@@ -158,13 +165,17 @@ export default function Search() {
             {results.tracks.length > 0 && (
               <>
                 <SectionHeader title="Songs" />
-                {results.tracks.slice(0, 8).map((t, i) => (
+                {results.tracks.slice(0, 8).map((t) => (
                   <SearchTrackRow
                     key={t.id}
                     track={t}
                     onPress={() => {
                       Keyboard.dismiss();
-                      void playTracks(results.tracks, i, { context: `“${debounced.trim()}”` });
+                      // A remix plays on its own; a song plays on through the other songs found.
+                      const list = isRemixRow(t) ? [t] : withoutRemixes(results.tracks);
+                      void playTracks(list, Math.max(0, list.indexOf(t)), {
+                        context: `“${debounced.trim()}”`,
+                      });
                     }}
                   />
                 ))}

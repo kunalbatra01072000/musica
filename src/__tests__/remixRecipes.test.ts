@@ -1,4 +1,15 @@
-import { insertTrack, upsertAlbum, upsertArtist } from '../db/repos/library';
+import {
+  countRules,
+  insertTrack,
+  isRemixRow,
+  listTracks,
+  queryRules,
+  upsertAlbum,
+  upsertArtist,
+  withoutRemixes,
+} from '../db/repos/library';
+import { loadCandidates } from '../db/repos/analysis';
+import type { SmartRules } from '../playlists/rules';
 import {
   addRemix,
   decadeSongs,
@@ -539,6 +550,52 @@ describe('sounds', () => {
     expect(after.len).toBeCloseTo(before.len! / 0.85, 2);
     expect(after.speed![0]![1]).toBeCloseTo(before.speed![0]![1] * 0.85, 3);
     expect(after.semitones).toBeUndefined();
+  });
+});
+
+describe('remixes only play when asked for', () => {
+  it('stay out of rule lists, counts, radio candidates and shuffles', async () => {
+    const db = await testDb();
+    const song = await addSong(db, 'Real Song', { plays: 1 });
+    const remixId = await insertTrack(db, {
+      filePath: 'music/remix-x.m4a',
+      fileHash: 'remix:x',
+      originalName: 'remix-x.m4a',
+      format: 'm4a',
+      size: 1,
+      duration: 300,
+      title: 'Ana: Evolution',
+      artistId: await upsertArtist(db, 'musica'),
+      albumId: (
+        await upsertAlbum(db, { title: 'musica Remixes', albumArtist: 'musica', addedAt: 0 })
+      ).id,
+      addedAt: 0,
+      originalTags: tags,
+    });
+    await addRemix(db, {
+      trackId: remixId,
+      kind: 'evolution',
+      artistId: null,
+      albumId: null,
+      sources: [song],
+      keepOrder: true,
+      plan: {} as never,
+      seed: 1,
+      createdAt: 1,
+    });
+    const everything: SmartRules = { root: { match: 'all', rules: [] } };
+    expect((await queryRules(db, everything)).map((t) => t.id)).toEqual([song]);
+    expect(await countRules(db, everything)).toBe(1);
+    expect((await queryRules(db, everything, 0, Date.now(), { includeRemixes: true })).length).toBe(
+      2,
+    );
+    expect((await loadCandidates(db)).map((c) => c.id)).toEqual([song]);
+    // An explicit list (smart shuffle of the Remixes playlist) keeps them.
+    expect((await loadCandidates(db, [remixId])).map((c) => c.id)).toEqual([remixId]);
+    const all = await listTracks(db);
+    expect(withoutRemixes(all).map((t) => t.id)).toEqual([song]);
+    const onlyRemixes = all.filter((t) => isRemixRow(t));
+    expect(withoutRemixes(onlyRemixes)).toEqual(onlyRemixes);
   });
 });
 
