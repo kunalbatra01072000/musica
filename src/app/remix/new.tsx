@@ -1,8 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Keyboard,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -53,6 +62,7 @@ import { JourneyPicker, type JourneyChoice } from '@/remix/ui/JourneyPicker';
 import { OptionRow } from '@/remix/ui/OptionRow';
 import { type SoundChoice, SoundPicker, soundOf } from '@/remix/ui/SoundPicker';
 import { SOUNDS } from '@/remix/sound';
+import { JOURNEYS } from '@/remix/labels';
 import { VersusMaker } from '@/remix/ui/VersusMaker';
 import { RemixProgress } from '@/remix/ui/RemixProgress';
 import { LengthSlider } from '@/remix/ui/LengthSlider';
@@ -547,6 +557,149 @@ function PickForRemix({
     );
   };
 
+  const [step, setStep] = useState<'pick' | 'options'>('pick');
+  const keyboard = useKeyboardOpen();
+  const pickedLength =
+    picked.length < 2
+      ? null
+      : mode === 'medley'
+        ? medleyLength
+        : lengthLabel(estimateLength(durations, scale));
+  const styleLabel = [
+    mode === 'medley' ? 'Medley' : 'DJ mix',
+    journey !== 'classic' ? JOURNEYS[journey].name : null,
+    sound !== 'original' ? SOUNDS[sound].label : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const make = () => onStart({ kind: 'mix', trackIds: picked, keepOrder: !auto, scale, recipe });
+  const makeTitle = `Make ${mode === 'medley' ? 'medley' : 'remix'}`;
+
+  if (step === 'options')
+    return (
+      <View style={{ flex: 1 }}>
+        <Stack.Screen
+          options={{
+            title: 'Remix options',
+            headerLeft: () => (
+              <IconButton
+                name="chevron-back"
+                label="Back to songs"
+                onPress={() => setStep('pick')}
+              />
+            ),
+          }}
+        />
+        <ScrollView
+          contentContainerStyle={{
+            padding: layout.gutter,
+            gap: space.md,
+            paddingBottom: insets.bottom + 140,
+          }}
+        >
+          <Pressable
+            onPress={() => setStep('pick')}
+            style={({ pressed }) => [
+              styles.summary,
+              { backgroundColor: colors.fill },
+              pressed && { opacity: 0.7 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`${plural(picked.length, 'song')} picked. Change songs`}
+          >
+            <Ionicons name="musical-notes" size={18} color={colors.accent} />
+            <Txt variant="callout" style={{ flex: 1, fontWeight: '600' }}>
+              {plural(picked.length, 'song')}
+            </Txt>
+            <Txt variant="callout" tone="accent">
+              Change
+            </Txt>
+          </Pressable>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Txt variant="callout" style={{ fontWeight: '600' }}>
+                Let musica choose the order
+              </Txt>
+              <Txt variant="caption" tone="secondary">
+                {auto
+                  ? 'So tempo, key and energy flow from song to song'
+                  : 'In the order you tapped them'}
+              </Txt>
+            </View>
+            <Switch
+              value={auto}
+              onValueChange={setAuto}
+              accessibilityLabel="Let musica choose the order"
+            />
+          </View>
+          {mode === 'mix' && (
+            <LengthSlider durations={durations} scale={scale} onChange={setScale} />
+          )}
+          <OptionRow
+            label="Style"
+            value={mode}
+            onChange={changeMode}
+            options={[
+              {
+                value: 'mix',
+                label: 'DJ mix',
+                hint: 'the best part of each song',
+                icon: 'disc-outline',
+              },
+              {
+                value: 'medley',
+                label: 'Medley',
+                hint: `just the hooks, up to ${MAX_MEDLEY_SONGS} songs`,
+                icon: 'flash-outline',
+              },
+            ]}
+            note={
+              mode === 'medley'
+                ? `Hook to hook with quick cuts${medleyLength ? ` · ${medleyLength.replace('About', 'about')}` : ''}`
+                : undefined
+            }
+          />
+          <JourneyPicker
+            journey={journey}
+            cadence={cadence}
+            onJourney={setJourney}
+            onCadence={setCadence}
+          />
+          {journey !== 'sleep' && <TricksRow value={tricks} onChange={setTricks} />}
+          <SoundPicker value={sound} onChange={setSound} />
+          <Txt variant="caption" tone="secondary">
+            {ready
+              ? `${ready} of ${picked.length} songs can join mashups (their singing is separated).`
+              : 'Songs prepared for karaoke can join mashups; the rest blend as a DJ mix.'}
+          </Txt>
+          {studioOn && ready < picked.length && (
+            <Button
+              title={`Prepare ${plural(unprepared.length, 'song')} for mashups (takes a while)`}
+              kind="ghost"
+              icon="layers-outline"
+              onPress={() => void prepareRest()}
+            />
+          )}
+        </ScrollView>
+        <View
+          style={[
+            styles.bar,
+            {
+              backgroundColor: colors.elevated,
+              borderColor: colors.separator,
+              paddingBottom: insets.bottom + space.sm,
+            },
+          ]}
+        >
+          <Button
+            title={`${makeTitle} · ${plural(picked.length, 'song')}${pickedLength ? ` · ${pickedLength.replace('About ', '~')}` : ''}`}
+            icon="color-wand"
+            onPress={make}
+          />
+        </View>
+      </View>
+    );
+
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen
@@ -557,47 +710,6 @@ function PickForRemix({
           ),
         }}
       />
-      <Pressable
-        onPress={() => router.setParams({ smart: '1' })}
-        style={({ pressed }) => [
-          styles.smartEntry,
-          { backgroundColor: colors.accentSoft },
-          pressed && { opacity: 0.7 },
-        ]}
-        accessibilityRole="button"
-        accessibilityLabel="Smart remix: songs chosen by rules"
-      >
-        <Ionicons name="sparkles" size={20} color={colors.accent} />
-        <View style={{ flex: 1 }}>
-          <Txt variant="callout" tone="accent" style={{ fontWeight: '700' }}>
-            Smart remix
-          </Txt>
-          <Txt variant="caption" tone="secondary">
-            Let rules pick the songs (genre, artist, mood…). Remix again picks again.
-          </Txt>
-        </View>
-        <Ionicons name="chevron-forward" size={18} color={colors.accent} />
-      </Pressable>
-      {!!data?.decades.length && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0 }}
-          contentContainerStyle={styles.decades}
-        >
-          <Txt variant="subhead" tone="secondary" style={{ fontWeight: '600' }}>
-            Decade megamix
-          </Txt>
-          {data.decades.map((d) => (
-            <Chip
-              key={d.decade}
-              label={`${d.decade}s`}
-              icon="flash-outline"
-              onPress={() => megamix(d.decade, d.songs)}
-            />
-          ))}
-        </ScrollView>
-      )}
       <View style={[styles.box, { backgroundColor: colors.fill }]}>
         <Ionicons name="search" size={17} color={colors.textSecondary} />
         <TextInput
@@ -607,13 +719,18 @@ function PickForRemix({
           placeholderTextColor={colors.textTertiary}
           style={[typeScale.body, { flex: 1, color: colors.text, paddingVertical: 0 }]}
           autoCorrect={false}
+          returnKeyType="search"
+          accessibilityLabel="Find songs"
         />
+        {!!q && (
+          <IconButton name="close-circle" label="Clear search" size={18} onPress={() => setQ('')} />
+        )}
       </View>
       {loading ? (
         <RowSkeletons />
       ) : !shown.length ? (
         q.trim() || songs.length ? (
-          <EmptyState icon="search" title="No songs" />
+          <EmptyState icon="search" title={`No songs match “${q.trim()}”`} />
         ) : (
           <EmptyState icon="color-wand-outline" title="No songs to remix yet" message={data?.why} />
         )
@@ -623,7 +740,56 @@ function PickForRemix({
           extraData={{ order, auto }}
           keyExtractor={(t) => String(t.id)}
           keyboardDismissMode="on-drag"
-          contentContainerStyle={{ paddingBottom: 550 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
+          // Shortcuts scroll away with the list; while searching only results show.
+          ListHeaderComponent={
+            q.trim() ? null : (
+              <View style={{ gap: space.sm, paddingBottom: space.sm }}>
+                <Pressable
+                  onPress={() => router.setParams({ smart: '1' })}
+                  style={({ pressed }) => [
+                    styles.smartEntry,
+                    { backgroundColor: colors.accentSoft },
+                    pressed && { opacity: 0.7 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Smart remix: songs chosen by rules"
+                >
+                  <Ionicons name="sparkles" size={20} color={colors.accent} />
+                  <View style={{ flex: 1 }}>
+                    <Txt variant="callout" tone="accent" style={{ fontWeight: '700' }}>
+                      Smart remix
+                    </Txt>
+                    <Txt variant="caption" tone="secondary">
+                      Let rules pick the songs (genre, artist, mood…). Remix again picks again.
+                    </Txt>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.accent} />
+                </Pressable>
+                {!!data?.decades.length && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ flexGrow: 0 }}
+                    contentContainerStyle={styles.decades}
+                  >
+                    <Txt variant="subhead" tone="secondary" style={{ fontWeight: '600' }}>
+                      Decade megamix
+                    </Txt>
+                    {data.decades.map((d) => (
+                      <Chip
+                        key={d.decade}
+                        label={`${d.decade}s`}
+                        icon="flash-outline"
+                        onPress={() => megamix(d.decade, d.songs)}
+                      />
+                    ))}
+                  </ScrollView>
+                )}
+              </View>
+            )
+          }
           renderItem={({ item }) => (
             <TrackItem
               track={item}
@@ -643,98 +809,69 @@ function PickForRemix({
           )}
         />
       )}
-      <View
-        style={[
-          styles.panel,
-          {
-            backgroundColor: colors.elevated,
-            borderColor: colors.separator,
-            paddingBottom: insets.bottom + space.md,
-          },
-        ]}
-      >
-        <View style={styles.switchRow}>
-          <View style={{ flex: 1 }}>
-            <Txt variant="callout" style={{ fontWeight: '600' }}>
-              Let musica choose the order
-            </Txt>
-            <Txt variant="caption" tone="secondary">
-              {auto
-                ? 'So tempo, key and energy flow from song to song'
-                : 'In the order you tapped them'}
-            </Txt>
-          </View>
-          <Switch
-            value={auto}
-            onValueChange={setAuto}
-            accessibilityLabel="Let musica choose the order"
-          />
-        </View>
-        {picked.length >= 2 && (
-          <Txt variant="caption" tone="secondary">
-            {ready
-              ? `${ready} of ${picked.length} songs can join mashups (their singing is separated).`
-              : 'Songs prepared for karaoke can join mashups; the rest blend as a DJ mix.'}
-          </Txt>
-        )}
-        {studioOn && ready < picked.length && picked.length >= 2 && (
-          <Button
-            title={`Prepare ${plural(unprepared.length, 'song')} for mashups (takes a while)`}
-            kind="ghost"
-            icon="layers-outline"
-            onPress={() => void prepareRest()}
-          />
-        )}
-        {picked.length >= 2 && mode === 'mix' && (
-          <LengthSlider durations={durations} scale={scale} onChange={setScale} />
-        )}
-        <OptionRow
-          label="Style"
-          value={mode}
-          onChange={changeMode}
-          options={[
+      {/* One compact bar: the songs stay in view (hidden while typing, so results show). */}
+      {!keyboard && (
+        <View
+          style={[
+            styles.bar,
+            styles.barRow,
             {
-              value: 'mix',
-              label: 'DJ mix',
-              hint: 'the best part of each song',
-              icon: 'disc-outline',
-            },
-            {
-              value: 'medley',
-              label: 'Medley',
-              hint: `just the hooks, up to ${MAX_MEDLEY_SONGS} songs`,
-              icon: 'flash-outline',
+              backgroundColor: colors.elevated,
+              borderColor: colors.separator,
+              paddingBottom: insets.bottom + space.sm,
             },
           ]}
-          note={
-            mode === 'medley'
-              ? `Hook to hook with quick cuts${medleyLength ? ` · ${medleyLength.replace('About', 'about')}` : ''}`
-              : undefined
-          }
-        />
-        <JourneyPicker
-          journey={journey}
-          cadence={cadence}
-          onJourney={setJourney}
-          onCadence={setCadence}
-        />
-        {journey !== 'sleep' && <TricksRow value={tricks} onChange={setTricks} />}
-        <SoundPicker value={sound} onChange={setSound} />
-        <Button
-          title={
-            picked.length < 2
-              ? 'Pick at least 2 songs'
-              : `Make ${mode === 'medley' ? 'medley' : 'remix'} · ${plural(picked.length, 'song')}`
-          }
-          icon="color-wand"
-          disabled={picked.length < 2}
-          onPress={() =>
-            onStart({ kind: 'mix', trackIds: picked, keepOrder: !auto, scale, recipe })
-          }
-        />
-      </View>
+        >
+          <Pressable
+            style={({ pressed }) => [{ flex: 1 }, pressed && { opacity: 0.6 }]}
+            disabled={picked.length < 2}
+            onPress={() => setStep('options')}
+            accessibilityRole="button"
+            accessibilityLabel={`Options: ${styleLabel}${pickedLength ? `, ${pickedLength}` : ''}`}
+          >
+            <Txt variant="callout" style={{ fontWeight: '700' }} numberOfLines={1}>
+              {picked.length < 2
+                ? picked.length
+                  ? '1 song · pick one more'
+                  : 'Pick at least 2 songs'
+                : `${plural(picked.length, 'song')}${pickedLength ? ` · ${pickedLength.replace('About ', '~')}` : ''}`}
+            </Txt>
+            {picked.length >= 2 && (
+              <Txt variant="caption" tone="accent" numberOfLines={1}>
+                {styleLabel} · Options ›
+              </Txt>
+            )}
+          </Pressable>
+          <Button
+            title={picked.length < 2 ? 'Make' : makeTitle}
+            icon="color-wand"
+            disabled={picked.length < 2}
+            onPress={make}
+          />
+        </View>
+      )}
     </View>
   );
+}
+
+/** True while the on-screen keyboard is up (the maker's bar steps aside for search results). */
+function useKeyboardOpen(): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      () => setOpen(true),
+    );
+    const hide = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => setOpen(false),
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return open;
 }
 
 /** The recipe for the maker's choices (none for a classic DJ mix without tricks). */
@@ -1231,6 +1368,23 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
   },
   smartRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, height: 52 },
+  summary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    padding: space.md,
+    borderRadius: radius.lg,
+  },
+  bar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: layout.gutter,
+    paddingTop: space.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   editHead: { flexDirection: 'row', gap: space.lg, alignItems: 'center' },
   editCard: {
     flexDirection: 'row',
