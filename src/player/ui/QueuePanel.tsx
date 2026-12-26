@@ -71,7 +71,7 @@ export function QueuePanel() {
               >
                 <Ionicons name="time-outline" size={16} color="rgba(255,255,255,0.7)" />
                 <Txt variant="subhead" tone="white" style={{ opacity: 0.7, flex: 1 }}>
-                  Played before ? {index}
+                  Played before · {index}
                 </Txt>
                 <Ionicons
                   name={showHistory ? 'chevron-up' : 'chevron-down'}
@@ -176,7 +176,7 @@ export function QueuePanel() {
               {t.title}
             </Txt>
             <Txt variant="subhead" tone="white" numberOfLines={1} style={{ opacity: 0.6 }}>
-              {autoplayed.has(t.id) ? `Autoplay ? ${t.artist ?? ''}` : t.artist}
+              {autoplayed.has(t.id) ? `Autoplay · ${t.artist ?? ''}` : t.artist}
             </Txt>
           </View>
           <Pressable

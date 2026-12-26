@@ -90,7 +90,7 @@ function RatingSheet({
 }
 
 const styles = StyleSheet.create({
-  sheet: { gap: space.lg, paddingBottom: space.md },
+  sheet: { gap: space.lg, paddingHorizontal: space.xl, paddingBottom: space.md },
   stars: { flexDirection: 'row', justifyContent: 'center', gap: space.sm },
   star: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
 });

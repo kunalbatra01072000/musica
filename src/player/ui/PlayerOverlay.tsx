@@ -480,7 +480,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
               />
             )}
             <AirPlayButton color="#fff" activeColor={palette?.accent ?? '#fff'} />
-            {!recording && <SleepButton activeColor={palette?.accent ?? '#fff'} />}
+            {!recording && <SleepButton activeColor="#fff" />}
             <IconButton
               name={shown === 'queue' ? 'list-circle' : 'list'}
               label="Queue"

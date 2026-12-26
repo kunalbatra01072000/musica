@@ -48,7 +48,7 @@ function SleepSheet({ close }: { close: () => void }) {
   const { colors } = useTheme();
   const label = useSleepLabel();
   return (
-    <View style={{ gap: space.sm }}>
+    <View style={{ gap: space.sm, paddingHorizontal: space.xl, paddingBottom: space.md }}>
       <Txt variant="headline">Sleep timer</Txt>
       <Txt variant="subhead" tone="secondary">
         {label
@@ -111,7 +111,7 @@ export function SleepButton({ activeColor }: { activeColor: string }) {
 const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.sm },
   choice: {
-    flexBasis: '48%',
+    flexBasis: '45%',
     flexGrow: 1,
     paddingVertical: space.md,
     alignItems: 'center',

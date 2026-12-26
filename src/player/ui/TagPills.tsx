@@ -93,6 +93,7 @@ export function TagPills({
       ) : (
         <Pill
           icon="star-outline"
+          text="Rate"
           label="Not rated. Rate this song"
           onPress={() => openRatingSheet([trackId], 0, title)}
           dashed
