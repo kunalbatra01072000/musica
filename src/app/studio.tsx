@@ -198,7 +198,7 @@ export default function StudioSettings() {
                 }
                 icon="pulse"
                 kind="secondary"
-                loading={!!checking}
+                loading={checking === 'starting' || checking === 'measuring'}
                 disabled={!!checking}
                 onPress={() => void checkTiming()}
               />

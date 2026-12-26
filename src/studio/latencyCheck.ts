@@ -54,7 +54,7 @@ export async function runLatencyCheck(
     const ms = await measureTakeDelay(take, clicks, r.songStart);
     if (!plausibleLatency(ms))
       throw new Error(
-        'Couldn’t hear the clicks clearly. Turn the volume up (on headphones, clap along with each click) and try again',
+        'Couldn’t hear the clicks. Turn the volume up, or clap along on headphones',
       );
     const rounded = Math.round(ms);
     await saveLatency(id.key, { ms: rounded, at: Date.now(), label: id.label });
