@@ -446,6 +446,7 @@ enum RemixRenderer {
         out.0 += v
         out.1 += v
       } else if type == "impact" {
+        let sec = Double(k) / RemixRenderer.rate
         let f = 38 + 34 * exp(-sec / 0.12)
         phase += 2 * Double.pi * f / RemixRenderer.rate
         let boom = sin(phase) * exp(-sec / 0.45)
