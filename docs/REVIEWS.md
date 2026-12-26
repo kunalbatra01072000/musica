@@ -8,6 +8,12 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v13 from `474005e` (run 51851486515, build 14) with Rounds 8–14 (voice assistant Phases 1–3, AirPlay, genre and mood pills, Retest fixes): `musica-v13-ios-release.ipa`; Android `musica-v13-android-release.apk` (arm64), both in the project session's `files\builds` folder.
 
+## 2026-12-26 · Retest of v13 (independent emulator audit)
+
+| #         | Review                                                                                                    | Status | What changed |
+| --------- | --------------------------------------------------------------------------------------------------------- | ------ | ------------ |
+| Retest V2 | Importing a folder with songs and .lrc files: "Lyrics added to 1 song" replaced the "N skipped · Details" summary | 🔧     | The lyrics matched after an import now report into the import summary ("1 added · 1 skipped · Lyrics added to 1 song") instead of a toast of their own, so **Details** stays on it. Lyrics files imported on their own still get their own toast. |
+
 ## 2026-12-26 · Round 15 (iPhone build 14 feedback)
 
 | #     | Review                                                                                                                       | Status | What changed |

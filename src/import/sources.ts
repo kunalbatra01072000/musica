@@ -107,7 +107,7 @@ export async function pickFolder(dest?: ImportDestination): Promise<void> {
   }
   enqueueImport(dest ? items.map((i) => ({ ...i, dest })) : items);
   // .lrc files beside the songs are matched once the songs are in.
-  if (lyrics.length) whenImported(() => void importLyricsFiles(lyrics));
+  if (lyrics.length) whenImported(() => importLyricsFiles(lyrics, { quiet: true }));
 }
 
 async function readText(uri: string): Promise<string> {
@@ -121,7 +121,14 @@ export async function pickLyricsFiles(): Promise<void> {
   await importLyricsFiles(res.assets.map((a) => ({ uri: a.uri, name: a.name })));
 }
 
-export async function importLyricsFiles(files: { uri: string; name: string }[]): Promise<void> {
+/**
+ * Matches .lrc files to songs and returns the summary ("Lyrics added to 2 songs"). It's shown as a
+ * toast unless `quiet` (the caller then shows it, e.g. in the import summary).
+ */
+export async function importLyricsFiles(
+  files: { uri: string; name: string }[],
+  { quiet = false } = {},
+): Promise<string> {
   const db = await openDb();
   let matched = 0;
   for (const f of files) {
@@ -132,11 +139,12 @@ export async function importLyricsFiles(files: { uri: string; name: string }[]):
     matched++;
   }
   const unmatched = files.length - matched;
-  toast(
-    matched ? `Lyrics added to ${matched} song${matched > 1 ? 's' : ''}${unmatched ? ` · ${unmatched} unmatched` : ''}` : 'No matching songs',
-    matched ? 'document-text' : 'help-circle',
-  );
+  const message = matched
+    ? `Lyrics added to ${matched} song${matched > 1 ? 's' : ''}${unmatched ? ` · ${unmatched} unmatched` : ''}`
+    : 'No matching songs for the lyrics';
+  if (!quiet) toast(message, matched ? 'document-text' : 'help-circle');
   if (matched) bumpLibrary();
+  return message;
 }
 
 /** Attaches a picked lyrics file to a specific track. */
@@ -162,5 +170,5 @@ export function handleIncomingFiles(entries: { uri: string; name?: string | null
     else if (name.toLowerCase().endsWith('.lrc')) lyrics.push({ uri: e.uri, name });
   }
   if (audio.length) enqueueImport(audio);
-  if (lyrics.length) whenImported(() => void importLyricsFiles(lyrics));
+  if (lyrics.length) whenImported(() => importLyricsFiles(lyrics, { quiet: true }));
 }

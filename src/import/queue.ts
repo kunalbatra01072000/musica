@@ -35,12 +35,25 @@ export const useImport = create<ImportState>(() => initial);
 
 const pending: DeviceImportItem[] = [];
 let toastId: number | null = null;
-const afterRun: (() => void)[] = [];
+/** Work to run after an import; what it returns is added to the import summary. */
+type AfterImport = () => Promise<string | null | void> | string | null | void;
+const afterRun: AfterImport[] = [];
 
-/** Runs [fn] once everything queued so far is imported (e.g. to match lyrics files to the songs). */
-export function whenImported(fn: () => void): void {
-  if (useImport.getState().running) afterRun.push(fn);
-  else fn();
+/**
+ * Runs [fn] once everything queued so far is imported (e.g. to match lyrics files to the songs).
+ * Its result ("Lyrics added to 2 songs") joins the import summary instead of replacing it, so the
+ * skipped files' Details stay reachable; with no import running it's shown on its own.
+ */
+export function whenImported(fn: AfterImport): void {
+  if (useImport.getState().running) {
+    afterRun.push(fn);
+    return;
+  }
+  void Promise.resolve(fn())
+    .then((line) => {
+      if (line) useToast.getState().show({ message: line, icon: 'document-text' });
+    })
+    .catch(() => {});
 }
 
 /** Why an import outcome left the file out, or null when it's in the library. */
@@ -110,12 +123,10 @@ async function run() {
       }));
       const s = useImport.getState();
       if (toastId)
-        useToast
-          .getState()
-          .update(toastId, {
-            message: `Importing ${s.processed}/${s.total}`,
-            progress: s.processed / s.total,
-          });
+        useToast.getState().update(toastId, {
+          message: `Importing ${s.processed}/${s.total}`,
+          progress: s.processed / s.total,
+        });
       if (out.status === 'added' && ++sinceBump >= 10) {
         sinceBump = 0;
         bumpLibrary();
@@ -133,12 +144,23 @@ async function run() {
     toastId = null;
     const into = [...placed.values()];
     const skipped = s.skipped.length;
-    const message =
+    // Follow-up work (lyrics beside the songs) reports into this one summary.
+    const extra: string[] = [];
+    for (const fn of afterRun.splice(0)) {
+      try {
+        const line = await fn();
+        if (line) extra.push(line);
+      } catch {
+        // A failed follow-up doesn't hide the import summary.
+      }
+    }
+    const base =
       into.length === 1
         ? `${into[0]!.count} song${into[0]!.count > 1 ? 's' : ''} added to ${into[0]!.name}${
             skipped ? ` · ${skipped} skipped` : ''
           }`
         : summarize(s);
+    const message = [base, ...extra].join(' · ');
     useToast.getState().show(
       {
         message,
@@ -148,16 +170,15 @@ async function run() {
           ? {
               label: 'Details',
               // Loaded on tap: the import queue stays free of UI code.
-              onPress: () =>
-                (
-                  // eslint-disable-next-line @typescript-eslint/no-require-imports
-                  require('../ui/importSkipped') as typeof import('../ui/importSkipped')
-                ).showSkipped(s.skipped),
+              onPress: () => {
+                // eslint-disable-next-line @typescript-eslint/no-require-imports
+                const ui = require('../ui/importSkipped') as typeof import('../ui/importSkipped');
+                ui.showSkipped(s.skipped);
+              },
             }
           : undefined,
       },
       skipped ? 6000 : 3200,
     );
-    for (const fn of afterRun.splice(0)) fn();
   }
 }
