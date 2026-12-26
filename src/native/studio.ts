@@ -96,6 +96,11 @@ declare class MusicaStudioModule extends NativeModule<Events> {
   }): Promise<{ path: string; duration: number }>;
   /** render() takes spanFrom / spanTo (builds with vocal layering). */
   readonly renderSpan?: boolean;
+  /**
+   * What renderMix understands beyond the first remixes: "tape" (brake / spin-back clips),
+   * "reverb" (a reverb send), "crackle" (vinyl crackle FX), "spanCache". Missing in older builds.
+   */
+  readonly mixFeatures?: string[];
 
   /** Asks to show notifications (iOS prompt; Android reports the current permission). */
   requestNotifications(): Promise<boolean>;

@@ -378,7 +378,7 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
     const versus = req.recipe?.mode === 'versus';
     if (versus && (songs.length !== 2 || !songs[0]!.stems || !songs[1]!.stems))
       throw new Error('A vs B needs two songs prepared for karaoke');
-    const plan = versus
+    const made = versus
       ? planVersus(songs[0]!, songs[1]!, seed)
       : edit
         ? planEdit(songs[0]!, { seed, edit, minutes: req.recipe?.minutes })
@@ -389,7 +389,9 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
             kind: req.kind,
             scale,
             recipe: req.recipe,
+            features: { tape: !!studio.mixFeatures?.includes('tape') },
           });
+    const plan = made;
 
     // 3. Render.
     check();

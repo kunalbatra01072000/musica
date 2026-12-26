@@ -56,6 +56,9 @@ class MusicaStudioModule : Module() {
     // render() takes spanFrom / spanTo (vocal layering).
     Constant("renderSpan") { true }
 
+    // What renderMix understands beyond the first remixes (src/remix/plan.ts checks before using).
+    Constant("mixFeatures") { listOf("tape", "reverb", "crackle", "spanCache") }
+
     Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress")
 
     AsyncFunction("renderMix") { planJson: String, outPath: String, promise: Promise ->

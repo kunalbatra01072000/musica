@@ -217,6 +217,69 @@ object RemixRenderer {
     val position: Double get() = (centre - HOP) / RATE
   }
 
+  /**
+   * Tape / turntable playback for brakes and spin-backs: the read head moves at `speed` (timeline
+   * keyed, may go to 0 or backwards), so pitch follows speed like a record slowing down.
+   */
+  class TapeReader(private val src: Span, fromSec: Double, private val speed: Lane) {
+    private var pos = fromSec * RATE
+
+    fun next(sec: Double, out: FloatArray) {
+      out[0] = src.at(pos, 0)
+      out[1] = src.at(pos, 1)
+      pos += speed.at(sec)
+    }
+  }
+
+  /** Freeverb (Schroeder–Moorer: 8 damped combs, 4 allpasses per channel), shared by all clips. */
+  class Reverb {
+    private class Comb(size: Int) {
+      private val buf = FloatArray(size)
+      private var i = 0
+      private var store = 0f
+
+      fun process(x: Float, feedback: Float, damp: Float): Float {
+        val y = buf[i]
+        store = y * (1 - damp) + store * damp
+        buf[i] = x + store * feedback
+        i = (i + 1) % buf.size
+        return y
+      }
+    }
+
+    private class Allpass(size: Int) {
+      private val buf = FloatArray(size)
+      private var i = 0
+
+      fun process(x: Float): Float {
+        val b = buf[i]
+        buf[i] = x + b * 0.5f
+        i = (i + 1) % buf.size
+        return b - x
+      }
+    }
+
+    private val combL = intArrayOf(1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617).map { Comb(it) }
+    private val combR = intArrayOf(1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617).map { Comb(it + 23) }
+    private val apL = intArrayOf(556, 441, 341, 225).map { Allpass(it) }
+    private val apR = intArrayOf(556, 441, 341, 225).map { Allpass(it + 23) }
+    private val feedback = 0.84f * 0.28f + 0.7f
+    private val damp = 0.2f
+
+    /** Adds the wet signal for mono input [x] to [out]. */
+    fun process(x: Float, out: FloatArray) {
+      val input = x * 0.015f
+      var l = 0f
+      var r = 0f
+      for (c in combL) l += c.process(input, feedback, damp)
+      for (c in combR) r += c.process(input, feedback, damp)
+      for (a in apL) l = a.process(l)
+      for (a in apR) r = a.process(r)
+      out[0] += l * 3f
+      out[1] += r * 3f
+    }
+  }
+
   /** RBJ biquad, stereo. */
   class Biquad {
     private var b0 = 1.0
@@ -301,13 +364,18 @@ object RemixRenderer {
   ) {
     var span: Span? = null
     var stretcher: Stretcher? = null
+    var tape: TapeReader? = null
     var done = false
+    val isTape = json.optBoolean("tape", false)
+    val path: String = json.getString("path")
     val gain = json.getDouble("gain").toFloat()
     val vol = Lane(json.optJSONArray("vol"), false, 1.0)
     val hp = Lane(json.optJSONArray("hp"), true, 20.0)
     val lp = Lane(json.optJSONArray("lp"), true, 20000.0)
     val bass = Lane(json.optJSONArray("bass"), false, 0.0)
     val echoSend = Lane(json.optJSONArray("echo"), false, 0.0)
+    val reverbSend = Lane(json.optJSONArray("reverb"), false, 0.0)
+    val speed = Lane(json.optJSONArray("speed"), false, 1.0)
     val echo: Echo? = if (echoSend.max > 0) Echo(json.optDouble("echoDelay", 0.375).coerceIn(0.05, 1.5)) else null
     val fHp = Biquad()
     val fLp = Biquad()
@@ -350,7 +418,22 @@ object RemixRenderer {
         val env = (t * t * gain).toFloat()
         out[0] += svf(noise(), f, lowL) * env * 0.9f
         out[1] += svf(noise(), f, lowR) * env * 0.9f
-      } else {
+      } else if (type == "crackle") {
+        // Vinyl: a soft hiss and random dust clicks (about ten a second), fading in and out.
+        val edge = min(1.0, min(k.toDouble(), (length - k).toDouble()) / RATE).toFloat()
+        val hiss = svf(noise(), 6000.0, lowL) * 0.012f
+        var click = 0f
+        if (clickLeft > 0) {
+          clickLeft--
+          click = clickAmp * noise() * (clickLeft / 40f)
+        } else if (abs(noise()) < 10f / RATE) {
+          clickLeft = 40
+          clickAmp = 0.05f + 0.25f * abs(noise())
+        }
+        val v = (hiss + click) * gain * edge
+        out[0] += v
+        out[1] += v
+      } else if (type == "impact") {
         val sec = k.toDouble() / RATE
         val f = 38 + 34 * exp(-sec / 0.12)
         phase += 2 * PI * f / RATE
@@ -361,6 +444,8 @@ object RemixRenderer {
         out[1] += v
       }
     }
+    private var clickLeft = 0
+    private var clickAmp = 0f
   }
 
   /** Look-ahead peak limiter (≈ -1 dBFS ceiling). */
@@ -415,6 +500,24 @@ object RemixRenderer {
     return Span(PcmFile(out, RATE, 2), first.toInt())
   }
 
+  /** One decoded file shared by every clip that plays from it. */
+  private class SharedSpan(var from: Double, var to: Double) {
+    var users = 0
+    var span: Span? = null
+  }
+
+  private fun release(shared: Map<String, SharedSpan>, c: ClipState) {
+    c.span = null
+    c.stretcher = null
+    c.tape = null
+    val sh = shared[c.path] ?: return
+    sh.users--
+    if (sh.users <= 0) {
+      sh.span?.close()
+      sh.span = null
+    }
+  }
+
   /** Timeline length (s) of playing source [s0, s1] at the curve's speeds (matches plan.ts playTime). */
   private fun playTime(rate: JSONArray, s0: Double, s1: Double): Double {
     val curve = RateCurve(rate)
@@ -446,13 +549,27 @@ object RemixRenderer {
     val clips = (0 until clipsJson.length()).map { k ->
       val c = clipsJson.getJSONObject(k)
       val at = c.getDouble("at")
-      val len = playTime(c.getJSONArray("rate"), c.getDouble("from"), c.getDouble("to"))
-      val start = (at * RATE).toLong() - Stretcher.HOP
+      val tape = c.optBoolean("tape", false)
+      val len = if (tape) c.getDouble("len") else playTime(c.getJSONArray("rate"), c.getDouble("from"), c.getDouble("to"))
+      val start = (at * RATE).toLong() - (if (tape) 0 else Stretcher.HOP)
       val end = ((at + len) * RATE).toLong()
       val echo = Lane(c.optJSONArray("echo"), false, 0.0)
       val tail = if (echo.maxFrom(at + len - 1.5) > 0.01) (3.5 * RATE).toLong() else 0L
       ClipState(c, start, end, tail)
     }.sortedBy { it.startFrame }
+    // Each file is decoded once, covering every clip that plays from it (loops, rolls and edits
+    // reuse a song many times), and released after its last clip.
+    val shared = HashMap<String, SharedSpan>()
+    for (c in clips) {
+      val from = c.json.getDouble("from")
+      val to = c.json.getDouble("to")
+      val sh = shared.getOrPut(c.path) { SharedSpan(from, to) }
+      sh.from = min(sh.from, from)
+      sh.to = max(sh.to, to)
+      sh.users++
+    }
+    val reverb = if (clips.any { it.reverbSend.max > 0 }) Reverb() else null
+    var reverbIn = 0f
     val fxs = (0 until fxJson.length()).map { k ->
       val f = fxJson.getJSONObject(k)
       FxState(
@@ -487,27 +604,33 @@ object RemixRenderer {
         }
         frame[0] = 0f
         frame[1] = 0f
+        reverbIn = 0f
         if (n < total) {
           val sec = n.toDouble() / RATE
           for (c in active) {
             if (n < c.startFrame) continue
             if (n >= c.endFrame + c.tailFrames) {
               c.done = true
-              c.span?.close()
-              c.span = null
+              release(shared, c)
               continue
             }
             if (c.span == null) {
-              c.span = decodeSpan(
-                context, c.json.getString("path"), c.json.getDouble("from"), c.json.getDouble("to"), work,
-                "clip${System.identityHashCode(c)}",
-              )
-              c.stretcher = Stretcher(
-                c.span!!, RateCurve(c.json.getJSONArray("rate")), c.json.optDouble("semitones", 0.0),
-                c.json.getDouble("from"),
-              )
+              val sh = shared.getValue(c.path)
+              if (sh.span == null) {
+                sh.span = decodeSpan(context, c.path, sh.from, sh.to, work, "span${sh.hashCode()}")
+              }
+              c.span = sh.span
+              if (c.isTape) c.tape = TapeReader(c.span!!, c.json.getDouble("from"), c.speed)
+              else
+                c.stretcher = Stretcher(
+                  c.span!!, RateCurve(c.json.getJSONArray("rate")), c.json.optDouble("semitones", 0.0),
+                  c.json.getDouble("from"),
+                )
             }
-            if (n < c.endFrame) c.stretcher!!.next(s) else {
+            if (n < c.endFrame) {
+              val t = c.tape
+              if (t != null) t.next(sec, s) else c.stretcher!!.next(s)
+            } else {
               s[0] = 0f
               s[1] = 0f
             }
@@ -529,7 +652,9 @@ object RemixRenderer {
               frame[0] += wet[0]
               frame[1] += wet[1]
             }
+            if (reverb != null) reverbIn += (s[0] + s[1]) * 0.5f * c.reverbSend.at(sec).toFloat()
           }
+          reverb?.process(reverbIn, frame)
           for (f in fxs) f.add(n, frame)
         }
         limiter.process(frame)
@@ -537,7 +662,7 @@ object RemixRenderer {
         n++
       }
     } finally {
-      for (c in clips) c.span?.close()
+      for (sh in shared.values) sh.span?.close()
       try {
         writer.close()
       } finally {

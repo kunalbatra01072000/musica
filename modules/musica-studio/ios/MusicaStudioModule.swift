@@ -32,6 +32,9 @@ public class MusicaStudioModule: Module {
     // render() takes spanFrom / spanTo (vocal layering).
     Constant("renderSpan") { true }
 
+    // What renderMix understands beyond the first remixes (src/remix/plan.ts checks before using).
+    Constant("mixFeatures") { ["tape", "reverb", "crackle", "spanCache"] }
+
     OnCreate {
       let center = NotificationCenter.default
       self.lifecycleObservers = [

@@ -54,6 +54,11 @@ export interface Recipe {
   cadence?: number;
   /** DJ tricks (drop swaps, stutter rolls, loop-outs): none when missing. */
   tricks?: 'some' | 'lots';
+  /**
+   * Slowed + reverb / Sped up (these change pitch: an explicit opt-in) or Lo-fi, applied to
+   * the finished plan (sound.ts).
+   */
+  sound?: 'slowed' | 'spedup' | 'lofi';
 }
 
 /** workout: a tempo ramp to a cadence; party: an early, long peak; sleep: winding down. */
@@ -71,6 +76,8 @@ export interface PlanOptions {
   /** Remix length: scales the time each song gets (1 = the default length). */
   scale?: number;
   recipe?: Recipe;
+  /** What this build's renderer can play (MusicaStudio.mixFeatures): tape clips for brakes. */
+  features?: { tape?: boolean };
 }
 
 /** [timeline seconds, value] breakpoints, linear in between (cutoffs: in log frequency). */
@@ -104,10 +111,22 @@ export interface Clip {
   echo: Lane;
   /** Echo delay (s): 3/4 of a beat at this point of the mix. */
   echoDelay: number;
+  /** Reverb send 0..1 (renderers with "reverb"). */
+  reverb?: Lane;
+  /** Key shift (semitones): only the opt-in Slowed / Sped up sounds set it. */
+  semitones?: number;
+  /**
+   * Tape playback (renderers with "tape"): reads from `from` at `speed` (timeline keyed, pitch
+   * follows speed, may stop or reverse) for `len` seconds; `rate` is unused.
+   */
+  tape?: boolean;
+  speed?: Lane;
+  len?: number;
 }
 
 export interface Fx {
-  type: 'riser' | 'impact';
+  /** crackle: vinyl crackle (renderers with "crackle"). */
+  type: 'riser' | 'impact' | 'crackle';
   at: number;
   length: number;
   gain: number;
@@ -123,7 +142,15 @@ export type TransitionKind =
   /** DJ trick: the outgoing song's build-up rolls into the next song's drop instead of its own. */
   | 'dropswap'
   /** DJ trick: the outgoing song loops its last bar, filtering away under the next song. */
-  | 'loopout';
+  | 'loopout'
+  /** DJ trick (tape builds): the outgoing song grinds to a halt like a stopped turntable. */
+  | 'brake'
+  /** DJ trick (tape builds): the outgoing song is spun backwards, then the next one drops. */
+  | 'spinback';
+
+/** Cuts on a downbeat: the next song starts where the last one stops (no overlap). */
+const isCut = (k: TransitionKind | 'start') =>
+  k === 'echo' || k === 'dropswap' || k === 'brake' || k === 'spinback';
 
 export interface Chapter {
   song: number;
@@ -559,6 +586,8 @@ interface Style {
   tricks?: number;
   /** Stutter rolls left to use (each costs about ten tiny clips to render). */
   rolls?: number;
+  /** The renderer plays tape clips (brakes, spin-backs). */
+  tape?: boolean;
 }
 
 const DEFAULT_STYLE: Style = { medley: false };
@@ -682,6 +711,14 @@ function chooseTransition(
   if (
     tricks > 0 &&
     t.kind === 'echo' &&
+    style.tape &&
+    a.grid &&
+    random() < (tricks > 1 ? 0.5 : 0.3)
+  )
+    return { ...t, kind: random() < 0.5 ? 'brake' : 'spinback', riser: false };
+  if (
+    tricks > 0 &&
+    t.kind === 'echo' &&
     a.steady &&
     rollsLeft() &&
     random() < (tricks > 1 ? 0.6 : 0.35)
@@ -743,13 +780,7 @@ function chooseWindow(
     he = hs + Math.max(4, Math.round((he - hs) / 2));
   let lo: number;
   if (entryKind === 'acapella') lo = hs;
-  else if (
-    entryKind === 'echo' ||
-    entryKind === 'dropswap' ||
-    entryKind === 'fade' ||
-    entryKind === 'start'
-  )
-    lo = hs;
+  else if (isCut(entryKind) || entryKind === 'fade' || entryKind === 'start') lo = hs;
   else lo = Math.max(0, hs - entry);
   let hi = endAt ?? Math.min(p.nBars, he + exit);
   // Grow toward the budget: earlier (the build into the hook) or later (more of the song),
@@ -789,10 +820,7 @@ function chooseWindow(
   let en =
     entryKind === 'acapella'
       ? entry
-      : entryKind === 'echo' ||
-          entryKind === 'dropswap' ||
-          entryKind === 'fade' ||
-          entryKind === 'start'
+      : isCut(entryKind) || entryKind === 'fade' || entryKind === 'start'
         ? 0
         : entry;
   let ex = exit;
@@ -881,6 +909,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     cadence: recipe?.cadence ?? DEFAULT_CADENCE,
     tricks: recipe?.tricks === 'lots' ? 2 : recipe?.tricks === 'some' ? 1 : 0,
     rolls: recipe?.tricks === 'lots' ? 4 : recipe?.tricks === 'some' ? 2 : 0,
+    tape: !!opts.features?.tape,
   };
   const order =
     opts.kind === 'evolution' || opts.keepOrder
@@ -934,7 +963,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     const t = transitions[i - 1]!;
     const exitStart = barStart(A.p, A.w.out - A.w.exit);
     const end = barStart(A.p, A.w.out);
-    if (t.kind === 'echo' || t.kind === 'dropswap') B.anchor = timeAt(A, end);
+    if (isCut(t.kind)) B.anchor = timeAt(A, end);
     else if (t.kind === 'fade')
       B.anchor = timeAt(A, end) - Math.min(fadeSec, timeAt(A, end) - timeAt(A, exitStart));
     else B.anchor = timeAt(A, exitStart);
@@ -970,6 +999,17 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     // A stutter roll takes over the last bar.
     const sRoll = tout?.roll ? barStart(p, Math.max(w.in + 1, w.out - 1)) : null;
     if (sRoll !== null) mixTo = sRoll;
+    // A brake or spin-back takes over the last beat or two (tape playback).
+    const rEnd = rateAtSource(pl.rate, sOut);
+    const beatEnd = 60 / (p.bpm * rEnd);
+    const tapeT =
+      tout?.kind === 'brake'
+        ? clamp(2 * beatEnd, 0.6, 1.4)
+        : tout?.kind === 'spinback'
+          ? clamp(1.5 * beatEnd, 0.5, 1)
+          : null;
+    const sTape = tapeT !== null ? Math.max(sIn + 0.5, sOut - tapeT * rEnd) : 0;
+    if (tapeT !== null) mixTo = sTape;
     const main = emptyClip(
       pl,
       'mix',
@@ -979,7 +1019,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
         mixTo +
           (tout?.kind === 'mashup' || tout?.kind === 'acapella'
             ? beat / 4
-            : tout?.kind === 'loopout' || sRoll !== null
+            : tout?.kind === 'loopout' || sRoll !== null || tapeT !== null
               ? 0.01
               : 0),
       ),
@@ -1020,7 +1060,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
         [r3(tEntryEnd - 0.02), BASS_CUT],
         [r3(tEntryEnd), 0],
       ];
-    } else if (tin.kind === 'echo' || tin.kind === 'dropswap') {
+    } else if (isCut(tin.kind)) {
       main.vol = [[r3(tIn), 1]];
       // Medleys slam each hook in.
       if (style.medley && !tin.riser)
@@ -1108,6 +1148,47 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
         clips.push(c);
         at += len;
       });
+    } else if (tout && tapeT !== null) {
+      // Brake: the record slows to a stop (pitch falling with it). Spin-back: it's pulled
+      // backwards and lets go. Either way the next song drops on the downbeat after.
+      const at = tOut - tapeT;
+      vol.push([r3(at - 0.004), 1], [r3(at), 0]);
+      const c = emptyClip(
+        pl,
+        'mix',
+        sTape,
+        Math.min(p.song.rhythm.duration, sTape + rEnd * tapeT + 0.1),
+      );
+      c.tape = true;
+      c.len = r3(tapeT);
+      c.at = r3(at);
+      c.rate = [[r3(sTape), 1]];
+      const r = Math.round(rEnd * 10000) / 10000;
+      c.speed =
+        tout.kind === 'brake'
+          ? [
+              [r3(at), r],
+              [r3(tOut), 0],
+            ]
+          : [
+              [r3(at), r],
+              [r3(at + 0.07), -2.5],
+              [r3(tOut), 0],
+            ];
+      c.vol = [
+        [r3(at), 0],
+        [r3(at + 0.003), 1],
+        [r3(at + tapeT * 0.75), 1],
+        [r3(tOut), 0],
+      ];
+      if (tout.kind === 'spinback') {
+        c.echo = [
+          [r3(at), 0],
+          [r3(tOut), 0.6],
+        ];
+        c.echoDelay = echoDelay;
+      }
+      clips.push(c);
     } else if (tout?.kind === 'loopout') {
       // Its last bar before the overlap loops, thinning out under the next song.
       vol.push([r3(tExit - 0.004), 1], [r3(tExit), 0]);
@@ -1266,12 +1347,16 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
       c.lp = sh(c.lp);
       c.bass = sh(c.bass);
       c.echo = sh(c.echo);
+      if (c.speed) c.speed = sh(c.speed);
     }
     for (const f of fx) f.at = r3(f.at - t0);
     for (const c of chapters) c.at = r3(Math.max(0, c.at - t0));
   }
   const ends = clips.map(
-    (c) => c.at + playTime(c.rate, c.from, c.to) + (c.echo.some(([, v]) => v > 0) ? 3 : 0),
+    (c) =>
+      c.at +
+      (c.tape ? (c.len ?? 0) : playTime(c.rate, c.from, c.to)) +
+      (c.echo.some(([, v]) => v > 0) ? 3 : 0),
   );
   return {
     version: PLAN_VERSION,

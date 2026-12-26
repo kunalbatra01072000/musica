@@ -339,6 +339,34 @@ describe('DJ tricks', () => {
     });
     expect(sleep.clips.length).toBe(2);
   });
+
+  it('brakes or spins back into hard cuts on builds with tape playback', () => {
+    const pair = [song(1, 100, 0), song(2, 140, 0)];
+    const plans: ReturnType<typeof planRemix>[] = [];
+    for (let seed = 1; seed <= 30; seed++)
+      plans.push(
+        planRemix(pair, {
+          seed,
+          keepOrder: true,
+          kind: 'mix',
+          recipe: { tricks: 'some' },
+          features: { tape: true },
+        }),
+      );
+    const kinds = new Set(plans.map((p) => p.chapters[1]!.transition));
+    expect(kinds.has('brake')).toBe(true);
+    expect(kinds.has('spinback')).toBe(true);
+    const brake = plans.find((p) => p.chapters[1]!.transition === 'brake')!;
+    const tape = brake.clips.find((c) => c.tape)!;
+    const b = brake.clips.find((c) => c.song === 1)!;
+    // Slows to a stop exactly as the next song drops.
+    expect(tape.speed![tape.speed!.length - 1]).toEqual([b.at, 0]);
+    expect(tape.at + tape.len!).toBeCloseTo(b.at, 2);
+    const spin = plans.find((p) => p.chapters[1]!.transition === 'spinback')!;
+    expect(Math.min(...spin.clips.find((c) => c.tape)!.speed!.map(([, v]) => v))).toBeLessThan(0);
+    // Not without tape playback.
+    expect(kindsFor(pair, 'lots').some((p) => p.clips.some((c) => c.tape))).toBe(false);
+  });
 });
 
 describe('your week in a mix', () => {

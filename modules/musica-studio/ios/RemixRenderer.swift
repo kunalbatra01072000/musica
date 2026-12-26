@@ -204,6 +204,75 @@ enum RemixRenderer {
     }
   }
 
+  /// Tape / turntable playback for brakes and spin-backs (see RemixRenderer.kt).
+  final class TapeReader {
+    private let src: Span
+    private let speed: Lane
+    private var pos: Double
+
+    init(src: Span, fromSec: Double, speed: Lane) {
+      self.src = src
+      self.speed = speed
+      pos = fromSec * RemixRenderer.rate
+    }
+
+    func next(_ sec: Double, _ out: inout (Float, Float)) {
+      out = (src.at(pos, 0), src.at(pos, 1))
+      pos += speed.at(sec)
+    }
+  }
+
+  /// Freeverb (Schroeder–Moorer: 8 damped combs, 4 allpasses per channel), shared by all clips.
+  final class Reverb {
+    private final class Comb {
+      private var buf: [Float]
+      private var i = 0
+      private var store: Float = 0
+      init(_ size: Int) { buf = [Float](repeating: 0, count: size) }
+      @inline(__always) func process(_ x: Float, _ feedback: Float, _ damp: Float) -> Float {
+        let y = buf[i]
+        store = y * (1 - damp) + store * damp
+        buf[i] = x + store * feedback
+        i = (i + 1) % buf.count
+        return y
+      }
+    }
+
+    private final class Allpass {
+      private var buf: [Float]
+      private var i = 0
+      init(_ size: Int) { buf = [Float](repeating: 0, count: size) }
+      @inline(__always) func process(_ x: Float) -> Float {
+        let b = buf[i]
+        buf[i] = x + b * 0.5
+        i = (i + 1) % buf.count
+        return b - x
+      }
+    }
+
+    private static let combs = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617]
+    private static let allpasses = [556, 441, 341, 225]
+    private let combL = Reverb.combs.map { Comb($0) }
+    private let combR = Reverb.combs.map { Comb($0 + 23) }
+    private let apL = Reverb.allpasses.map { Allpass($0) }
+    private let apR = Reverb.allpasses.map { Allpass($0 + 23) }
+    private let feedback: Float = 0.84 * 0.28 + 0.7
+    private let damp: Float = 0.2
+
+    /// Adds the wet signal for mono input `x` to `out`.
+    func process(_ x: Float, _ out: inout (Float, Float)) {
+      let input = x * 0.015
+      var l: Float = 0
+      var r: Float = 0
+      for c in combL { l += c.process(input, feedback, damp) }
+      for c in combR { r += c.process(input, feedback, damp) }
+      for a in apL { l = a.process(l) }
+      for a in apR { r = a.process(r) }
+      out.0 += l * 3
+      out.1 += r * 3
+    }
+  }
+
   /// RBJ biquad, stereo.
   final class Biquad {
     private var b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0
@@ -286,9 +355,12 @@ enum RemixRenderer {
     let tailFrames: Int
     var span: Span?
     var stretcher: Stretcher?
+    var tape: TapeReader?
     var done = false
+    let isTape: Bool
+    let path: String
     let gain: Float
-    let vol, hp, lp, bass, echoSend: Lane
+    let vol, hp, lp, bass, echoSend, reverbSend, speed: Lane
     let echo: Echo?
     let fHp = Biquad(), fLp = Biquad(), fBass = Biquad()
     var fHz = -1.0, fLz = -1.0, fBz = 999.0
@@ -298,11 +370,15 @@ enum RemixRenderer {
       self.startFrame = startFrame
       self.endFrame = endFrame
       self.tailFrames = tailFrames
+      isTape = (json["tape"] as? Bool) ?? false
+      path = json["path"] as? String ?? ""
       gain = Float((json["gain"] as? NSNumber)?.doubleValue ?? 1)
       vol = Lane(json["vol"], log: false, fallback: 1)
       hp = Lane(json["hp"], log: true, fallback: 20)
       lp = Lane(json["lp"], log: true, fallback: 20000)
       bass = Lane(json["bass"], log: false, fallback: 0)
+      reverbSend = Lane(json["reverb"], log: false, fallback: 0)
+      speed = Lane(json["speed"], log: false, fallback: 1)
       let send = Lane(json["echo"], log: false, fallback: 0)
       echoSend = send
       let delay = Swift.min(Swift.max((json["echoDelay"] as? NSNumber)?.doubleValue ?? 0.375, 0.05), 1.5)
@@ -319,6 +395,8 @@ enum RemixRenderer {
     private var seed: UInt32
     private var low: [[Double]] = [[0, 0], [0, 0]]
     private var phase = 0.0
+    private var clickLeft = 0
+    private var clickAmp: Float = 0
 
     init(type: String, start: Int, length: Int, gain: Float) {
       self.type = type
@@ -352,8 +430,22 @@ enum RemixRenderer {
         let env = Float(t * t) * gain
         out.0 += svf(noise(), f, 0) * env * 0.9
         out.1 += svf(noise(), f, 1) * env * 0.9
-      } else {
-        let sec = Double(k) / RemixRenderer.rate
+      } else if type == "crackle" {
+        // Vinyl: a soft hiss and random dust clicks (about ten a second), fading in and out.
+        let edge = Float(Swift.min(1, Double(Swift.min(k, length - k)) / RemixRenderer.rate))
+        let hiss = svf(noise(), 6000, 0) * 0.012
+        var click: Float = 0
+        if clickLeft > 0 {
+          clickLeft -= 1
+          click = clickAmp * noise() * (Float(clickLeft) / 40)
+        } else if abs(noise()) < Float(10 / RemixRenderer.rate) {
+          clickLeft = 40
+          clickAmp = 0.05 + 0.25 * abs(noise())
+        }
+        let v = (hiss + click) * gain * edge
+        out.0 += v
+        out.1 += v
+      } else if type == "impact" {
         let f = 38 + 34 * exp(-sec / 0.12)
         phase += 2 * Double.pi * f / RemixRenderer.rate
         let boom = sin(phase) * exp(-sec / 0.45)
@@ -471,10 +563,13 @@ enum RemixRenderer {
       let at = (c["at"] as? NSNumber)?.doubleValue ?? 0
       let from = (c["from"] as? NSNumber)?.doubleValue ?? 0
       let to = (c["to"] as? NSNumber)?.doubleValue ?? 0
-      let len = playTime(RateCurve(c["rate"]), from, to)
+      let tape = (c["tape"] as? Bool) ?? false
+      let len = tape ? ((c["len"] as? NSNumber)?.doubleValue ?? 0) : playTime(RateCurve(c["rate"]), from, to)
       let echo = Lane(c["echo"], log: false, fallback: 0)
       let tail = echo.maxFrom(at + len - 1.5) > 0.01 ? Int(3.5 * rate) : 0
-      return ClipState(json: c, startFrame: Int(at * rate) - Stretcher.hop, endFrame: Int((at + len) * rate), tailFrames: tail)
+      return ClipState(
+        json: c, startFrame: Int(at * rate) - (tape ? 0 : Stretcher.hop), endFrame: Int((at + len) * rate),
+        tailFrames: tail)
     }.sorted { $0.startFrame < $1.startFrame }
     let fxs = fxJson.map { f in
       FxState(
@@ -490,10 +585,34 @@ enum RemixRenderer {
     return Double(written) / rate
   }
 
+  /// One decoded file shared by every clip that plays from it (loops, rolls and edits reuse a song
+  /// many times), released after its last clip.
+  final class SharedSpan {
+    var from: Double
+    var to: Double
+    var users = 0
+    var span: Span?
+    init(from: Double, to: Double) {
+      self.from = from
+      self.to = to
+    }
+  }
+
   /// Renders the timeline frame by frame into an AAC file; returns the frames written.
   private static func mix(
     clips: [ClipState], fxs: [FxState], total: Int, out: URL, cancelled: () -> Bool, progress: (Double) -> Void
   ) throws -> Int {
+    var shared: [String: SharedSpan] = [:]
+    for c in clips {
+      let from = (c.json["from"] as? NSNumber)?.doubleValue ?? 0
+      let to = (c.json["to"] as? NSNumber)?.doubleValue ?? 0
+      let sh = shared[c.path] ?? SharedSpan(from: from, to: to)
+      sh.from = Swift.min(sh.from, from)
+      sh.to = Swift.max(sh.to, to)
+      sh.users += 1
+      shared[c.path] = sh
+    }
+    let reverb = clips.contains { $0.reverbSend.max > 0 } ? Reverb() : nil
     let settings: [String: Any] = [
       AVFormatIDKey: kAudioFormatMPEG4AAC,
       AVSampleRateKey: rate,
@@ -528,6 +647,7 @@ enum RemixRenderer {
         }
       }
       var frame: (Float, Float) = (0, 0)
+      var reverbIn: Float = 0
       if n < total {
         let sec = Double(n) / rate
         for c in active where !c.done && n >= c.startFrame {
@@ -535,21 +655,34 @@ enum RemixRenderer {
             c.done = true
             c.span = nil
             c.stretcher = nil
+            c.tape = nil
+            if let sh = shared[c.path] {
+              sh.users -= 1
+              if sh.users <= 0 { sh.span = nil }
+            }
             continue
           }
           if c.span == nil {
-            let path = c.json["path"] as? String ?? ""
-            let url = path.hasPrefix("file://") ? (URL(string: path) ?? URL(fileURLWithPath: path)) : URL(fileURLWithPath: path)
             let from = (c.json["from"] as? NSNumber)?.doubleValue ?? 0
-            let to = (c.json["to"] as? NSNumber)?.doubleValue ?? 0
-            let span = try decodeSpan(url: url, from: from, to: to)
+            guard let sh = shared[c.path] else { continue }
+            if sh.span == nil {
+              let url = c.path.hasPrefix("file://") ? (URL(string: c.path) ?? URL(fileURLWithPath: c.path)) : URL(fileURLWithPath: c.path)
+              sh.span = try decodeSpan(url: url, from: sh.from, to: sh.to)
+            }
+            let span = sh.span!
             c.span = span
-            c.stretcher = Stretcher(
-              src: span, curve: RateCurve(c.json["rate"]),
-              semitones: (c.json["semitones"] as? NSNumber)?.doubleValue ?? 0, fromSec: from)
+            if c.isTape {
+              c.tape = TapeReader(src: span, fromSec: from, speed: c.speed)
+            } else {
+              c.stretcher = Stretcher(
+                src: span, curve: RateCurve(c.json["rate"]),
+                semitones: (c.json["semitones"] as? NSNumber)?.doubleValue ?? 0, fromSec: from)
+            }
           }
           var s: (Float, Float) = (0, 0)
-          if n < c.endFrame { c.stretcher!.next(&s) }
+          if n < c.endFrame {
+            if let t = c.tape { t.next(sec, &s) } else { c.stretcher!.next(&s) }
+          }
           if n & 31 == 0 {
             let h = c.hp.at(sec), l = c.lp.at(sec), b = c.bass.at(sec)
             if abs(h - c.fHz) > 0.5 { c.fHp.highPass(h); c.fHz = h }
@@ -566,7 +699,9 @@ enum RemixRenderer {
             frame.0 += w.0
             frame.1 += w.1
           }
+          if reverb != nil { reverbIn += (s.0 + s.1) * 0.5 * Float(c.reverbSend.at(sec)) }
         }
+        reverb?.process(reverbIn, &frame)
         for f in fxs { f.add(n, &frame) }
       }
       limiter.process(&frame)

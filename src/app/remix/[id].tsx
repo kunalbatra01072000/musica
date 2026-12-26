@@ -44,6 +44,8 @@ const HOW: Record<TransitionKind | 'start' | 'cut', { label: string; icon: IconN
   fade: { label: 'Crossfade', icon: 'swap-horizontal-outline' },
   dropswap: { label: 'Drop swap: a stutter roll into its drop', icon: 'flash-outline' },
   loopout: { label: 'Loop out: the last bar loops away', icon: 'repeat-outline' },
+  brake: { label: 'Vinyl brake, drop in', icon: 'stop-circle-outline' },
+  spinback: { label: 'Spin-back, drop in', icon: 'refresh-outline' },
 };
 
 export default function RemixScreen() {
