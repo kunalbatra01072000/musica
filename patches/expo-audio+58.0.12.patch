@@ -122,3 +122,32 @@ index 18203a3..0810094 100644
 +    override fun onMetadata(metadata: androidx.media3.common.Metadata) = listener.onMetadata(metadata)
    }
  }
+diff --git a/node_modules/expo-audio/ios/AudioModule.swift b/node_modules/expo-audio/ios/AudioModule.swift
+index 6d26c72..2456277 100644
+--- a/node_modules/expo-audio/ios/AudioModule.swift
++++ b/node_modules/expo-audio/ios/AudioModule.swift
+@@ -311,6 +311,10 @@ public class AudioModule: Module {
+         // Keep one slot per source, nil where an item can't be created, so playerItems stays aligned with sources.
+         let items = sources.map { AudioUtils.createAVPlayerItem(from: $0) }
+         let avQueuePlayer = AVQueuePlayer(items: items.compactMap { $0 })
++        // musica: audio-only. With external playback on, AVFoundation picks AirPlay Video for TVs
++        // (the TV fetches the media itself) and receivers that can't play local files refuse it,
++        // which stopped playback. Off, AirPlay uses buffered audio via the long-form session route.
++        avQueuePlayer.allowsExternalPlayback = false
+         let playlist = AudioPlaylist(avQueuePlayer, sources: sources, items: items, interval: updateInterval, loopMode: loopMode)
+         playlist.owningRegistry = self.registry
+         self.registry.add(playlist)
+diff --git a/node_modules/expo-audio/ios/AudioPlayer.swift b/node_modules/expo-audio/ios/AudioPlayer.swift
+index 0f68a52..0373011 100644
+--- a/node_modules/expo-audio/ios/AudioPlayer.swift
++++ b/node_modules/expo-audio/ios/AudioPlayer.swift
+@@ -337,7 +337,9 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+   private func replacePlayer(with source: AudioSource, restoreSampling: Bool) {
+     teardownPlayer()
+ 
++    let allowsExternalPlayback = ref.allowsExternalPlayback
+     ref = AudioUtils.createAVPlayer(from: source)
++    ref.allowsExternalPlayback = allowsExternalPlayback
+     setupPublisher()
+ 
+     if restoreSampling {

@@ -8,6 +8,12 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v13 from `474005e` (run 51851486515, build 14) with Rounds 8–14 (voice assistant Phases 1–3, AirPlay, genre and mood pills, Retest fixes): `musica-v13-ios-release.ipa`; Android `musica-v13-android-release.apk` (arm64), both in the project session's `files\builds` folder.
 
+## 2026-12-26 · Round 16 (AirPlay still silent on the TV, build 15)
+
+| #     | Review | Status | What changed |
+| ----- | ------ | ------ | ------------ |
+| R16.1 | "AirPlay still didn't work on TV": the TV shows AirPlay connected, nothing plays and musica pauses on the phone (Amazon Music works on the same TV) | 🔧 | Cause, from the iPhone's log while picking the TV (an LG webOS TV, AirPlay 2): R11.1's long-form session was in place (`RouteSharingPolicy: 1`, `serviceType=longformaudio`), but expo-audio's playlist player (an `AVQueuePlayer`) leaves external playback on, so for a TV iOS chose AirPlay **Video** (`route selected, isAPVCapable 1, isAirPlayVideoAllowed 1`). In AirPlay Video the TV fetches the song itself, and the TV refused musica's files (`is not compatible with the receiver because it doesn't support local media content`, error -17226), after iOS had already stopped local playback for the handover (`stopping local playback for AirPlay queue update`). That pause is what the user saw. Amazon Music sends AirPlay 2 audio instead. Fix (expo-audio patch): the playlist player has external playback off, so AirPlay uses buffered audio over the long-form route; the crossfade player is created the same way, and a single player keeps the setting when it's rebuilt after a media services reset. Needs a retest on the TV with the new build. |
+
 ## 2026-12-26 · Retest of v13 (independent emulator audit)
 
 | #         | Review                                                                                                    | Status | What changed |

@@ -368,7 +368,12 @@ function checkCrossfade(s: AudioPlaylistStatus, state: PlayerState) {
   if (!prep || prep.trackId !== cur.id) {
     if (prep) releaseTail(prep.tail);
     // Load the outgoing track a few seconds early so the handover is instant.
-    const tail = createAudioPlayer(source(cur), { updateInterval: 1000, keepAudioSessionActive: true });
+    const tail = createAudioPlayer(source(cur), {
+      updateInterval: 1000,
+      keepAudioSessionActive: true,
+      // Audio only: AirPlay must use buffered audio, not AirPlay Video (see expo-audio patch).
+      allowsExternalPlayback: false,
+    });
     tail.volume = duck;
     void tail.seekTo(Math.max(0, s.duration - secs)).catch(() => undefined);
     prep = { trackId: cur.id, tail };
