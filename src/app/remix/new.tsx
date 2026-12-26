@@ -452,8 +452,9 @@ function PickForRemix({
   const [mode, setMode] = useState<'mix' | 'medley'>('mix');
   const [journey, setJourney] = useState<JourneyChoice>('classic');
   const [cadence, setCadence] = useState(DEFAULT_CADENCE);
+  const [tricks, setTricks] = useState<Tricks>('some');
   const cap = mode === 'medley' ? MAX_MEDLEY_SONGS : MAX_SONGS;
-  const recipe = recipeOf(mode, journey, cadence);
+  const recipe = recipeOf(mode, journey, cadence, tricks);
   const songs = useMemo(() => data?.songs ?? [], [data]);
   // A preset (selection, album) may include songs that can't be remixed.
   const picked = useMemo(() => {
@@ -604,7 +605,7 @@ function PickForRemix({
           extraData={{ order, auto }}
           keyExtractor={(t) => String(t.id)}
           keyboardDismissMode="on-drag"
-          contentContainerStyle={{ paddingBottom: 470 }}
+          contentContainerStyle={{ paddingBottom: 510 }}
           renderItem={({ item }) => (
             <TrackItem
               track={item}
@@ -699,6 +700,7 @@ function PickForRemix({
           onJourney={setJourney}
           onCadence={setCadence}
         />
+        {journey !== 'sleep' && <TricksRow value={tricks} onChange={setTricks} />}
         <Button
           title={
             picked.length < 2
@@ -716,18 +718,42 @@ function PickForRemix({
   );
 }
 
-/** The recipe for the maker's choices (none for a classic DJ mix). */
+/** The recipe for the maker's choices (none for a classic DJ mix without tricks). */
 function recipeOf(
   mode: 'mix' | 'medley',
   journey: JourneyChoice,
   cadence: number,
+  tricks: Tricks = 'off',
 ): Recipe | undefined {
   const r: Recipe = {
     ...(mode === 'medley' ? { mode: 'medley' as const } : {}),
     ...(journey !== 'classic' ? { journey } : {}),
     ...(journey === 'workout' ? { cadence } : {}),
+    ...(tricks !== 'off' && journey !== 'sleep' ? { tricks } : {}),
   };
   return Object.keys(r).length ? r : undefined;
+}
+
+type Tricks = 'off' | 'some' | 'lots';
+
+function TricksRow({ value, onChange }: { value: Tricks; onChange: (t: Tricks) => void }) {
+  return (
+    <OptionRow
+      label="DJ tricks"
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: 'off', label: 'Off', hint: 'blends and cuts only', icon: 'remove-circle-outline' },
+        {
+          value: 'some',
+          label: 'Some',
+          hint: 'a drop swap or stutter roll now and then',
+          icon: 'flash-outline',
+        },
+        { value: 'lots', label: 'Lots', hint: 'rolls, loops and drop swaps', icon: 'flash' },
+      ]}
+    />
+  );
 }
 
 /** Smart remix: rules (as in smart playlists) choose the songs, at most MAX_SONGS. */
@@ -761,6 +787,7 @@ function SmartRemix({
   const [scale, setScale] = useState(1);
   const [journey, setJourney] = useState<JourneyChoice>('classic');
   const [cadence, setCadence] = useState(DEFAULT_CADENCE);
+  const [tricks, setTricks] = useState<Tricks>('some');
   const songs = data?.tracks ?? [];
   // A remix named after the playlist only while it uses the playlist's rules as they are.
   const name = saved && !edited ? pl?.name : undefined;
@@ -775,7 +802,7 @@ function SmartRemix({
         }}
       />
       <ScrollView
-        contentContainerStyle={{ padding: layout.gutter, gap: space.lg, paddingBottom: 420 }}
+        contentContainerStyle={{ padding: layout.gutter, gap: space.lg, paddingBottom: 460 }}
         keyboardShouldPersistTaps="handled"
       >
         <Txt variant="subhead" tone="secondary">
@@ -838,6 +865,7 @@ function SmartRemix({
           onJourney={setJourney}
           onCadence={setCadence}
         />
+        {journey !== 'sleep' && <TricksRow value={tricks} onChange={setTricks} />}
         <Button
           title={
             songs.length < 2
@@ -852,7 +880,7 @@ function SmartRemix({
               rules,
               rulesName: name,
               scale,
-              recipe: recipeOf('mix', journey, cadence),
+              recipe: recipeOf('mix', journey, cadence, tricks),
             })
           }
         />

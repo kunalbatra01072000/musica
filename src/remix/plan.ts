@@ -48,6 +48,8 @@ export interface Recipe {
   journey?: Journey;
   /** Workout: running cadence the run block aims for (steps / beats per minute). */
   cadence?: number;
+  /** DJ tricks (drop swaps, stutter rolls, loop-outs): none when missing. */
+  tricks?: 'some' | 'lots';
 }
 
 /** workout: a tempo ramp to a cadence; party: an early, long peak; sleep: winding down. */
@@ -107,7 +109,17 @@ export interface Fx {
   gain: number;
 }
 
-export type TransitionKind = 'blend' | 'filter' | 'echo' | 'mashup' | 'acapella' | 'fade';
+export type TransitionKind =
+  | 'blend'
+  | 'filter'
+  | 'echo'
+  | 'mashup'
+  | 'acapella'
+  | 'fade'
+  /** DJ trick: the outgoing song's build-up rolls into the next song's drop instead of its own. */
+  | 'dropswap'
+  /** DJ trick: the outgoing song loops its last bar, filtering away under the next song. */
+  | 'loopout';
 
 export interface Chapter {
   song: number;
@@ -220,6 +232,11 @@ interface Prep {
   steady: boolean;
   hook: Segment;
   hookScore: number;
+  /**
+   * Where a later chorus drops (bar), after a build-up following the hook: a drop swap cuts there
+   * to the next song's hook. Null when the song has none.
+   */
+  dropAt: number | null;
   /** How much of the mix this song deserves (≈0.7..1.4). */
   weight: number;
   /** Loudness + tempo + hook energy, 0..1 within the set. */
@@ -287,6 +304,7 @@ function prepare(songs: RemixSong[]): Prep[] {
         hook: 0.5,
       },
       hookScore: 0,
+      dropAt: null,
       weight: 1,
       intensity: 0.5,
       key: r.key,
@@ -310,6 +328,17 @@ function prepare(songs: RemixSong[]): Prep[] {
     if (best) {
       p.hook = best;
       p.hookScore = clamp(bestScore, 0, 1.5);
+      const hook = best;
+      const next = segs.find(
+        (s, k) =>
+          s.label === 'chorus' &&
+          s.start >= hook.end + 4 &&
+          s.start - hook.start <= 40 &&
+          k > 0 &&
+          segs[k - 1]!.end === s.start &&
+          (segs[k - 1]!.label === 'build' || segs[k - 1]!.energy < s.energy),
+      );
+      p.dropAt = next?.start ?? null;
     } else {
       const mid = Math.floor(bars.length / 2);
       p.hook = { ...p.hook, start: Math.max(0, mid - 4), end: Math.min(bars.length, mid + 4) };
@@ -513,6 +542,8 @@ interface Transition {
   rateA: number;
   rateB: number;
   riser: boolean;
+  /** Stutter roll on the outgoing song's last bar (cuts on the downbeat only). */
+  roll?: boolean;
 }
 
 /** Per-remix choices that shape order, transitions and windows (from the recipe). */
@@ -520,11 +551,15 @@ interface Style {
   medley: boolean;
   journey?: Journey;
   cadence?: number;
+  /** 0 none, 1 some, 2 lots of DJ tricks. */
+  tricks?: number;
+  /** Stutter rolls left to use (each costs about ten tiny clips to render). */
+  rolls?: number;
 }
 
 const DEFAULT_STYLE: Style = { medley: false };
 
-function chooseTransition(
+function pickTransition(
   a: Prep,
   b: Prep,
   keyDist: number,
@@ -598,8 +633,59 @@ function chooseTransition(
     !(used('blend') && recent.slice(-2).every((t) => t === 'blend') && random() < 0.5)
   )
     return pick('blend', both ? 16 : 8, 24);
-  if (keyDist <= 2) return pick('filter', both ? 8 : 4, 16);
+  if (keyDist <= 2)
+    return (style.tricks ?? 0) > 0 && a.steady && random() < 0.5
+      ? pick('loopout', 4, 12)
+      : pick('filter', both ? 8 : 4, 16);
   return random() < 0.5 ? pick('filter', 4, 12) : { ...base, riser };
+}
+
+/** pickTransition plus the DJ tricks: drop swaps and stutter rolls into hard cuts. */
+function chooseTransition(
+  a: Prep,
+  b: Prep,
+  keyDist: number,
+  recent: TransitionKind[],
+  random: () => number,
+  tight = 1,
+  style: Style = DEFAULT_STYLE,
+): Transition {
+  const tricks = style.journey === 'sleep' ? 0 : (style.tricks ?? 0);
+  const rollsLeft = () => (style.rolls ?? 0) > 0;
+  if (
+    tricks > 0 &&
+    !style.medley &&
+    a.dropAt !== null &&
+    a.steady &&
+    b.grid &&
+    rollsLeft() &&
+    !recent.slice(-2).includes('dropswap') &&
+    random() < (tricks > 1 ? 0.7 : 0.4)
+  ) {
+    style.rolls! -= 1;
+    return {
+      kind: 'dropswap',
+      k: 1,
+      barsA: 0,
+      barsB: 0,
+      rateA: 1,
+      rateB: 1,
+      riser: true,
+      roll: true,
+    };
+  }
+  const t = pickTransition(a, b, keyDist, recent, random, tight, style);
+  if (
+    tricks > 0 &&
+    t.kind === 'echo' &&
+    a.steady &&
+    rollsLeft() &&
+    random() < (tricks > 1 ? 0.6 : 0.35)
+  ) {
+    style.rolls! -= 1;
+    return { ...t, roll: true };
+  }
+  return t;
 }
 
 // ---------- Windows (which part of each song plays) ----------
@@ -627,15 +713,20 @@ function chooseWindow(
   entryKind: TransitionKind | 'start',
   budget: number,
   medley = false,
+  /** A drop swap out: play on to this bar (where the song's own drop would land). */
+  endAt: number | null = null,
 ): Window {
   const { start: hs } = p.hook;
   let he = p.hook.end;
   if (medley) {
     // Just the hook: 8 to 16 bars of it, with the overlaps around it.
     he = Math.min(p.nBars, Math.max(hs + 8, Math.min(he, hs + 16)));
-    const lo = entryKind === 'blend' || entryKind === 'filter' ? Math.max(0, hs - entry) : hs;
+    const lo =
+      entryKind === 'blend' || entryKind === 'filter' || entryKind === 'loopout'
+        ? Math.max(0, hs - entry)
+        : hs;
     const hi = Math.min(p.nBars, he + exit);
-    let en = entryKind === 'blend' || entryKind === 'filter' ? hs - lo : 0;
+    let en = hs - lo;
     let ex = hi - he;
     while (en + ex > hi - lo && (en > 2 || ex > 2)) {
       if (ex >= en) ex = Math.max(2, ex - 2);
@@ -644,13 +735,19 @@ function chooseWindow(
     return { in: lo, out: hi, entry: en, exit: ex };
   }
   // Short remixes play just the start of the hook.
-  while (he - hs > 4 && barsSeconds(p, hs, he) > budget * 0.7)
+  while (endAt === null && he - hs > 4 && barsSeconds(p, hs, he) > budget * 0.7)
     he = hs + Math.max(4, Math.round((he - hs) / 2));
   let lo: number;
   if (entryKind === 'acapella') lo = hs;
-  else if (entryKind === 'echo' || entryKind === 'fade' || entryKind === 'start') lo = hs;
+  else if (
+    entryKind === 'echo' ||
+    entryKind === 'dropswap' ||
+    entryKind === 'fade' ||
+    entryKind === 'start'
+  )
+    lo = hs;
   else lo = Math.max(0, hs - entry);
-  let hi = Math.min(p.nBars, he + exit);
+  let hi = endAt ?? Math.min(p.nBars, he + exit);
   // Grow toward the budget: earlier (the build into the hook) or later (more of the song),
   // whichever adds the more energetic, hook-like music. Acapella entries can't start earlier.
   const added = (a: number, b: number) => {
@@ -666,8 +763,8 @@ function chooseWindow(
     const have = barsSeconds(p, lo, hi);
     if (have >= budget) break;
     const step = 8;
-    const canBefore = entryKind !== 'acapella' && lo > 0;
-    const canAfter = hi < p.nBars;
+    const canBefore = entryKind !== 'acapella' && entryKind !== 'dropswap' && lo > 0;
+    const canAfter = hi < (endAt ?? p.nBars);
     if (!canBefore && !canAfter) break;
     const before = canBefore
       ? added(Math.max(0, lo - step), lo) + (entryKind === 'start' ? 0.2 : 0)
@@ -688,7 +785,10 @@ function chooseWindow(
   let en =
     entryKind === 'acapella'
       ? entry
-      : entryKind === 'echo' || entryKind === 'fade' || entryKind === 'start'
+      : entryKind === 'echo' ||
+          entryKind === 'dropswap' ||
+          entryKind === 'fade' ||
+          entryKind === 'start'
         ? 0
         : entry;
   let ex = exit;
@@ -775,6 +875,8 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     medley: recipe?.mode === 'medley',
     journey: recipe?.journey,
     cadence: recipe?.cadence ?? DEFAULT_CADENCE,
+    tricks: recipe?.tricks === 'lots' ? 2 : recipe?.tricks === 'some' ? 1 : 0,
+    rolls: recipe?.tricks === 'lots' ? 4 : recipe?.tricks === 'some' ? 2 : 0,
   };
   const order =
     opts.kind === 'evolution' || opts.keepOrder
@@ -814,6 +916,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
       entryKind,
       budgetSeconds(n, p, scale),
       style.medley,
+      tout?.kind === 'dropswap' ? p.dropAt : null,
     );
     const rIn = tin && tin.barsB > 0 ? tin.rateB : p.base;
     const rOut = tout && tout.barsA > 0 ? tout.rateA : p.base;
@@ -827,7 +930,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     const t = transitions[i - 1]!;
     const exitStart = barStart(A.p, A.w.out - A.w.exit);
     const end = barStart(A.p, A.w.out);
-    if (t.kind === 'echo') B.anchor = timeAt(A, end);
+    if (t.kind === 'echo' || t.kind === 'dropswap') B.anchor = timeAt(A, end);
     else if (t.kind === 'fade')
       B.anchor = timeAt(A, end) - Math.min(fadeSec, timeAt(A, end) - timeAt(A, exitStart));
     else B.anchor = timeAt(A, exitStart);
@@ -859,13 +962,22 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
     if (tin?.kind === 'acapella') mixFrom = sEntryEnd; // its vocals play first
     if (tout?.kind === 'mashup') mixTo = sExit; // its vocals carry on alone
     if (tout?.kind === 'acapella') mixTo = sExit; // its instrumental carries on
+    if (tout?.kind === 'loopout') mixTo = sExit; // its last bar loops from here
+    // A stutter roll takes over the last bar.
+    const sRoll = tout?.roll ? barStart(p, Math.max(w.in + 1, w.out - 1)) : null;
+    if (sRoll !== null) mixTo = sRoll;
     const main = emptyClip(
       pl,
       'mix',
       mixFrom,
       Math.min(
         p.song.rhythm.duration,
-        mixTo + (tout?.kind === 'mashup' || tout?.kind === 'acapella' ? beat / 4 : 0),
+        mixTo +
+          (tout?.kind === 'mashup' || tout?.kind === 'acapella'
+            ? beat / 4
+            : tout?.kind === 'loopout' || sRoll !== null
+              ? 0.01
+              : 0),
       ),
     );
     const tMainStart = timeAt(pl, mixFrom);
@@ -891,7 +1003,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
         [r3(mid - 0.02), BASS_CUT],
         [r3(mid), 0],
       ];
-    } else if (tin.kind === 'filter') {
+    } else if (tin.kind === 'filter' || tin.kind === 'loopout') {
       main.vol = [
         [r3(tIn), 0],
         [r3(tIn + (tEntryEnd - tIn) * 0.25), 1],
@@ -904,7 +1016,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
         [r3(tEntryEnd - 0.02), BASS_CUT],
         [r3(tEntryEnd), 0],
       ];
-    } else if (tin.kind === 'echo') {
+    } else if (tin.kind === 'echo' || tin.kind === 'dropswap') {
       main.vol = [[r3(tIn), 1]];
       // Medleys slam each hook in.
       if (style.medley && !tin.riser)
@@ -958,7 +1070,65 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
 
     // ----- Exit -----
     const vol = main.vol;
-    if (!tout && style.journey === 'sleep') {
+    const echoDelay = r3(clamp(0.75 * beat, 0.12, 0.9));
+    if (tout && sRoll !== null) {
+      // Stutter roll: the last bar's downbeat repeats faster and faster as the filter rises,
+      // then the next song drops on the downbeat.
+      const tRoll = timeAt(pl, sRoll);
+      vol.push([r3(tRoll - 0.004), 1], [r3(tRoll), 0]);
+      const span = tOut - tRoll;
+      const slots =
+        (style.tricks ?? 0) > 1
+          ? [0.25, 0.125, 0.125, ...Array<number>(8).fill(0.0625)]
+          : [0.25, 0.25, 0.125, 0.125, 0.125, 0.125];
+      let at = tRoll;
+      slots.forEach((f, k) => {
+        const len = f * span;
+        const c = emptyClip(pl, 'mix', sRoll, sRoll + len);
+        c.rate = [[r3(sRoll), 1]];
+        c.at = r3(at);
+        c.vol = [
+          [r3(at), 0],
+          [r3(at + 0.003), 1],
+          [r3(at + len - 0.004), 1],
+          [r3(at + len), 0],
+        ];
+        c.hp = [
+          [r3(tRoll), OPEN_HP],
+          [r3(tOut), 1500],
+        ];
+        if (k === slots.length - 1) {
+          c.echo = [[r3(at), 0.6]];
+          c.echoDelay = echoDelay;
+        }
+        clips.push(c);
+        at += len;
+      });
+    } else if (tout?.kind === 'loopout') {
+      // Its last bar before the overlap loops, thinning out under the next song.
+      vol.push([r3(tExit - 0.004), 1], [r3(tExit), 0]);
+      const bar0 = barStart(p, Math.max(w.in, w.out - w.exit - 1));
+      const len = (sExit - bar0) / tout.rateA;
+      for (let k = 0; k < w.exit; k++) {
+        const at = tExit + k * len;
+        const v0 = 1 - 0.6 * (k / w.exit);
+        const v1 = 1 - 0.6 * ((k + 1) / w.exit);
+        const c = emptyClip(pl, 'mix', bar0, Math.min(p.song.rhythm.duration, sExit + 0.01));
+        c.rate = [[r3(bar0), Math.round(tout.rateA * 10000) / 10000]];
+        c.at = r3(at);
+        c.vol = [
+          [r3(at), 0],
+          [r3(at + 0.004), v0],
+          [r3(at + len - 0.004), k === w.exit - 1 ? 0 : v1],
+          [r3(at + len), 0],
+        ];
+        c.hp = [
+          [r3(tExit), OPEN_HP],
+          [r3(tOut), 2500],
+        ];
+        clips.push(c);
+      }
+    } else if (!tout && style.journey === 'sleep') {
       // Drifting off: the last song slowly darkens and fades over its last 45 s or so.
       const fadeFrom = Math.max(tMainStart + 1, tOut - 45);
       vol.push([r3(fadeFrom), 1], [r3(tOut), 0]);

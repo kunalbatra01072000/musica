@@ -42,6 +42,8 @@ const HOW: Record<TransitionKind | 'start' | 'cut', { label: string; icon: IconN
   mashup: { label: 'Mashup: vocals over its beat', icon: 'layers-outline' },
   acapella: { label: 'Its vocals over the last beat', icon: 'mic-outline' },
   fade: { label: 'Crossfade', icon: 'swap-horizontal-outline' },
+  dropswap: { label: 'Drop swap: a stutter roll into its drop', icon: 'flash-outline' },
+  loopout: { label: 'Loop out: the last bar loops away', icon: 'repeat-outline' },
 };
 
 export default function RemixScreen() {

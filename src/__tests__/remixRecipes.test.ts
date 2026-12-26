@@ -265,6 +265,73 @@ describe('journeys', () => {
   });
 });
 
+describe('DJ tricks', () => {
+  const kindsFor = (pair: RemixSong[], tricks?: 'some' | 'lots') => {
+    const out: ReturnType<typeof planRemix>[] = [];
+    for (let seed = 1; seed <= 30; seed++)
+      out.push(
+        planRemix(pair, {
+          seed,
+          keepOrder: true,
+          kind: 'mix',
+          recipe: tricks ? { tricks } : undefined,
+        }),
+      );
+    return out;
+  };
+
+  it('swaps drops: the first song’s build rolls into the next song’s hook', () => {
+    const pair = [song(1, 124, 0), song(2, 100, 6)];
+    const plan = kindsFor(pair, 'lots').find((p) => p.chapters[1]!.transition === 'dropswap')!;
+    expect(plan).toBeDefined();
+    const a = pair[0]!.rhythm;
+    const b = pair[1]!.rhythm;
+    const aMain = plan.clips.find((c) => c.song === 0 && c.to - c.from > 10)!;
+    // A plays up to the bar before its second chorus (bar 40), whose drop never comes.
+    expect(aMain.to).toBeCloseTo(a.bars[39]! + 0.01, 2);
+    const roll = plan.clips.filter((c) => c.song === 0 && Math.abs(c.from - a.bars[39]!) < 0.002);
+    expect(roll.length).toBe(11);
+    for (let i = 1; i < roll.length; i++)
+      expect(roll[i]!.at).toBeCloseTo(roll[i - 1]!.at + (roll[i - 1]!.to - roll[i - 1]!.from), 2);
+    // B lands on its hook, on the beat after the roll, with a riser into it and an impact.
+    const bMain = plan.clips.find((c) => c.song === 1)!;
+    expect(bMain.from).toBeCloseTo(b.bars[16]!, 2);
+    const last = roll[roll.length - 1]!;
+    expect(bMain.at).toBeCloseTo(last.at + (last.to - last.from), 1);
+    expect(plan.fx.some((f) => f.type === 'riser')).toBe(true);
+    expect(plan.fx.some((f) => f.type === 'impact' && Math.abs(f.at - bMain.at) < 0.05)).toBe(true);
+  });
+
+  it('loops the last bar out under the next song, on its beat', () => {
+    const pair = [song(1, 124, 0), song(2, 122, 2)]; // two Camelot hours apart
+    const plan = kindsFor(pair, 'some').find((p) => p.chapters[1]!.transition === 'loopout')!;
+    expect(plan).toBeDefined();
+    const loops = plan.clips.filter((c) => c.song === 0).slice(1);
+    expect(loops.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(loops.map((c) => c.from)).size).toBe(1);
+    for (const c of loops) expect(Math.abs(c.rate[0]![1] - 1)).toBeLessThanOrEqual(MAX_STRETCH);
+  });
+
+  it('adds stutter rolls to hard cuts, only when asked, and never in a wind-down', () => {
+    const pair = [song(1, 100, 0), song(2, 140, 0)];
+    const rolls = (plans: ReturnType<typeof planRemix>[]) =>
+      plans.filter((p) => p.clips.length > 4 && p.chapters[1]!.transition === 'echo').length;
+    expect(rolls(kindsFor(pair, 'some'))).toBeGreaterThan(0);
+    expect(rolls(kindsFor(pair))).toBe(0);
+    const tricky = new Set<string>();
+    for (const p of kindsFor([song(1, 124, 0), song(2, 122, 2)]))
+      tricky.add(p.chapters[1]!.transition);
+    expect(tricky.has('dropswap') || tricky.has('loopout')).toBe(false);
+    const sleep = planRemix([song(1, 124, 0), song(2, 100, 6)], {
+      seed: 1,
+      keepOrder: true,
+      kind: 'mix',
+      recipe: { journey: 'sleep', tricks: 'lots' },
+    });
+    expect(sleep.clips.length).toBe(2);
+  });
+});
+
 describe('medleys', () => {
   const songs = [song(1, 124, 0), song(2, 122, 7), song(3, 126, 2), song(4, 120, 9)];
 
