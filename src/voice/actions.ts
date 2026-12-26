@@ -17,6 +17,7 @@ import {
   setShuffle,
   skipBy,
 } from '../player/engine';
+import { cancelSleep, type SleepMode, startSleep } from '../player/sleep';
 import { currentTrack, usePlayer } from '../player/store';
 import { shufflePlay, startRadio } from '../radio/start';
 import { bumpLibrary } from '../store/library';
@@ -250,6 +251,28 @@ export async function runCommand(cmd: VoiceCommand, after: (o: Outcome) => void)
         subtitle: now.title,
         icon: cmd.on ? 'heart' : 'heart-dislike',
         artwork: now.artwork,
+      });
+    }
+    case 'sleep': {
+      if (cmd.off) {
+        cancelSleep();
+        return done({ title: 'Sleep timer off', icon: 'moon-outline' });
+      }
+      if (!now) return needsQueue();
+      const mode: SleepMode = cmd.songs
+        ? { kind: 'songs', songs: cmd.songs }
+        : { kind: 'minutes', minutes: cmd.minutes ?? 30 };
+      startSleep(mode);
+      return done({
+        title:
+          mode.kind === 'songs'
+            ? mode.songs === 1
+              ? 'Music stops after this song'
+              : `Music stops after ${mode.songs} songs`
+            : `Sleep timer · ${mode.minutes} min`,
+        subtitle: 'The music fades out, then stops',
+        icon: 'moon',
+        undo: cancelSleep,
       });
     }
     case 'rate': {

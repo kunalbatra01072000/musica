@@ -46,6 +46,7 @@ import { ChaptersPanel, SkipButton, SpeedButton, useCurrentChapter } from './Lon
 import { QueuePanel } from './QueuePanel';
 import { Scrubber } from './Scrubber';
 import { TagPills } from './TagPills';
+import { SleepButton } from './SleepTimer';
 import { useCurrentTrack, usePlayer, usePlayerOpen } from '../store';
 
 type Panel = 'art' | 'lyrics' | 'queue' | 'chapters';
@@ -475,6 +476,7 @@ export function PlayerOverlay({ bottomOffset }: { bottomOffset: number }) {
               />
             )}
             <AirPlayButton color="#fff" activeColor={palette?.accent ?? '#fff'} />
+            {!recording && <SleepButton activeColor={palette?.accent ?? '#fff'} />}
             <IconButton
               name={shown === 'queue' ? 'list-circle' : 'list'}
               label="Queue"

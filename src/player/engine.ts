@@ -329,6 +329,16 @@ let fade: { tail: AudioPlayer; timer?: ReturnType<typeof setInterval>; startedAt
 let prep: { trackId: number; tail: AudioPlayer } | null = null;
 /** Playback level: 1, or lower while the voice assistant listens. */
 let duck = 1;
+/** The sleep timer's fade-out (1 until it starts fading). */
+let sleepGain = 1;
+/** Volume levelling for the playing song (1 when off). */
+let trackGain = 1;
+/** What the player's volume should be when no crossfade is running. */
+const level = () => duck * sleepGain * trackGain;
+
+function applyLevel() {
+  if (playlist && !fade) playlist.volume = level();
+}
 
 function releaseTail(tail: AudioPlayer) {
   try {
@@ -347,7 +357,7 @@ function cancelFade() {
     releaseTail(fade.tail);
     fade = null;
   }
-  if (playlist && playlist.volume !== duck) playlist.volume = duck;
+  if (playlist && playlist.volume !== level()) playlist.volume = level();
 }
 
 function checkCrossfade(s: AudioPlaylistStatus, state: PlayerState) {
@@ -374,7 +384,7 @@ function checkCrossfade(s: AudioPlaylistStatus, state: PlayerState) {
       // Audio only: AirPlay must use buffered audio, not AirPlay Video (see expo-audio patch).
       allowsExternalPlayback: false,
     });
-    tail.volume = duck;
+    tail.volume = level();
     void tail.seekTo(Math.max(0, s.duration - secs)).catch(() => undefined);
     prep = { trackId: cur.id, tail };
   }
@@ -404,13 +414,13 @@ async function startFade(remaining: number) {
   current.timer = setInterval(() => {
     const k = (Date.now() - start) / ms;
     const [out, inc] = fadeGains(k);
-    tail.volume = out * duck;
-    if (playlist) playlist.volume = inc * duck;
+    tail.volume = out * level();
+    if (playlist) playlist.volume = inc * level();
     if (k >= 1 && fade === current) {
       clearInterval(current.timer);
       releaseTail(tail);
       fade = null;
-      if (playlist) playlist.volume = duck;
+      if (playlist) playlist.volume = level();
     }
   }, 50);
 }
@@ -608,9 +618,15 @@ export async function restoreAudioMode(): Promise<void> {
 }
 
 /** Lowers the music (e.g. to 0.2) while the voice assistant listens; 1 puts it back. */
-export function duckPlayback(level: number): void {
-  duck = level;
-  if (playlist && !fade) playlist.volume = level;
+export function duckPlayback(to: number): void {
+  duck = to;
+  applyLevel();
+}
+
+/** The sleep timer's fade: 1 is full volume, 0 silent. */
+export function setSleepGain(gain: number): void {
+  sleepGain = Math.max(0, Math.min(1, gain));
+  applyLevel();
 }
 
 /** Starts or continues playback (no-op when already playing). */

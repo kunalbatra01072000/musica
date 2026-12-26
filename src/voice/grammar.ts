@@ -39,6 +39,7 @@ export type VoiceCommand =
   | { intent: 'repeat'; mode: RepeatMode }
   | { intent: 'love'; on: boolean }
   | { intent: 'rate'; stars: number }
+  | { intent: 'sleep'; minutes?: number; songs?: number; off?: boolean }
   | { intent: 'nowPlaying' }
   | { intent: 'help' }
   | { intent: 'createPlaylist'; name: string; add?: Subject }
@@ -398,6 +399,44 @@ function rateRule(s: string): VoiceCommand | null {
     const m = r.exec(s);
     if (m?.[1]) return { intent: 'rate', stars: Number(m[1]) || STARS[m[1]]! };
   }
+  return null;
+}
+
+const SLEEP_OFF = re(
+  '(?:cancel|stop|turn off|switch off|remove|clear) (?:the )?sleep(?: timer)?|sleep timer (?:off|band karo|hatao)|no sleep timer',
+);
+const SLEEP_AFTER_THIS = re(
+  '(?:stop|pause|sleep|turn off)(?: the music| music| playing)? (?:after|at the end of) (?:this|the current) (?:song|one|track)|(?:is|iss) gaane ke baad (?:band|ruk) (?:karo|kar do|jao|jaana)',
+);
+const AMOUNT = '((?:\\d+|[a-z]+)(?: [a-z]+)?)';
+const SLEEP_MIN = [
+  re(
+    `(?:set (?:a |the )?)?sleep timer(?: for)? ${AMOUNT} (?:minutes?|mins?)|sleep in ${AMOUNT} (?:minutes?|mins?)|(?:stop|pause|turn off)(?: the music| music| playing)? in ${AMOUNT} (?:minutes?|mins?)`,
+  ),
+  re(`${AMOUNT} (?:minute|min) (?:ka|ke) sleep timer(?: lagao| laga do| set karo)?`),
+];
+const SLEEP_HOUR = re(
+  '(?:set (?:a |the )?)?sleep timer(?: for)? (?:an|one|1|ek) (?:hour|ghante)|(?:stop|pause) (?:the music |music )?in an hour|sleep in an hour',
+);
+const SLEEP_SONGS = re(
+  `(?:stop|pause|sleep)(?: the music| music| playing)? after ${AMOUNT} (?:more )?(?:songs|tracks)|${AMOUNT} (?:gaano|gaane) ke baad band karo`,
+);
+
+/** Sleep timer: "sleep in 20 minutes", "stop after this song", "cancel the sleep timer". */
+function sleepRule(s: string): VoiceCommand | null {
+  if (SLEEP_OFF.test(s)) return { intent: 'sleep', off: true };
+  if (SLEEP_AFTER_THIS.test(s)) return { intent: 'sleep', songs: 1 };
+  if (SLEEP_HOUR.test(s)) return { intent: 'sleep', minutes: 60 };
+  for (const r of SLEEP_MIN) {
+    const m = r.exec(s);
+    const words = m?.slice(1).find(Boolean);
+    const n = words ? parseAmount(words) : null;
+    if (n && n >= 1 && n <= 600) return { intent: 'sleep', minutes: Math.round(n) };
+  }
+  const m = SLEEP_SONGS.exec(s);
+  const words = m?.slice(1).find(Boolean);
+  const n = words ? parseAmount(words) : null;
+  if (n && n >= 1 && n <= 50) return { intent: 'sleep', songs: Math.round(n) };
   return null;
 }
 
@@ -893,6 +932,11 @@ export function parseCommand(text: string, awaiting: Awaiting = null): VoiceComm
     if (i !== null) return { intent: 'pick', index: i };
   }
   if (HELP.test(s)) return { intent: 'help' };
+  // Before transport: "stop after this song" isn't "stop".
+  const sleep = sleepRule(s);
+  if (sleep) return sleep;
+  const rate = rateRule(s);
+  if (rate) return rate;
   if (NOW_PLAYING.test(s)) return { intent: 'nowPlaying' };
   if (PAUSE.test(s)) return { intent: 'pause' };
   if (RESTART.test(s)) return { intent: 'restart' };
@@ -909,8 +953,6 @@ export function parseCommand(text: string, awaiting: Awaiting = null): VoiceComm
   if (REPEAT_ONE.test(s)) return { intent: 'repeat', mode: 'one' };
   if (LOVE_OFF.test(s)) return { intent: 'love', on: false };
   if (LOVE_ON.test(s)) return { intent: 'love', on: true };
-  const rate = rateRule(s);
-  if (rate) return rate;
   if (SHOW_LYRICS.test(s)) return { intent: 'lyrics', get: false };
   if (GET_LYRICS.test(s)) return { intent: 'lyrics', get: true };
   if (YES.test(s)) return { intent: 'yes' };
