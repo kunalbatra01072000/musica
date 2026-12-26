@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -20,14 +21,18 @@ import { getTrack, type TrackRow } from '@/db/repos/library';
 import { getLyrics } from '@/db/repos/lyrics';
 import { useQuery, WITH_LYRICS } from '@/hooks/useQuery';
 import { generateLyricsFlow } from '@/lyrics/generateFlow';
-import { getRecording, type StudioAsset, type StudioMixSettings } from '@/db/repos/studio';
+import {
+  bestScore,
+  getRecording,
+  type StudioAsset,
+  type StudioMixSettings,
+} from '@/db/repos/studio';
 import { backdrop, type Palette } from '@/lib/color';
 import { absUri, deleteQuietly } from '@/lib/paths';
-import { parseLyrics } from '@/lyrics/lrc';
 import { MusicaStudio, type StudioRoute } from '@/native/studio';
 import { pause as pausePlayer, restoreAudioMode } from '@/player/engine';
 import { useLive } from '@/studio/live';
-import { karaokeLines, type KaraokeLine } from '@/studio/melody';
+import { type KaraokeLine } from '@/studio/melody';
 import { loadSingPrefs, saveSingPrefs, type SingPrefs, studioModelInstalled } from '@/studio/model';
 import { preparedAsset, setSinging, usePrepare, usePrepareEta } from '@/studio/prepare';
 import { cancelQueued, queuePrepare } from '@/studio/queue';
@@ -39,9 +44,11 @@ import {
   saveTake,
 } from '@/studio/recordings';
 import { takeSpan } from '@/studio/layers';
+import { linesFor } from '@/studio/lines';
 import {
   crossedEnd,
   loopSpan,
+  mergeRanges,
   newPractice,
   nextPass,
   PASSES_PER_LOOP,
@@ -49,7 +56,9 @@ import {
   practiceGuide,
   rangeLabel,
 } from '@/studio/practice';
+import { takeReport, type TakeReport } from '@/studio/report';
 import { ScoreKeeper, stars } from '@/studio/scoring';
+import { TakeReportView } from '@/studio/ui/TakeReport';
 import {
   defaultSection,
   endAtLine,
@@ -86,6 +95,7 @@ interface Pending {
   /** Null when singing over a recording (no scoring there). */
   score: number | null;
   lineScores: (number | null)[];
+  report: TakeReport | null;
 }
 
 const STAGE_LABEL = {
@@ -95,7 +105,12 @@ const STAGE_LABEL = {
 } as const;
 
 export default function Sing() {
-  const { id, over } = useLocalSearchParams<{ id: string; over?: string }>();
+  const { id, over, practice: practiceParam } = useLocalSearchParams<{
+    id: string;
+    over?: string;
+    /** "Practice these" from a recording: line indexes to loop, e.g. "3,4,9". */
+    practice?: string;
+  }>();
   const trackId = Number(id);
   // Singing over this recording (vocal layering).
   const overId = over ? Number(over) : null;
@@ -129,6 +144,8 @@ export default function Sing() {
   const [recording, setRecording] = useState<string | null>(null);
   const [countIn, setCountIn] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
+  // Personal best for this song before this visit's takes (null: none yet).
+  const [best, setBest] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [mixOpen, setMixOpen] = useState(false);
   const [linesOpen, setLinesOpen] = useState(false);
@@ -220,14 +237,22 @@ export default function Sing() {
       // Singing over a recording isn't scored (harmonies and ad-libs aren't the melody).
       scorer.current = limit ? null : new ScoreKeeper(a.melody, kl);
       if (limit) studio.seek(limit.start);
+      const p0 = limit ? null : practiceFromRef.current(kl, r.duration);
+      const loop0 = p0 && loopSpan(p0, kl, r.duration);
+      if (p0 && loop0) {
+        practiceRef.current = p0;
+        setPracticeState(p0);
+        studio.seek(loop0.start);
+      }
       useLive.setState({
-        position: limit?.start ?? 0,
+        position: loop0?.start ?? limit?.start ?? 0,
         playing: false,
         pitch: 0,
         level: 0,
         onPitch: null,
         score: null,
       });
+      setBest(limit ? null : await bestScore(await openDb(), t.id));
       setPhase('ready');
     },
     [setSection],
@@ -331,6 +356,22 @@ export default function Sing() {
       alive = false;
     };
   }, [lyricsStamp, phase, asset, duration, lines.length, trackId, setSection]);
+
+  // Opened with "Practice these" from a recording: loop its weakest lines (press Practice to go).
+  const practiceFrom = (kl: KaraokeLine[], dur: number): Practice | null => {
+    const picked = (practiceParam ?? '')
+      .split(',')
+      .filter(Boolean)
+      .map(Number)
+      .filter((i) => Number.isInteger(i) && i >= 0 && i < kl.length);
+    if (!picked.length) return null;
+    const p = newPractice(mergeRanges(picked), false, true);
+    return loopSpan(p, kl, dur) ? p : null;
+  };
+  const practiceFromRef = useRef(practiceFrom);
+  useEffect(() => {
+    practiceFromRef.current = practiceFrom;
+  });
 
   // Engine events.
   useEffect(() => {
@@ -705,6 +746,9 @@ export default function Sing() {
         onSpeaker: wasOnSpeaker,
         score: scorer.current ? scorer.current.score : null,
         lineScores: scorer.current?.lineScores() ?? [],
+        report: scorer.current
+          ? takeReport(scorer.current.lineScores(), scorer.current.stats())
+          : null,
       });
     } catch (e) {
       deleteQuietly(path);
@@ -823,7 +867,8 @@ export default function Sing() {
     router.back();
   };
 
-  const keep = async () => {
+  /** Saves the take; then opens it, or with `practiceLines` stays here and loops those lines. */
+  const keep = async (practiceLines?: number[]) => {
     if (!pending || !track || !asset || !mix) return;
     setSaving(true);
     try {
@@ -844,6 +889,15 @@ export default function Sing() {
       layerRef.current = null;
       if (prefs) void saveSingPrefs(prefs);
       setPending(null);
+      if (pending.score !== null) setBest((b) => Math.max(b ?? 0, pending.score ?? 0));
+      if (practiceLines?.length && !layer) {
+        toast('Saved to My recordings', 'checkmark-circle', {
+          label: 'Open',
+          onPress: () => router.replace(`/recording/${recId}`),
+        });
+        startPractice(newPractice(mergeRanges(practiceLines), false, true));
+        return;
+      }
       toast('Saved to My recordings', 'checkmark-circle');
       router.replace(`/recording/${recId}`);
     } catch (e) {
@@ -1280,7 +1334,10 @@ export default function Sing() {
         onRequestClose={() => discard(false)}
       >
         <View style={styles.summaryWrap}>
-          <View style={[styles.summary, { backgroundColor: colors.elevated }]}>
+          <ScrollView
+            style={{ flexGrow: 0, borderRadius: radius.xl, backgroundColor: colors.elevated }}
+            contentContainerStyle={styles.summary}
+          >
             {pending?.score == null ? (
               <>
                 <Ionicons name="layers" size={44} color={colors.accent} />
@@ -1313,6 +1370,16 @@ export default function Sing() {
                   {pending.score >= 75 ? 'Brilliant! ' : pending.score >= 45 ? 'Nice one. ' : ''}
                   Keep it to listen any time, re-mix it or share it.
                 </Txt>
+                {pending.report && (
+                  <TakeReportView
+                    report={pending.report}
+                    lines={lines}
+                    score={pending.score}
+                    previousBest={best}
+                    onPractice={saving ? undefined : (ls) => void keep(ls)}
+                    practiceTitle="Save & practice these"
+                  />
+                )}
               </>
             )}
             <Button
@@ -1331,7 +1398,7 @@ export default function Sing() {
               style={{ alignSelf: 'stretch' }}
             />
             <Button title="Discard" kind="ghost" disabled={saving} onPress={() => discard(false)} />
-          </View>
+          </ScrollView>
         </View>
       </Modal>
       {/* A full-screen modal on iOS: menus and toasts must be presented from here to be seen. */}
@@ -1486,7 +1553,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: space.xl,
   },
-  summary: { borderRadius: radius.xl, padding: space.xl, gap: space.md, alignItems: 'center' },
+  summary: { padding: space.xl, gap: space.md, alignItems: 'center' },
   loopBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1545,18 +1612,6 @@ function TransportButton({
       </Txt>
     </View>
   );
-}
-
-/** The karaoke lines of a song: its lyrics (synced, or plain) timed with the sung words. */
-async function linesFor(trackId: number, a: StudioAsset, duration: number): Promise<KaraokeLine[]> {
-  const lyr = await getLyrics(await openDb(), trackId);
-  const parsed = lyr ? parseLyrics(lyr.content) : null;
-  const lyricLines = parsed?.synced
-    ? parsed.lines
-    : parsed?.text
-      ? parsed.text.split('\n').map((text) => ({ time: 0, text }))
-      : null;
-  return karaokeLines(lyricLines, a.words, duration);
 }
 
 /** Playing out of the phone's own speaker, which the mic hears (Bluetooth and wired don't leak). */

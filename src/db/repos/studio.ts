@@ -310,6 +310,18 @@ export async function updateRecording(
   await db.run(`UPDATE recordings SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
 }
 
+/**
+ * Your personal best for a song: the highest score among its scored recordings (layers aren't
+ * scored), leaving out `exceptId` (e.g. the recording being looked at). Null if none.
+ */
+export async function bestScore(db: Db, trackId: number, exceptId?: number): Promise<number | null> {
+  const r = await db.get<{ best: number | null }>(
+    'SELECT MAX(score) AS best FROM recordings WHERE track_id = ? AND score IS NOT NULL AND id != ?',
+    [trackId, exceptId ?? -1],
+  );
+  return r?.best ?? null;
+}
+
 export async function deleteRecording(db: Db, id: number): Promise<void> {
   await db.run('DELETE FROM recordings WHERE id = ?', [id]);
 }

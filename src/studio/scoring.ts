@@ -1,5 +1,6 @@
 import type { MelodyNote } from '../db/repos/studio';
 import { hzToMidi, type KaraokeLine, lineAt } from './melody';
+import type { SungStats } from './report';
 
 /** Distance in semitones ignoring octaves (-6..6]: singing an octave lower is still on pitch. */
 export function pitchDistance(midi: number, target: number): number {
@@ -41,16 +42,22 @@ export class ScoreKeeper {
   private hit = 0;
   private total = 0;
   private perLine: { hit: number; total: number }[];
+  private onPitchFrames = 0;
+  private pitches: number[] = [];
+  /** Per line: when you started singing it, relative to its start (s); NaN until you do. */
+  private entries: number[];
 
   constructor(
     private readonly melody: MelodyNote[],
     private readonly lines: KaraokeLine[],
   ) {
     this.perLine = lines.map(() => ({ hit: 0, total: 0 }));
+    this.entries = lines.map(() => NaN);
   }
 
   /** Returns true/false for on/off pitch, or null when there's no note to sing at `t`. */
   add(t: number, hz: number, key: number): boolean | null {
+    if (hz > 0) this.noteEntry(t);
     if (!noteAt(this.melody, t)) return null;
     let credit = 0;
     if (hz > 0) {
@@ -63,6 +70,8 @@ export class ScoreKeeper {
     }
     this.total++;
     this.hit += credit;
+    if (credit >= 0.75) this.onPitchFrames++;
+    if (hz > 0) this.pitches.push(hzToMidi(hz));
     const li = lineAt(this.lines, t);
     const line = li >= 0 ? this.perLine[li] : undefined;
     if (line && t <= this.lines[li]!.end + 0.5) {
@@ -91,10 +100,37 @@ export class ScoreKeeper {
     return this.perLine.map((l) => (l.total >= 5 ? ScoreKeeper.grade(l.hit, l.total) : null));
   }
 
+  /** The first time you're heard within a second of a line's start is when you came in on it. */
+  private noteEntry(t: number): void {
+    for (let j = 0; j < this.lines.length; j++) {
+      const l = this.lines[j]!;
+      if (t < l.start - 1) break;
+      if (t > l.start + 1 || !Number.isNaN(this.entries[j]!)) continue;
+      // Still finishing the line before: not an early start of this one.
+      const prev = this.lines[j - 1];
+      if (t < l.start && prev && t < prev.end + 0.2) continue;
+      this.entries[j] = t - l.start;
+    }
+  }
+
+  /** On-pitch share, the notes you sang and when you came in on lines (for the take report). */
+  stats(): SungStats {
+    return {
+      frames: this.total,
+      onPitchFrames: this.onPitchFrames,
+      pitches: [...this.pitches],
+      // Entries within a second either way: later ones are a line you came in on mid-way.
+      entries: this.entries.filter((e) => !Number.isNaN(e)),
+    };
+  }
+
   reset(): void {
     this.hit = 0;
     this.total = 0;
+    this.onPitchFrames = 0;
+    this.pitches = [];
     this.perLine = this.lines.map(() => ({ hit: 0, total: 0 }));
+    this.entries = this.lines.map(() => NaN);
   }
 }
 

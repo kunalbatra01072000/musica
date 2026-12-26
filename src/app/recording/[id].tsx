@@ -6,7 +6,12 @@ import { userMessage } from '@/lib/errors';
 
 import { openDb } from '@/db/client';
 import { getTrack } from '@/db/repos/library';
-import { getRecording, type StudioMixSettings } from '@/db/repos/studio';
+import {
+  bestScore,
+  getRecording,
+  getStudioAsset,
+  type StudioMixSettings,
+} from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
@@ -22,6 +27,10 @@ import {
 } from '@/studio/recordings';
 import { sing, singOver } from '@/studio/sing';
 import { stars } from '@/studio/scoring';
+import { linesFor } from '@/studio/lines';
+import { preparedAsset } from '@/studio/prepare';
+import { savedLineScores, takeReport } from '@/studio/report';
+import { TakeReportView } from '@/studio/ui/TakeReport';
 import { MixSheet } from '@/studio/ui/MixSheet';
 import { toast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -50,6 +59,20 @@ export default function RecordingScreen() {
   const { colors } = useTheme();
   const pad = useBottomPad();
   const { data: r, loading } = useQuery((db) => getRecording(db, recId), [recId]);
+  // How the take went (per line) and the song's best, for scored takes.
+  const { data: review } = useQuery(
+    async (db) => {
+      const rec = await getRecording(db, recId);
+      if (!rec || rec.score === null || rec.trackId === null || !rec.lineScores?.length) return null;
+      const [t, asset] = await Promise.all([getTrack(db, rec.trackId), getStudioAsset(db, rec.trackId)]);
+      return {
+        lines: t ? await linesFor(rec.trackId, { words: asset?.words ?? null }, t.duration) : [],
+        best: await bestScore(db, rec.trackId, rec.id),
+        prepared: !!asset,
+      };
+    },
+    [recId],
+  );
   const current = useCurrentTrack();
   const playing = usePlayer((s) => s.playing);
   const [title, setTitle] = useState('');
@@ -167,6 +190,35 @@ export default function RecordingScreen() {
                 Score {r.score}
               </Txt>
             </View>
+          )}
+          {r.score !== null && review && (
+            <>
+              <Txt variant="subhead" tone={review.best === null || r.score >= review.best ? 'accent' : 'secondary'}>
+                {review.best === null || r.score >= review.best
+                  ? 'Your best take of this song'
+                  : `Your best for this song: ${review.best}`}
+              </Txt>
+              <TakeReportView
+                report={takeReport(savedLineScores(r.lineScores))}
+                lines={review.lines}
+                score={null}
+                previousBest={undefined}
+                onPractice={
+                  review.prepared && r.trackId !== null
+                    ? async (ls) => {
+                        if (!(await preparedAsset(r.trackId!))) {
+                          toast('Prepare the song for karaoke again first (Sing on the song)', 'mic');
+                          return;
+                        }
+                        router.push({
+                          pathname: '/sing/[id]',
+                          params: { id: String(r.trackId), practice: ls.join(',') },
+                        });
+                      }
+                    : undefined
+                }
+              />
+            </>
           )}
         </View>
 
