@@ -32,7 +32,15 @@ jest.mock('../db/client', () => ({
 }));
 
 // eslint-disable-next-line import/first
-import { clearQueue, onSourceError, pause, playCurrentFrom, playTracks } from '../player/engine';
+import {
+  addToQueue,
+  clearQueue,
+  clearUpcoming,
+  onSourceError,
+  pause,
+  playCurrentFrom,
+  playTracks,
+} from '../player/engine';
 // eslint-disable-next-line import/first
 import { usePlayer } from '../player/store';
 // eslint-disable-next-line import/first
@@ -117,5 +125,21 @@ describe('songs that can\'t be played', () => {
     expect(toast).toHaveBeenCalledTimes(1);
     expect(usePlayer.getState().index).toBe(2);
     expect(usePlayer.getState().playing).toBe(false);
+  });
+});
+
+describe('clearing up next', () => {
+  const songs = [1, 2, 3, 4].map((id) => ({ ...remix, id, title: `Song ${id}` }) as TrackRow);
+
+  it('keeps the playing song (and what played before), and Undo puts the rest back', async () => {
+    await playTracks(songs, 1);
+    const removed = clearUpcoming();
+    expect(removed.map((t) => t.id)).toEqual([3, 4]);
+    expect(usePlayer.getState().queue.map((t) => t.id)).toEqual([1, 2]);
+    expect(usePlayer.getState().index).toBe(1);
+    addToQueue(removed);
+    expect(usePlayer.getState().queue.map((t) => t.id)).toEqual([1, 2, 3, 4]);
+    expect(clearUpcoming().length).toBe(2);
+    expect(clearUpcoming()).toEqual([]);
   });
 });

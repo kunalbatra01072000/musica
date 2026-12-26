@@ -25,7 +25,7 @@ import { refreshAnalysisProgress, useAnalysis } from '@/ml/queue';
 import { lookUpAgain, refreshEnrich, setEnrich, useEnrich } from '@/online/enrich';
 import { setOnline, useOnline } from '@/online/settings';
 import { CROSSFADE_OPTIONS, fmtRate, SPEEDS } from '@/player/crossfade';
-import { loadPlayerPrefs, setCrossfade, setRate, setSmartShuffle } from '@/player/engine';
+import { loadPlayerPrefs, setAutoplay, setCrossfade, setRate, setSmartShuffle } from '@/player/engine';
 import { usePlayer } from '@/player/store';
 import { REMIX_LENGTHS, type RemixLength } from '@/remix/length';
 import { loadRemixLengths, setRemixLength, setWeeklyAuto, useRemixLengths } from '@/remix/settings';
@@ -127,8 +127,10 @@ function Row({
 }
 
 function PlaybackSection() {
+  const { colors } = useTheme();
   const crossfade = usePlayer((s) => s.crossfade);
   const rate = usePlayer((s) => s.rate);
+  const autoplay = usePlayer((s) => s.autoplay);
   useEffect(() => {
     void loadPlayerPrefs();
   }, []);
@@ -169,6 +171,25 @@ function PlaybackSection() {
               onPress: () => setRate(r),
             })),
           })
+        }
+      />
+      <Divider inset={56} />
+      <Row
+        icon="infinite"
+        color="#12A594"
+        title="Autoplay"
+        info="When the queue ends, musica keeps playing songs like the last ones (from your library)."
+        right={
+          <Switch
+            value={autoplay}
+            onValueChange={(v) => {
+              haptic.tap();
+              setAutoplay(v);
+            }}
+            trackColor={{ true: colors.accent }}
+            thumbColor="#FFFFFF"
+            accessibilityLabel="Autoplay"
+          />
         }
       />
     </Card>

@@ -1,9 +1,11 @@
 import { openDb } from '../db/client';
 import { loadCandidates } from '../db/repos/analysis';
 import { getTracksByIds, type TrackRow } from '../db/repos/library';
+import { remixTrackIds } from '../db/repos/remix';
 import { centroid } from '../ml/embedding';
 import { playTracks, addToQueue } from '../player/engine';
-import { usePlayer } from '../player/store';
+import { type PlayerState, usePlayer } from '../player/store';
+import { create } from 'zustand';
 import { toast } from '../store/toast';
 import { type Candidate, radioOrder, type Seed, smartShuffle } from './radio';
 
@@ -100,6 +102,65 @@ async function extend() {
     extending = false;
   }
 }
+
+// ---------- Autoplay ----------
+
+/** Songs autoplay added to the queue (the queue marks them). */
+export const useAutoplayed = create<{ ids: ReadonlySet<number> }>(() => ({ ids: new Set() }));
+const AUTOPLAY_BATCH = 20;
+let autoplaying = false;
+/** Queue length when autoplay last added songs, so it adds once per run-out. */
+let autoplayedAt = -1;
+
+/**
+ * Whether the queue is about to run out and autoplay should add songs: the last song is playing,
+ * nothing repeats, no radio is topping up, and it isn't an audiobook or a recording.
+ */
+export function shouldAutoplay(s: PlayerState, radioActive: boolean): boolean {
+  if (!s.autoplay || radioActive || s.repeat !== 'off' || !s.playing) return false;
+  if (!s.queue.length || s.index !== s.queue.length - 1) return false;
+  const cur = s.queue[s.index]!;
+  return cur.id > 0 && !cur.longForm;
+}
+
+async function autoplay() {
+  if (autoplaying) return;
+  autoplaying = true;
+  try {
+    const db = await openDb();
+    const { queue } = usePlayer.getState();
+    autoplayedAt = queue.length;
+    // Seeded by the last few songs that played.
+    const seedTracks = queue.filter((t) => t.id > 0 && !t.longForm).slice(-5);
+    const all = await loadCandidates(db);
+    const seed = seedFrom(
+      all,
+      seedTracks.map((t) => t.id),
+    );
+    seed.ids = new Set(queue.map((t) => t.id));
+    const remixes = await remixTrackIds(db);
+    const order = radioOrder(seed, all, { limit: AUTOPLAY_BATCH * 2, spaceArtists: true }).filter(
+      (id) => !remixes.has(id),
+    );
+    const tracks = (await getTracksByIds(db, order))
+      .filter((t) => !t.longForm)
+      .slice(0, AUTOPLAY_BATCH);
+    if (!tracks.length) return;
+    // Still at the end of the same queue (nothing was queued meanwhile)?
+    if (usePlayer.getState().queue.length !== autoplayedAt) return;
+    useAutoplayed.setState((a) => ({ ids: new Set([...a.ids, ...tracks.map((t) => t.id)]) }));
+    addToQueue(tracks);
+    autoplayedAt = usePlayer.getState().queue.length;
+  } finally {
+    autoplaying = false;
+  }
+}
+
+usePlayer.subscribe((s, prev) => {
+  if (s.context !== prev.context) useAutoplayed.setState({ ids: new Set() });
+  if (shouldAutoplay(s, !!active && s.context === active.context) && s.queue.length !== autoplayedAt)
+    void autoplay().catch(() => undefined);
+});
 
 usePlayer.subscribe((s) => {
   if (!active) return;

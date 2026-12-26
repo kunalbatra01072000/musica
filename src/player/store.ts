@@ -24,6 +24,8 @@ export interface PlayerState {
   crossfade: number;
   /** "Shuffle" buttons order songs so they flow (uses on-device analysis). */
   smartShuffle: boolean;
+  /** When the queue runs out, keep playing songs like the last ones. */
+  autoplay: boolean;
   /** Chapters of the current track (long-form only). */
   chapters: Chapter[];
 }
@@ -42,6 +44,7 @@ export const usePlayer = create<PlayerState>(() => ({
   rate: 1,
   crossfade: 0,
   smartShuffle: true,
+  autoplay: true,
   chapters: [],
 }));
 

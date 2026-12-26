@@ -157,7 +157,8 @@ function loadPrefs(): Promise<void> {
     const rate = await getSetting(db, 'player.rate', 1);
     const crossfade = await getSetting(db, 'player.crossfade', 0);
     const smartShuffle = await getSetting(db, 'player.smartShuffle', true);
-    set({ rate, crossfade, smartShuffle });
+    const autoplay = await getSetting(db, 'player.autoplay', true);
+    set({ rate, crossfade, smartShuffle, autoplay });
   })().catch(() => undefined);
   return prefsLoaded;
 }
@@ -716,6 +717,13 @@ export function setSmartShuffle(on: boolean): void {
     .catch(() => undefined);
 }
 
+export function setAutoplay(on: boolean): void {
+  set({ autoplay: on });
+  void openDb()
+    .then((db) => setSetting(db, 'player.autoplay', on))
+    .catch(() => undefined);
+}
+
 /** Loads saved playback preferences (crossfade, speed) for settings screens. */
 export const loadPlayerPrefs = loadPrefs;
 
@@ -832,6 +840,18 @@ export function moveInQueue(from: number, to: number): void {
   set({ queue: r.queue, index: r.index });
   if (from > index && to > index) replaceUpcoming();
   else void rebuildInPlace(r.index);
+}
+
+/** Removes everything after the playing song; returns what was removed (for Undo). */
+export function clearUpcoming(): TrackRow[] {
+  const { queue, index, original } = get();
+  const removed = queue.slice(index + 1);
+  if (!removed.length) return [];
+  const kept = queue.slice(0, index + 1);
+  const keptIds = new Set(kept.map((t) => t.id));
+  set({ queue: kept, original: original ? original.filter((t) => keptIds.has(t.id)) : null });
+  replaceUpcoming();
+  return removed;
 }
 
 export function clearQueue(): void {
