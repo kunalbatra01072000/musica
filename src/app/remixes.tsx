@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { customRemixTracks } from '@/db/repos/remix';
 import { useQuery, WITH_PLAYS } from '@/hooks/useQuery';
 import { remixAvailable } from '@/remix/job';
-import { fmtDuration, IconButton, Mosaic } from '@/ui/primitives';
+import { Artwork, fmtDuration, IconButton, Mosaic } from '@/ui/primitives';
 import { CollectionScreen } from '@/ui/Screen';
 
 /**
@@ -30,14 +30,18 @@ export default function Remixes() {
       tracks={tracks ?? []}
       loading={!tracks}
       cover={
-        <Mosaic
-          covers={covers}
-          size="100%"
-          seed="Remixes"
-          colors={['#7F5AF0', '#2CB67D']}
-          icon="color-wand"
-          rounded={20}
-        />
+        covers.length ? (
+          <Artwork uri={covers[0]} size="100%" seed="Remixes" rounded={20} />
+        ) : (
+          <Mosaic
+            covers={[]}
+            size="100%"
+            seed="Remixes"
+            colors={['#7F5AF0', '#2CB67D']}
+            icon="color-wand"
+            rounded={20}
+          />
+        )
       }
       empty={{
         icon: 'color-wand-outline',

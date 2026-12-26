@@ -18,7 +18,7 @@ import { layout, space } from '@/theme/tokens';
 import { DragToQueue, useDragLock } from '@/ui/albumDrag';
 import { ListRow } from '@/ui/items';
 import { confirmDeletePlaylist, newPlaylistFlow } from '@/ui/playlistActions';
-import { EmptyState, IconButton, Mosaic, plural, RowSkeletons } from '@/ui/primitives';
+import { Artwork, EmptyState, IconButton, Mosaic, plural, RowSkeletons } from '@/ui/primitives';
 import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 import { Tip } from '@/ui/TipCard';
@@ -65,14 +65,18 @@ function RemixesRow() {
           : 'Pick songs and musica mixes them into one'
       }
       left={
-        <Mosaic
-          covers={covers}
-          size={52}
-          seed="Remixes"
-          icon="color-wand"
-          colors={['#7F5AF0', '#2CB67D']}
-          rounded={10}
-        />
+        covers.length ? (
+          <Artwork uri={covers[0]} size={52} seed="Remixes" rounded={10} />
+        ) : (
+          <Mosaic
+            covers={[]}
+            size={52}
+            seed="Remixes"
+            icon="color-wand"
+            colors={['#7F5AF0', '#2CB67D']}
+            rounded={10}
+          />
+        )
       }
       onPress={() => router.push(data?.length ? '/remixes' : '/remix/new')}
     />
