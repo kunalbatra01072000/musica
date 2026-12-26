@@ -295,6 +295,15 @@ describe('punch-in', () => {
     expect(plan.duration).toBe(60);
   });
 
+  it('trims the margins to what a late-starting or short new take covers, not the line', () => {
+    // Started 0.1 s late and stopped early: the margins shrink, the line (40..44 s) stays.
+    const plan = punchPlan(original, { ...punch, songStart: 39.7, duration: 4.6 }, [39.75, 44.45])!;
+    const line = plan.clips[1]!;
+    expect(line.from).toBeGreaterThanOrEqual(0);
+    expect(line.to).toBeLessThanOrEqual(4.6);
+    expect(punchPlan(original, { ...punch, songStart: 40.5, duration: 8 }, [39.75, 44.45])).toBeNull();
+  });
+
   it('refuses a line the take or the new recording does not cover', () => {
     expect(punchPlan(original, punch, [10, 14])).toBeNull();
     expect(punchPlan(original, { ...punch, duration: 5 }, [39.75, 44.45])).toBeNull();

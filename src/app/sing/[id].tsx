@@ -175,6 +175,8 @@ export default function Sing() {
   // Personal best for this song before this visit's takes (null: none yet).
   const [best, setBest] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  // Why saving (or putting a re-sung line in) failed, shown in the take summary.
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [mixOpen, setMixOpen] = useState(false);
   const [linesOpen, setLinesOpen] = useState(false);
   // What Record records (and practice plays up to); long intros/endings are left out by default.
@@ -536,7 +538,14 @@ export default function Sing() {
 
   const togglePlay = () => {
     const studio = MusicaStudio;
-    if (!studio || countIn) return;
+    if (!studio) return;
+    // A loop's count-in: Pause stops it (the pass doesn't start).
+    if (countIn && practiceRef.current) {
+      stopCount();
+      studio.pause();
+      return;
+    }
+    if (countIn) return;
     if (playing) studio.pause();
     else if (practiceRef.current) {
       // Looping: carry on, or start the pass over when outside the loop.
@@ -609,6 +618,7 @@ export default function Sing() {
     const line = li === null ? undefined : lines[li];
     if (!pending || !rec || !line) return;
     setSaving(true);
+    setSummaryError(null);
     try {
       await punchInRecording(
         rec.id,
@@ -625,7 +635,8 @@ export default function Sing() {
       toast(`Line ${li! + 1} re-sung. Undo is on the recording`, 'checkmark-circle');
       router.replace(`/recording/${rec.id}`);
     } catch (e) {
-      toast(userMessage(e, 'Couldn’t put the line in'), 'alert-circle');
+      // The summary is a separate window: a toast would be hidden behind it.
+      setSummaryError(userMessage(e, 'Couldn’t put the line in'));
     } finally {
       setSaving(false);
     }
@@ -937,7 +948,8 @@ export default function Sing() {
   /** Record takes the chosen section (by default the song without a long intro/ending) after a count-in. */
   const record = async () => {
     const studio = MusicaStudio;
-    if (!studio || countIn) return;
+    // A loop's count-in doesn't block Record: the loop stops and the take counts in.
+    if (!studio || (countIn && !practiceRef.current)) return;
     if (recording) return finishTake();
     if (punchRef.current && punchLineRef.current === null) {
       toast('Tap the line you want to re-sing first', 'hand-left-outline');
@@ -1061,13 +1073,14 @@ export default function Sing() {
       toast('Saved to My recordings', 'checkmark-circle');
       router.replace(`/recording/${recId}`);
     } catch (e) {
-      toast(userMessage(e, 'Couldn’t save the recording'), 'alert-circle');
+      setSummaryError(userMessage(e, 'Couldn’t save the recording'));
     } finally {
       setSaving(false);
     }
   };
 
   const discard = (again: boolean) => {
+    setSummaryError(null);
     if (pending) deleteQuietly(pending.path);
     setPending(null);
     if (again) restart();
@@ -1385,14 +1398,19 @@ export default function Sing() {
               />
             </View>
             <View style={styles.tools}>
-              {layer ? (
+              {layer || punchRec ? (
                 <View
                   style={styles.keyBox}
                   accessibilityLabel="The key is set by the take you're singing over"
                 >
-                  <Ionicons name="layers" size={16} color="#fff" style={{ marginLeft: space.md }} />
+                  <Ionicons
+                    name={punchRec ? 'mic' : 'layers'}
+                    size={16}
+                    color="#fff"
+                    style={{ marginLeft: space.md }}
+                  />
                   <Txt variant="callout" tone="white" style={{ paddingHorizontal: space.md }}>
-                    {key ? `Key ${key > 0 ? `+${key}` : key}` : 'Layer'}
+                    {key ? `Key ${key > 0 ? `+${key}` : key}` : punchRec ? 'Your take' : 'Layer'}
                   </Txt>
                 </View>
               ) : (
@@ -1579,6 +1597,11 @@ export default function Sing() {
                   />
                 )}
               </>
+            )}
+            {summaryError && (
+              <Txt variant="subhead" tone="danger" style={{ textAlign: 'center' }}>
+                {summaryError}
+              </Txt>
             )}
             <Button
               title={punchRec ? 'Use this line' : 'Save recording'}

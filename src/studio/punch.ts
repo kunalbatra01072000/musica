@@ -60,15 +60,20 @@ const clip = (path: string, from: number, to: number, at: number, vol: [number, 
  * song start, latency and timing tweak. Null when the stretch isn't inside the original take or
  * the new take doesn't cover it.
  */
-export function punchPlan(original: PunchVoice, punch: PunchVoice, [a, b]: [number, number]): RemixPlan | null {
+export function punchPlan(original: PunchVoice, punch: PunchVoice, [a0, b0]: [number, number]): RemixPlan | null {
   const o = original.offsetMs / 1000;
   const p = punch.offsetMs / 1000;
+  const f = PUNCH_FADE / 2;
+  // The margins around the line may be trimmed to what the new take covers (it can start a moment
+  // late or stop a moment early), but never the line itself.
+  const a = Math.max(a0, punch.songStart - p + f + 0.001);
+  const b = Math.min(b0, punch.songStart + punch.duration - p - f - 0.001);
+  if (a > a0 + PUNCH_BEFORE || b < b0 - PUNCH_AFTER) return null;
   // Song time s is at t = s - songStart + offset in a voice file.
   const tA = a - original.songStart + o;
   const tB = b - original.songStart + o;
   const uA = a - punch.songStart + p;
   const uB = b - punch.songStart + p;
-  const f = PUNCH_FADE / 2;
   if (tA - f < 0 || tB <= tA || uA - f < 0 || uB + f > punch.duration) return null;
   const end = original.duration;
   if (tA + f >= end) return null;
