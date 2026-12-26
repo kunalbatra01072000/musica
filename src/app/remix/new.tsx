@@ -51,6 +51,7 @@ import { DEFAULT_CADENCE, type Recipe } from '@/remix/plan';
 import { startRemix } from '@/remix/start';
 import { JourneyPicker, type JourneyChoice } from '@/remix/ui/JourneyPicker';
 import { OptionRow } from '@/remix/ui/OptionRow';
+import { VersusMaker } from '@/remix/ui/VersusMaker';
 import { RemixProgress } from '@/remix/ui/RemixProgress';
 import { LengthSlider } from '@/remix/ui/LengthSlider';
 import { LengthPicker } from '@/remix/ui/LengthPicker';
@@ -80,7 +81,7 @@ import {
  * and mixes them. ?ids= preselects songs (from a selection, album or playlist).
  */
 export default function NewRemix() {
-  const { ids, artist, album, since, smart, playlist, edit } = useLocalSearchParams<{
+  const { ids, artist, album, since, smart, playlist, edit, versus } = useLocalSearchParams<{
     ids?: string;
     artist?: string;
     album?: string;
@@ -91,6 +92,8 @@ export default function NewRemix() {
     since?: string;
     /** Remix this song: an extended mix, radio edit or loop of one song. */
     edit?: string;
+    /** A vs B: this song's vocals over another's beat (or the other way round). */
+    versus?: string;
   }>();
   const artistId = artist ? Number(artist) : null;
   const albumId = album ? Number(album) : null;
@@ -106,6 +109,7 @@ export default function NewRemix() {
   let body;
   if (running) body = <RemixProgress />;
   else if (edit) body = <EditSong trackId={Number(edit)} onStart={start} />;
+  else if (versus) body = <VersusMaker trackId={Number(versus)} onStart={start} />;
   else if (smart || playlist)
     body = <SmartRemix playlistId={playlist ? Number(playlist) : null} onStart={start} />;
   else if (albumId !== null) body = <AlbumRemix albumId={albumId} onStart={start} />;

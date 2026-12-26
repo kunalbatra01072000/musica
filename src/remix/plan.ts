@@ -38,9 +38,10 @@ export interface RemixSong {
 export interface Recipe {
   /**
    * medley: just the hooks, fast cuts. edit: one song re-arranged on its bars. weekly: what you
-   * played most this week (one is kept; a new one replaces it).
+   * played most this week (one is kept; a new one replaces it). versus: one song's vocals over
+   * another's instrumental, the whole way through (A vs B).
    */
-  mode?: 'medley' | 'edit' | 'weekly';
+  mode?: 'medley' | 'edit' | 'weekly' | 'versus';
   /** Decade megamix (a medley): the decade's most played songs, oldest first ("2010"). */
   decade?: number;
   /** Edits: an extended mix, a radio edit, or an endless-feeling loop. */

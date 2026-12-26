@@ -57,6 +57,7 @@ import { albumRemixSongs, pickEras } from './select';
 import { remixLengthScale } from './settings';
 import { planRemix, type Recipe, type RemixPlan, type RemixSong } from './plan';
 import { pruneReplacedRemixes } from './prune';
+import { planVersus } from './versus';
 import { WEEK_MS, weekLabel, WEEKLY_SONGS } from './week';
 
 export const REMIX_ARTIST = 'musica';
@@ -209,6 +210,8 @@ async function syncedLines(db: Db, t: TrackRow): Promise<TimedLine[] | null> {
 function remixTitle(req: RemixRequest, songs: TrackRow[]): string {
   if (req.recipe?.mode === 'edit' && songs[0])
     return `${songs[0].title} (${editName(req.recipe.edit ?? 'extended', req.recipe.minutes)})`;
+  if (req.recipe?.mode === 'versus' && songs.length === 2)
+    return `${songs[0]!.title} vs ${songs[1]!.title}`;
   if (req.recipe?.mode === 'weekly') return `Your Week in a Mix · ${weekLabel(Date.now())}`;
   if (req.recipe?.decade) return `The ${req.recipe.decade}s: Megamix`;
   const base = req.rules
@@ -372,16 +375,21 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
     const edit = req.recipe?.mode === 'edit' ? (req.recipe.edit ?? 'extended') : null;
     if (edit && !canEdit(songs[0]!))
       throw new Error('This song has no steady beat for musica to edit on');
-    const plan = edit
-      ? planEdit(songs[0]!, { seed, edit, minutes: req.recipe?.minutes })
-      : planRemix(songs, {
-          seed,
-          // A decade megamix plays oldest first.
-          keepOrder: !!req.keepOrder || !!req.recipe?.decade,
-          kind: req.kind,
-          scale,
-          recipe: req.recipe,
-        });
+    const versus = req.recipe?.mode === 'versus';
+    if (versus && (songs.length !== 2 || !songs[0]!.stems || !songs[1]!.stems))
+      throw new Error('A vs B needs two songs prepared for karaoke');
+    const plan = versus
+      ? planVersus(songs[0]!, songs[1]!, seed)
+      : edit
+        ? planEdit(songs[0]!, { seed, edit, minutes: req.recipe?.minutes })
+        : planRemix(songs, {
+            seed,
+            // A decade megamix plays oldest first.
+            keepOrder: !!req.keepOrder || !!req.recipe?.decade,
+            kind: req.kind,
+            scale,
+            recipe: req.recipe,
+          });
 
     // 3. Render.
     check();

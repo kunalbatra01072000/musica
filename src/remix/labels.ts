@@ -12,6 +12,7 @@ export function remixLabel(kind: RemixKind, recipe?: Recipe | null, smart = fals
   if (kind === 'evolution') return 'Evolution';
   if (kind === 'album') return 'Album remix';
   if (recipe?.mode === 'weekly') return 'Your week';
+  if (recipe?.mode === 'versus') return 'A vs B mashup';
   if (recipe?.mode === 'medley') return recipe.decade ? `${recipe.decade}s megamix` : 'Medley';
   if (recipe?.mode === 'edit')
     return recipe.edit === 'radio'

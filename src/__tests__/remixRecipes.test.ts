@@ -11,6 +11,7 @@ import type { Db } from '../db/types';
 import type { Rhythm } from '../remix/analyze';
 import { canEdit, editName, planEdit, twins } from '../remix/edit';
 import { parseRecipe, remixLabel } from '../remix/labels';
+import { mashability, planVersus } from '../remix/versus';
 import { weekLabel, WEEK_MS, weeklyStatus } from '../remix/week';
 import {
   journeyArc,
@@ -395,6 +396,60 @@ describe('your week in a mix', () => {
     expect(weekLabel(now)).toBe('Dec 20–26');
     expect(weekLabel(Date.UTC(2026, 11, 3, 12))).toBe('Nov 27 – Dec 3');
     expect(remixLabel('mix', { mode: 'weekly' })).toBe('Your week');
+  });
+});
+
+describe('A vs B', () => {
+  const stems = (id: number) => ({
+    vocals: `studio/${id}/v.m4a`,
+    instrumental: `studio/${id}/i.m4a`,
+  });
+
+  it('rates how well two songs mash, and says why not', () => {
+    const a = song(1, 120, 0, { stems: stems(1) });
+    expect(mashability(a, song(2, 124, 0, { stems: stems(2) }))).toMatchObject({ ok: true });
+    expect(mashability(a, song(2, 124, 0, { stems: stems(2) })).why).toMatch(/^Same key/);
+    expect(mashability(a, song(2, 120, 0)).why).toMatch(/prepared for karaoke/);
+    expect(mashability(a, song(2, 120, 6, { stems: stems(2) })).why).toMatch(/Keys clash/);
+    expect(mashability(a, song(2, 150, 0, { stems: stems(2) })).why).toMatch(/Tempos too far/);
+    // Half time counts: 62 BPM vocals sit on a 124 BPM beat.
+    expect(
+      mashability(song(1, 62, 0, { stems: stems(1) }), song(2, 124, 0, { stems: stems(2) })).ok,
+    ).toBe(true);
+    const same = mashability(a, song(2, 120, 0, { stems: stems(2) }));
+    const near = mashability(a, song(2, 128, 7, { stems: stems(2) }));
+    expect(same.score).toBeGreaterThan(near.score);
+  });
+
+  it('pins the vocals to the beat’s bars, choruses lined up, keys unchanged', () => {
+    const voc = song(1, 120, 0, { stems: stems(1) }, 16, 64);
+    const beat = song(2, 126, 7, { stems: stems(2) }, 24, 80);
+    const plan = planVersus(voc, beat);
+    expect(plan.recipe).toEqual({ mode: 'versus' });
+    expect(plan.order).toEqual([1, 2]);
+    const inst = plan.clips.find((c) => c.part === 'instrumental')!;
+    const vocals = plan.clips.filter((c) => c.part === 'vocals');
+    expect(plan.clips.every((c) => c.part !== 'mix' && !('semitones' in c))).toBe(true);
+    expect(vocals.length).toBeGreaterThan(3);
+    const rb = inst.rate[0]![1];
+    const beatTime = (bar: number) => inst.at + (beat.rhythm.bars[bar]! - inst.from) / rb;
+    // Each chunk starts (after its 10 ms crossfade) exactly on a bar of the beat…
+    for (const c of vocals) {
+      const t = c.at + 0.01;
+      const nearest = Math.min(...beat.rhythm.bars.map((_, i) => Math.abs(beatTime(i) - t)));
+      expect(nearest).toBeLessThan(0.003);
+      expect(Math.abs(c.rate[0]![1] - 1)).toBeLessThanOrEqual(MAX_STRETCH + 1e-3);
+    }
+    // …and the vocal chorus (bar 16) lands on the beat's chorus (bar 24).
+    const withChorus = vocals.find(
+      (c) => c.from <= voc.rhythm.bars[16]! && c.to > voc.rhythm.bars[16]!,
+    )!;
+    const chorusAt =
+      withChorus.at + (voc.rhythm.bars[16]! - withChorus.from) / withChorus.rate[0]![1];
+    expect(chorusAt).toBeCloseTo(beatTime(24), 1);
+    expect(plan.chapters.map((c) => c.caption)).toEqual(['The beat', 'The vocals']);
+    expect(() => planVersus(voc, song(3, 120, 6, { stems: stems(3) }))).toThrow(/Keys clash/);
+    expect(remixLabel('mix', { mode: 'versus' })).toBe('A vs B mashup');
   });
 });
 

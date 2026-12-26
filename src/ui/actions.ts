@@ -256,6 +256,15 @@ function showTrackActions(
             icon: 'color-wand-outline' as const,
             onPress: () => go({ pathname: '/remix/new', params: { edit: String(t.id) } }),
           },
+          ...(useStudio.getState().enabled
+            ? [
+                {
+                  label: 'Mash up with…',
+                  icon: 'layers-outline' as const,
+                  onPress: () => go({ pathname: '/remix/new', params: { versus: String(t.id) } }),
+                },
+              ]
+            : []),
         ]
       : []),
     {
