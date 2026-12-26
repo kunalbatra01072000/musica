@@ -392,6 +392,14 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE tracks ADD COLUMN loudness REAL;
   ALTER TABLE tracks ADD COLUMN album_loudness REAL;
   `,
+  // A song's meaning in English (translated on the phone), as LRC: shown under its lyrics.
+  `
+  CREATE TABLE lyrics_meaning (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

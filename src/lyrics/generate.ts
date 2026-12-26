@@ -94,6 +94,8 @@ interface WhisperContext {
       duration?: number;
       maxLen?: number;
       tokenTimestamps?: boolean;
+      /** Writes English instead of what was sung. */
+      translate?: boolean;
       onProgress?: (percent: number) => void;
     },
   ): {
@@ -120,6 +122,28 @@ export const cancelGeneration = () => {
 
 /** Thrown by transcribeTrack; the message says which step failed. */
 export class TranscribeError extends Error {}
+
+/** Asked for a song's meaning, but it's sung in English already. */
+export class AlreadyEnglish extends Error {}
+
+/**
+ * The song's meaning in English (Whisper's translate task), as timed lines. Same queue as lyrics;
+ * throws AlreadyEnglish for English songs. Rough: the speech model translates what it hears.
+ */
+export function translateTrack(t: TrackRow, onProgress?: (f: number) => void): Promise<EditLine[]> {
+  if (running === 'auto') cancelGeneration();
+  const run = queue.then(async () => {
+    running = 'manual';
+    try {
+      const { segments } = await whisperRun(absUri(t.filePath)!, { translate: true }, onProgress);
+      return segmentsToLines(segments);
+    } finally {
+      running = null;
+    }
+  });
+  queue = run.catch(() => undefined);
+  return run;
+}
 
 /** The transcription was stopped (Stop button, or a song you asked for took over); nothing saved. */
 export class TranscribeCancelled extends Error {}
@@ -274,7 +298,7 @@ async function runJob(job: Job): Promise<{ segments: Segment[]; language?: strin
  */
 async function whisperRun(
   audioUri: string,
-  options: { maxLen?: number; tokenTimestamps?: boolean },
+  options: { maxLen?: number; tokenTimestamps?: boolean; translate?: boolean },
   onProgress?: (f: number) => void,
 ): Promise<{ segments: Segment[]; language: string }> {
   const media = MusicaMedia;
@@ -346,7 +370,9 @@ async function whisperRun(
       language = pickLanguage(heard);
     }
 
-    const prompt = promptFor(language, kind);
+    if (options.translate && language === 'en') throw new AlreadyEnglish('This song is in English');
+    // Translations are in English: a Hinglish hint would pull them back to Hindi.
+    const prompt = options.translate ? '? ? ?' : promptFor(language, kind);
     const res = await step('Transcription failed', () =>
       runJob(
         context.transcribe(path(wav), {

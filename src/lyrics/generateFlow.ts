@@ -8,9 +8,12 @@ import { userMessage } from '../lib/errors';
 import { loadOnline } from '../online/settings';
 import { currentTrack, usePlayer } from '../player/store';
 import { toast, useToast } from '../store/toast';
+import { bumpLyrics } from '../store/library';
 import { showActions } from '../ui/sheets';
 import { useAutoLyrics } from './auto';
+import type { EditLine } from './editor';
 import {
+  AlreadyEnglish,
   cancelGeneration,
   downloadModel,
   generatorAvailable,
@@ -19,8 +22,10 @@ import {
   TranscribeCancelled,
   TranscribeError,
   transcribeTrack,
+  translateTrack,
   WHISPER_MODELS,
 } from './generate';
+import { setMeaning } from './meaning';
 import { lyricsFromOnline } from './online';
 
 let busy = false;
@@ -176,6 +181,45 @@ export function withSpeechModel(then: () => Promise<void> | void, why?: string):
     })),
   });
 }
+
+/**
+ * "Meaning": the playing song's lyrics in English, translated on this phone by the speech model
+ * (offered for download first if needed). Stored, then shown under the lyrics.
+ */
+export function meaningFlow(t: TrackRow): void {
+  withSpeechModel(
+    () =>
+      exclusive(async () => {
+        let lines: EditLine[];
+        try {
+          lines = await withProgress(
+            'Translating the lyrics…',
+            'language',
+            (p) => translateTrack(t, p),
+            cancelGeneration,
+          );
+        } catch (e) {
+          if (e instanceof AlreadyEnglish) {
+            toast('This song is in English already', 'language');
+            return;
+          }
+          throw e;
+        }
+        if (!lines.length) {
+          toast('No words heard to translate', 'help-circle');
+          return;
+        }
+        await setMeaning(await openDb(), t.id, lines);
+        useMeaning.setState({ shown: true });
+        bumpLyrics();
+        toast('Meaning ready · translated on this phone, so it’s approximate', 'language');
+      }),
+    'Translating uses the speech model.',
+  );
+}
+
+/** Whether the lyrics show their meaning under each line (when there is one). */
+export const useMeaning = create<{ shown: boolean }>(() => ({ shown: true }));
 
 /**
  * "Get lyrics": with internet lookups on, looks the song up online first (unless its lyrics

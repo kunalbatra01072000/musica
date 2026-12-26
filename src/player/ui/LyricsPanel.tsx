@@ -10,15 +10,19 @@ import { useAutoLyrics } from '../../lyrics/auto';
 import { generatorAvailable, installedModel } from '../../lyrics/generate';
 import {
   generateLyricsFlow,
+  meaningFlow,
   stopLyricsJob,
+  useMeaning,
   useLyricsJob,
   useLyricsWriting,
 } from '../../lyrics/generateFlow';
 import { activeLineIndex, type LyricLine, parseLyrics } from '../../lyrics/lrc';
+import { alignMeaning, getMeaning } from '../../lyrics/meaning';
 import { syncRemixLyrics } from '../../remix/lyrics';
 import { isRemixTrack } from '../../remix/useRemix';
 import { radius, space } from '../../theme/tokens';
 import { Button, IconButton, Txt } from '../../ui/primitives';
+import { showActions } from '../../ui/sheets';
 import { isRecording, seek } from '../engine';
 import { usePlayer } from '../store';
 
@@ -30,11 +34,16 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
   const { data, loading } = useQuery(
     async (db) => {
       if (remix) return { row: await syncRemixLyrics(db, trackId), offset: 0 };
-      if (!recording) return { row: await getLyrics(db, trackId), offset: 0 };
+      if (!recording)
+        return {
+          row: await getLyrics(db, trackId),
+          offset: 0,
+          meaning: await getMeaning(db, trackId),
+        };
       const r = await getRecording(db, -trackId);
       return r?.trackId != null
         ? { row: await getLyrics(db, r.trackId), offset: r.mixStart }
-        : { row: null, offset: 0 };
+        : { row: null, offset: 0, meaning: null };
     },
     [trackId, recording, remix],
     { on: WITH_LYRICS },
@@ -48,6 +57,12 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
       .map((l) => ({ ...l, time: Math.max(0, l.time) }));
     return { ...p, lines };
   }, [data]);
+  const meaningShown = useMeaning((s) => s.shown);
+  const meaning = data && 'meaning' in data ? data.meaning : null;
+  const meanings = useMemo(
+    () => (parsed?.synced && meaning && meaningShown ? alignMeaning(parsed.lines, meaning) : null),
+    [parsed, meaning, meaningShown],
+  );
   // Lyrics for every song: this song is being written now, or will be soon.
   const writing = useLyricsWriting(trackId);
   const askedFor = useLyricsJob((s) => s.trackId === trackId);
@@ -136,7 +151,7 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
   return (
     <View style={{ flex: 1 }}>
       {parsed.synced ? (
-        <SyncedLyrics key={trackId} lines={parsed.lines} />
+        <SyncedLyrics key={trackId} lines={parsed.lines} meanings={meanings} />
       ) : (
         <ScrollView
           key={trackId}
@@ -146,9 +161,40 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
           <Txt variant="title" tone="white" style={{ lineHeight: 34, opacity: 0.92 }}>
             {parsed.text}
           </Txt>
+          {meaning && meaningShown && (
+            <Txt variant="callout" tone="white" style={styles.meaningBlock}>
+              {meaning.map((l) => l.text).join('\n')}
+            </Txt>
+          )}
         </ScrollView>
       )}
       <View style={[styles.edit, recording && { display: 'none' }]} pointerEvents="box-none">
+        {!remix && (
+          <IconButton
+            name={meaning && meaningShown ? 'language' : 'language-outline'}
+            label={
+              meaning
+                ? meaningShown
+                  ? 'Hide the meaning'
+                  : 'Show the meaning in English'
+                : 'Meaning: translate the lyrics to English'
+            }
+            color="#fff"
+            filled
+            onPress={() => {
+              if (meaning) useMeaning.setState({ shown: !meaningShown });
+              else
+                showActions({
+                  title: 'Show the meaning in English?',
+                  subtitle:
+                    'musica listens to the song and translates it on this phone with the speech model (a minute or two). Translations are approximate.',
+                  actions: [
+                    { label: 'Translate', icon: 'language', onPress: () => meaningFlow(track) },
+                  ],
+                });
+            }}
+          />
+        )}
         <IconButton
           name="create-outline"
           label={parsed.synced ? 'Edit lyrics' : 'Sync lyrics'}
@@ -161,7 +207,13 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
   );
 }
 
-function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
+function SyncedLyrics({
+  lines,
+  meanings,
+}: {
+  lines: LyricLine[];
+  meanings: (string | null)[] | null;
+}) {
   // Re-renders when the active line changes, not on every position tick.
   const active = usePlayer((s) => activeLineIndex(lines, s.position + 0.25));
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -200,6 +252,7 @@ function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
           index={index}
           time={item.time}
           text={item.text}
+          meaning={meanings?.[index] ?? null}
           opacity={index === active ? 1 : index < active ? 0.32 : 0.5}
           onLine={onLine}
         />
@@ -213,12 +266,14 @@ const LyricLineRow = memo(function LyricLineRow({
   index,
   time,
   text,
+  meaning,
   opacity,
   onLine,
 }: {
   index: number;
   time: number;
   text: string;
+  meaning: string | null;
   opacity: number;
   onLine: (index: number, y: number) => void;
 }) {
@@ -232,6 +287,11 @@ const LyricLineRow = memo(function LyricLineRow({
       <Txt variant="title" tone="white" style={{ opacity }}>
         {text || '♪'}
       </Txt>
+      {meaning && (
+        <Txt variant="callout" tone="white" style={{ opacity: opacity * 0.75, marginTop: 2 }}>
+          {meaning}
+        </Txt>
+      )}
     </Pressable>
   );
 });
@@ -249,5 +309,6 @@ const styles = StyleSheet.create({
   },
   fill: { height: 4, borderRadius: radius.full, backgroundColor: '#fff' },
   line: { paddingVertical: space.sm },
-  edit: { position: 'absolute', right: space.lg, top: 0 },
+  edit: { position: 'absolute', right: space.lg, top: 0, flexDirection: 'row', gap: space.sm },
+  meaningBlock: { marginTop: space.xl, opacity: 0.7, lineHeight: 24 },
 });
