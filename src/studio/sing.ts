@@ -5,7 +5,7 @@ import type { Recording } from '../db/repos/studio';
 import { toast } from '../store/toast';
 import { studioModelInstalled } from './model';
 import { preparedAsset } from './prepare';
-import { prepareState, queuePrepare } from './queue';
+import { prepareAll, prepareState, queuePrepare } from './queue';
 import { layeringAvailable } from './recordings';
 
 /**
@@ -31,6 +31,29 @@ export async function sing(t: TrackRow, beforeOpen?: () => void): Promise<void> 
   }
   await queuePrepare(t);
   toast(`Getting "${t.title}" ready for karaoke. We'll let you know.`, 'mic', view);
+}
+
+/** "Prepare all for karaoke" on an album or a playlist: queues its songs in the background. */
+export async function prepareAllFlow(tracks: TrackRow[]): Promise<void> {
+  if (!studioModelInstalled()) {
+    toast('Download the singing model first', 'mic');
+    router.push('/studio');
+    return;
+  }
+  const { queued, already } = await prepareAll(tracks);
+  const view = { label: 'View', onPress: () => router.push('/karaoke') };
+  if (!queued)
+    toast(
+      already ? 'These songs are ready or already on the way' : 'No songs here can be sung',
+      'mic',
+      already ? view : undefined,
+    );
+  else
+    toast(
+      `Getting ${queued === 1 ? '1 song' : `${queued} songs`} ready for karaoke, one at a time. We'll let you know.`,
+      'mic',
+      view,
+    );
 }
 
 /**

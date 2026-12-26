@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -23,6 +23,10 @@ export function PrepRing({ trackId, size = 44 }: { trackId: number; size?: numbe
         ? 'queued'
         : null,
   );
+  // Whole percent only, so the ring re-renders at most 100 times per song.
+  const pct = usePrepare((s) =>
+    s.current?.trackId === trackId ? Math.round(s.progress * 100) : null,
+  );
   const spin = useSharedValue(0);
 
   useEffect(() => {
@@ -44,6 +48,13 @@ export function PrepRing({ trackId, size = 44 }: { trackId: number; size?: numbe
       <View style={ring}>
         <View style={[styles.ring, ring, state === 'queued' && styles.queued]} />
         {state === 'running' && <Animated.View style={[styles.ring, styles.arc, ring, arc]} />}
+        {state === 'running' && pct !== null && (
+          <View style={styles.badge}>
+          <Text style={styles.badgeText} accessibilityLabel={`Getting ready, ${pct}%`}>
+              {pct}%
+            </Text>
+          </View>
+        )}
       </View>
     </View>
   );
@@ -62,5 +73,14 @@ const styles = StyleSheet.create({
   },
   ring: { position: 'absolute', borderWidth: 2.5, borderColor: 'rgba(255,255,255,0.18)' },
   queued: { borderColor: 'rgba(255,255,255,0.45)', borderStyle: 'dashed' },
+  badge: {
+    position: 'absolute',
+    bottom: -7,
+    alignSelf: 'center',
+    paddingHorizontal: 4,
+    borderRadius: 6,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+  },
+  badgeText: { color: '#fff', fontSize: 9, lineHeight: 12, fontWeight: '700' },
   arc: { borderColor: 'transparent', borderTopColor: '#fff', borderRightColor: '#fff' },
 });

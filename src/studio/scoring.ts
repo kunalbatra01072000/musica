@@ -77,6 +77,11 @@ export class ScoreKeeper {
     return total ? Math.round(100 * Math.min(1, hit / (total * 0.6))) : 0;
   }
 
+  /** A note to sing has gone by since the start (or the last reset). */
+  get started(): boolean {
+    return this.total > 0;
+  }
+
   get score(): number {
     return ScoreKeeper.grade(this.hit, this.total);
   }

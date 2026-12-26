@@ -4,13 +4,14 @@ import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
-import { enableStudio } from '@/studio/enable';
+import { cancelStudioDownload, enableStudio } from '@/studio/enable';
 import {
   deleteStudioModel,
   setStudioMode,
   STUDIO_MODEL,
   studioModelInstalled,
   useStudio,
+  useStudioDownload,
 } from '@/studio/model';
 import { clearPrepared, unprepareSong } from '@/studio/prepare';
 import { toast } from '@/store/toast';
@@ -51,6 +52,7 @@ export default function StudioSettings() {
   const { colors } = useTheme();
   const pad = useBottomPad();
   const enabled = useStudio((s) => s.enabled);
+  const downloadProgress = useStudioDownload((s) => s.progress);
   const { data } = useQuery(async (db) => ({
     prepared: await listStudioAssets(db),
     recordings: (await listRecordings(db)).length,
@@ -71,6 +73,25 @@ export default function StudioSettings() {
             <Txt variant="body" style={{ flex: 1 }}>
               Studio mode
             </Txt>
+            {downloadProgress !== null ? (
+              <Pressable
+                onPress={() =>
+                  confirm({
+                    title: 'Stop downloading?',
+                    message: 'Studio stays off. You can download the singing model again any time.',
+                    confirm: 'Stop download',
+                    destructive: true,
+                    onConfirm: cancelStudioDownload,
+                  })
+                }
+                accessibilityRole="button"
+                accessibilityLabel={`Downloading the singing model, ${Math.round(downloadProgress * 100)}%. Tap to cancel`}
+              >
+                <Txt variant="callout" tone="secondary">
+                  Downloading… {Math.round(downloadProgress * 100)}%
+                </Txt>
+              </Pressable>
+            ) : (
             <Switch
               value={enabled}
               onValueChange={(v) => {
@@ -82,6 +103,7 @@ export default function StudioSettings() {
               thumbColor="#FFFFFF"
               accessibilityLabel="Studio mode"
             />
+            )}
           </View>
           <Divider inset={56} />
           <Pressable

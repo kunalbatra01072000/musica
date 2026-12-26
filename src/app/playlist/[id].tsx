@@ -33,6 +33,8 @@ import {
 import { ReorderableList } from '@/ui/Reorderable';
 import { CollectionScreen, useBottomPad } from '@/ui/Screen';
 import { showActions } from '@/ui/sheets';
+import { useStudio } from '@/studio/model';
+import { prepareAllFlow } from '@/studio/sing';
 
 export default function PlaylistScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -92,6 +94,15 @@ export default function PlaylistScreen() {
               icon: 'add-circle-outline',
               onPress: () => router.push(`/pick/${pid}`),
             },
+        ...(useStudio.getState().enabled && list.length
+          ? [
+              {
+                label: 'Prepare all for karaoke',
+                icon: 'mic-outline' as const,
+                onPress: () => void prepareAllFlow(list),
+              },
+            ]
+          : []),
         ...(canReorder
           ? [
               {

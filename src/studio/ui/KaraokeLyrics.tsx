@@ -1,8 +1,8 @@
 import { type ComponentRef, memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { type as typeScale } from '../../theme/tokens';
-import { Txt } from '../../ui/primitives';
+import { space, type as typeScale } from '../../theme/tokens';
+import { Button, Txt } from '../../ui/primitives';
 import { useLive } from '../live';
 import { type KaraokeLine, lineAt } from '../melody';
 import type { Section } from '../section';
@@ -22,12 +22,18 @@ export function KaraokeLyrics({
   section,
   onLine,
   onLineLongPress,
+  onGetLyrics,
+  onWriteLyrics,
 }: {
   lines: KaraokeLine[];
   accent: string;
   section?: Section | null;
   onLine?: (index: number) => void;
   onLineLongPress?: (index: number) => void;
+  /** No lyrics yet: offer to get them (online or the speech model), like the player does. */
+  onGetLyrics?: () => void;
+  /** No lyrics yet: write them and sync them line by line. */
+  onWriteLyrics?: () => void;
 }) {
   // Re-renders only when the line or the number of sung words changes.
   const key = useLive((s) => {
@@ -107,9 +113,31 @@ export function KaraokeLyrics({
         <Txt variant="headline" tone="white" style={{ opacity: 0.7, textAlign: 'center' }}>
           No lyrics for this song
         </Txt>
-        <Txt variant="subhead" tone="white" style={{ opacity: 0.5, textAlign: 'center' }}>
-          Add or generate lyrics to sing along word by word.
+        <Txt variant="subhead" tone="white" style={{ opacity: 0.75, textAlign: 'center' }}>
+          You can still sing freely, without a score. Get lyrics to sing along word by word.
         </Txt>
+        {(onGetLyrics || onWriteLyrics) && (
+          <View style={styles.emptyButtons}>
+            {onGetLyrics && (
+              <Button
+                title="Get lyrics"
+                icon="sparkles-outline"
+                kind="secondary"
+                onDark
+                onPress={onGetLyrics}
+              />
+            )}
+            {onWriteLyrics && (
+              <Button
+                title="Write & sync"
+                icon="create-outline"
+                kind="secondary"
+                onDark
+                onPress={onWriteLyrics}
+              />
+            )}
+          </View>
+        )}
       </View>
     );
 
@@ -207,6 +235,7 @@ const LyricRow = memo(function LyricRow({
 const styles = StyleSheet.create({
   list: { paddingHorizontal: 24 },
   row: { paddingVertical: 9 },
+  emptyButtons: { alignSelf: 'stretch', gap: space.sm, marginTop: space.md },
   empty: { flex: 1, gap: 8, paddingHorizontal: 32, alignItems: 'center', justifyContent: 'center' },
   current: {
     fontSize: 30,

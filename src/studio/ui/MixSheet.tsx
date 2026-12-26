@@ -33,6 +33,7 @@ export function MixSheet({
   monitor,
   onMonitor,
   headphones,
+  bluetooth,
   note,
   layered,
 }: {
@@ -44,6 +45,8 @@ export function MixSheet({
   monitor: boolean | null;
   onMonitor?: (on: boolean) => void;
   headphones?: boolean;
+  /** Playing over Bluetooth (too much delay to hear yourself). */
+  bluetooth?: boolean;
   /** Shown under the title (e.g. why some of the song can't be mixed out). */
   note?: string;
   /**
@@ -122,7 +125,9 @@ export function MixSheet({
                 <Txt variant="subhead" tone="secondary">
                   {headphones
                     ? 'Your voice with echo and reverb in your headphones'
-                    : 'Plug in wired headphones to hear yourself live'}
+                    : bluetooth
+                      ? 'Off with Bluetooth: it delays the sound, so your voice would echo late. Use wired headphones to hear yourself; your take is still recorded and lined up.'
+                      : 'Plug in wired headphones to hear yourself live'}
                 </Txt>
               </View>
               <Switch

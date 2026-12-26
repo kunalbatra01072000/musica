@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -18,6 +18,8 @@ import { userMessage } from '@/lib/errors';
 import { openDb } from '@/db/client';
 import { getTrack, type TrackRow } from '@/db/repos/library';
 import { getLyrics } from '@/db/repos/lyrics';
+import { useQuery, WITH_LYRICS } from '@/hooks/useQuery';
+import { generateLyricsFlow } from '@/lyrics/generateFlow';
 import { getRecording, type StudioAsset, type StudioMixSettings } from '@/db/repos/studio';
 import { backdrop, type Palette } from '@/lib/color';
 import { absUri, deleteQuietly } from '@/lib/paths';
@@ -27,7 +29,7 @@ import { pause as pausePlayer, restoreAudioMode } from '@/player/engine';
 import { useLive } from '@/studio/live';
 import { karaokeLines, type KaraokeLine } from '@/studio/melody';
 import { loadSingPrefs, saveSingPrefs, type SingPrefs, studioModelInstalled } from '@/studio/model';
-import { preparedAsset, setSinging, usePrepare } from '@/studio/prepare';
+import { preparedAsset, setSinging, usePrepare, usePrepareEta } from '@/studio/prepare';
 import { cancelQueued, queuePrepare } from '@/studio/queue';
 import {
   type Backing,
@@ -103,12 +105,17 @@ export default function Sing() {
     return i < 0 ? -1 : i + (st.current ? 1 : 0);
   });
   const waiting = mine || ahead >= 0;
+  const eta = usePrepareEta(trackId);
   const [lines, setLines] = useState<KaraokeLine[]>([]);
   const [duration, setDuration] = useState(0);
   const [prefs, setPrefs] = useState<SingPrefs | null>(null);
   const [key, setKey] = useState(0);
   const [route, setRoute] = useState<StudioRoute | null>(null);
-  const [micOk, setMicOk] = useState(false);
+  // Mic access (asked on the first Record, not on opening: practice doesn't need it).
+  const micRef = useRef(false);
+  const setMic = (ok: boolean) => {
+    micRef.current = ok;
+  };
   const [recording, setRecording] = useState<string | null>(null);
   const [countIn, setCountIn] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -164,8 +171,9 @@ export default function Sing() {
     async (t: TrackRow, a: StudioAsset, backing: Backing | null) => {
       const studio = MusicaStudio!;
       await pausePlayer();
-      const perm = await requestRecordingPermissionsAsync().catch(() => null);
-      setMicOk(!!perm?.granted);
+      // Practice doesn't need the mic: it's asked for on the first Record.
+      const perm = await getRecordingPermissionsAsync().catch(() => null);
+      micRef.current = !!perm?.granted;
       const p = await loadSingPrefs();
       const r = await studio.load(backing?.uri ?? absUri(a.instrumentalPath)!, absUri(a.vocalsPath)!);
       // Closed while loading: the cleanup below ran before there was anything to unload.
@@ -183,14 +191,7 @@ export default function Sing() {
       setPrefs(p);
       setDuration(r.duration);
       setRoute(studio.route());
-      const lyr = await getLyrics(await openDb(), t.id);
-      const parsed = lyr ? parseLyrics(lyr.content) : null;
-      const lyricLines = parsed?.synced
-        ? parsed.lines
-        : parsed?.text
-          ? parsed.text.split('\n').map((text) => ({ time: 0, text }))
-          : null;
-      const kl = karaokeLines(lyricLines, a.words, r.duration);
+      const kl = await linesFor(t.id, a, r.duration);
       setLines(kl);
       const limit = limitRef.current;
       setSection(limit ?? defaultSection(kl, r.duration));
@@ -203,7 +204,7 @@ export default function Sing() {
         pitch: 0,
         level: 0,
         onPitch: null,
-        score: 0,
+        score: null,
       });
       setPhase('ready');
     },
@@ -287,6 +288,28 @@ export default function Sing() {
     };
   }, [phase, waiting, track, begin]);
 
+  // Lyrics added from here (Get lyrics, Write & sync): sing along to them straight away.
+  const { data: lyricsStamp } = useQuery(
+    async (db) => (await getLyrics(db, trackId))?.content ?? '',
+    [trackId],
+    { on: WITH_LYRICS },
+  );
+  useEffect(() => {
+    if (phase !== 'ready' || !asset || !duration || lines.length || !lyricsStamp) return;
+    let alive = true;
+    void linesFor(trackId, asset, duration).then((kl) => {
+      if (!alive || !kl.length) return;
+      setLines(kl);
+      if (!limitRef.current) {
+        setSection(defaultSection(kl, duration));
+        scorer.current = new ScoreKeeper(asset.melody, kl);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [lyricsStamp, phase, asset, duration, lines.length, trackId, setSection]);
+
   // Engine events.
   useEffect(() => {
     const studio = MusicaStudio;
@@ -302,7 +325,7 @@ export default function Sing() {
         pitch: e.pitch,
         level: e.level,
         onPitch,
-        score: scorer.current?.score ?? 0,
+        score: scorer.current?.started ? scorer.current.score : null,
       });
       // The end of the chosen section: a take finishes there, practice stops.
       const sec = sectionRef.current;
@@ -407,7 +430,7 @@ export default function Sing() {
     const start = section?.start ?? 0;
     MusicaStudio?.seek(start);
     scorer.current?.reset();
-    useLive.setState({ position: start, score: 0 });
+    useLive.setState({ position: start, score: null });
   };
 
   /** Jump to a point of the song (not while recording: a take is one continuous stretch). */
@@ -557,13 +580,41 @@ export default function Sing() {
     }
   }
 
+  /** The first Record asks for the mic, saying why; once allowed, it records straight away. */
+  const askForMic = () => {
+    void (async () => {
+      const cur = await getRecordingPermissionsAsync().catch(() => null);
+      if (cur?.granted) {
+        setMic(true);
+        void record();
+        return;
+      }
+      if (cur && !cur.canAskAgain) {
+        toast('Allow microphone access for musica in Settings to record', 'mic-off');
+        return;
+      }
+      confirm({
+        title: 'Record your voice?',
+        message:
+          'musica uses the microphone to score your singing and save your take. It stays on this phone.',
+        confirm: 'Continue',
+        onConfirm: async () => {
+          const perm = await requestRecordingPermissionsAsync().catch(() => null);
+          setMic(!!perm?.granted);
+          if (perm?.granted) void record();
+          else toast('Allow microphone access for musica in Settings to record', 'mic-off');
+        },
+      });
+    })();
+  };
+
   /** Record takes the chosen section (by default the song without a long intro/ending) after a count-in. */
   const record = async () => {
     const studio = MusicaStudio;
     if (!studio || countIn) return;
     if (recording) return finishTake();
-    if (!micOk) {
-      toast('Allow microphone access for musica in Settings to record', 'mic-off');
+    if (!micRef.current) {
+      askForMic();
       return;
     }
     const speaker = onSpeaker(studio.route());
@@ -579,7 +630,7 @@ export default function Sing() {
     studio.pause();
     studio.seek(from);
     scorer.current?.reset();
-    useLive.setState({ position: from, score: 0 });
+    useLive.setState({ position: from, score: null });
     for (const n of [3, 2, 1]) {
       setCountIn(n);
       await new Promise((r) => setTimeout(r, 700));
@@ -600,6 +651,28 @@ export default function Sing() {
   };
 
   const close = () => {
+    // A take worth keeping: stop it and show the summary (Save / Sing again / Discard).
+    const sung = useLive.getState().position - (sectionRef.current?.start ?? 0);
+    if (recording && !pending && sung > 10) {
+      showActions({
+        title: 'Stop and save?',
+        subtitle: `You’ve sung ${fmtTime(sung)} of this take.`,
+        actions: [
+          {
+            label: 'Stop & keep this take',
+            icon: 'checkmark-circle-outline',
+            onPress: () => void finishTake(),
+          },
+          {
+            label: 'Discard and leave',
+            icon: 'trash-outline',
+            destructive: true,
+            onPress: () => router.back(),
+          },
+        ],
+      });
+      return;
+    }
     if (recording || pending) {
       confirm({
         title: 'Discard this take?',
@@ -691,18 +764,31 @@ export default function Sing() {
         {layer || overId !== null ? (
           <View style={{ minWidth: 56 }} />
         ) : (
-          <View style={styles.scoreBadge} accessibilityLabel={`Score ${score}`}>
+          <View
+            style={styles.scoreBadge}
+            accessibilityLabel={score === null ? 'No score yet' : `Score ${score}`}
+          >
             <Txt variant="caption" tone="white" style={{ opacity: 0.7, letterSpacing: 0 }}>
               SCORE
             </Txt>
             <Txt variant="headline" tone="white">
-              {phase === 'ready' ? score : '–'}
+              {phase === 'ready' && score !== null ? score : '–'}
             </Txt>
           </View>
         )}
       </View>
 
-      {phase === 'loading' && <ActivityIndicator color="#fff" style={{ marginTop: 120 }} />}
+      {phase === 'loading' && (
+        <View style={styles.center} accessibilityLiveRegion="polite">
+          <ActivityIndicator color="#fff" />
+          <Txt variant="headline" tone="white" style={{ textAlign: 'center' }}>
+            Loading the backing track…
+          </Txt>
+          <Txt variant="subhead" tone="white" style={{ opacity: 0.75, textAlign: 'center' }}>
+            The music and the guide vocal are loaded into the karaoke player.
+          </Txt>
+        </View>
+      )}
 
       {phase === 'layering' && (
         <View style={styles.center}>
@@ -737,7 +823,7 @@ export default function Sing() {
                 <View style={[styles.barFill, { width: `${Math.max(3, progress * 100)}%` }]} />
               </View>
               <Txt variant="caption" tone="white" style={{ opacity: 0.7 }}>
-                {Math.round(progress * 100)}%
+                {[`${Math.round(progress * 100)}%`, eta].filter(Boolean).join(' · ')}
               </Txt>
             </>
           )}
@@ -773,6 +859,16 @@ export default function Sing() {
               section={section}
               onLine={recording ? undefined : (i) => jump((lines[i]?.start ?? 1) - 1)}
               onLineLongPress={recording ? undefined : lineActions}
+              onGetLyrics={track && !recording ? () => void generateLyricsFlow(track) : undefined}
+              onWriteLyrics={
+                recording
+                  ? undefined
+                  : () => {
+                      // The sync editor plays the song in the player: karaoke closes first.
+                      toast('Sing it again once the lyrics are synced', 'create-outline');
+                      router.replace(`/lyrics/${trackId}`);
+                    }
+              }
             />
           </View>
           <View style={{ paddingHorizontal: layout.gutter }}>
@@ -972,6 +1068,7 @@ export default function Sing() {
               MusicaStudio?.setMonitor(on);
             }}
             headphones={!!route?.headphones}
+            bluetooth={!!route?.bluetooth}
             layered={layer ? { guideBaked: layer.guideBaked } : null}
           />
           {section && (
@@ -1254,6 +1351,18 @@ function TransportButton({
       </Txt>
     </View>
   );
+}
+
+/** The karaoke lines of a song: its lyrics (synced, or plain) timed with the sung words. */
+async function linesFor(trackId: number, a: StudioAsset, duration: number): Promise<KaraokeLine[]> {
+  const lyr = await getLyrics(await openDb(), trackId);
+  const parsed = lyr ? parseLyrics(lyr.content) : null;
+  const lyricLines = parsed?.synced
+    ? parsed.lines
+    : parsed?.text
+      ? parsed.text.split('\n').map((text) => ({ time: 0, text }))
+      : null;
+  return karaokeLines(lyricLines, a.words, duration);
 }
 
 /** Playing out of the phone's own speaker, which the mic hears (Bluetooth and wired don't leak). */

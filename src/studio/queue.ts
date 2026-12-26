@@ -81,6 +81,26 @@ export async function queuePrepare(t: TrackRow, quiet = false): Promise<boolean>
   return true;
 }
 
+/** Songs worth preparing for karaoke: not recordings, remixes or audiobooks. */
+export const preparable = (
+  t: Pick<TrackRow, 'id' | 'longForm' | 'originalName' | 'duration'>,
+): boolean => t.id > 0 && !t.longForm && !t.originalName?.startsWith('remix-') && t.duration >= 20;
+
+/**
+ * "Prepare all" (an album's or a playlist's ⋯ menu): queues each song that isn't ready yet, in
+ * order. Returns how many were queued and how many were already ready or on the way.
+ */
+export async function prepareAll(tracks: TrackRow[]): Promise<{ queued: number; already: number }> {
+  let queued = 0;
+  let already = 0;
+  for (const t of tracks) {
+    if (!preparable(t)) continue;
+    if (await queuePrepare(t, queued > 0)) queued++;
+    else already++;
+  }
+  return { queued, already };
+}
+
 /** Stops preparing a song (if it's the current one) or takes it out of the queue. */
 export async function cancelQueued(trackId: number): Promise<void> {
   const s = usePrepare.getState();

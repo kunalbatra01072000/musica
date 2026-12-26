@@ -8,6 +8,14 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v13 from `474005e` (run 51851486515, build 14) with Rounds 8–14 (voice assistant Phases 1–3, AirPlay, genre and mood pills, Retest fixes): `musica-v13-ios-release.ipa`; Android `musica-v13-android-release.apk` (arm64), both in the project session's `files\builds` folder.
 
+## 2026-12-26 · Round 18 (Studio improvements: approved top 8)
+
+From the Studio mode review (emulator walkthrough plus a comparison with Smule, StarMaker, KaraFun, Moises, Voloco and BandLab). The user approved all eight; done JS-first, one commit each.
+
+| #     | Review | Status | What changed |
+| ----- | ------ | ------ | ------------ |
+| R18.8 | Prep & Sing UX: no MB or Cancel on the model download and the Studio switch stays off meanwhile; a ring without a number in the player; no ETA; no "Prepare all"; an unlabelled ~90 s spinner on opening Sing; the mic asked for on opening; "No lyrics" with no buttons; a "0" score before singing | 🔧 | The download toast reads "Downloading the singing model · 83 MB of 166 MB (50%)" with **Cancel** (the download is aborted and the partial file deleted), and Settings → Studio shows "Downloading… 50%" in place of the switch (tap to stop). The mic ring shows the percentage under it; the Karaoke screen and the Sing screen add "about 3 min left" once 10% is done (from the pace so far), and the "works while musica is open or playing" note is normal text now. Albums' and playlists' ⋯ menus have **Prepare all for karaoke** (queues every song that isn't ready, one at a time; recordings, remixes, audiobooks and very short tracks are skipped). Opening Sing says "Loading the backing track…". The mic is asked for on the first **Record**, after a one-line "Record your voice?" explanation (Practice never asks), then recording starts. With no lyrics the Sing screen says you can sing freely without a score and has **Get lyrics** (same flow as the player; the lines appear as soon as they're found) and **Write & sync** (opens the sync editor). The score shows "–" until the first note to sing has gone by. Leaving mid-take after 10 s asks "Stop and save?" (**Stop & keep this take** shows the summary) instead of discarding; with Bluetooth, Mix explains why Hear yourself is off. Tests: ETA, MB text, what Prepare all takes, no score before the first note. |
+
 ## 2026-12-26 · Round 17 (product & UX review: approved top 10)
 
 From the product and UX review (emulator walkthrough of a release build plus a comparison with other players). The user approved all ten.

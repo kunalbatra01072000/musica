@@ -23,17 +23,30 @@ export const studioModelFile = () => new File(modelsDir(), STUDIO_MODEL.file);
 export const studioAvailable = () => !!MusicaStudio;
 export const studioModelInstalled = () => studioModelFile().exists;
 
-export async function downloadStudioModel(onProgress?: (f: number) => void): Promise<void> {
+export async function downloadStudioModel(
+  onProgress?: (f: number) => void,
+  signal?: AbortSignal,
+): Promise<void> {
   const dir = modelsDir();
   dir.create({ idempotent: true, intermediates: true });
   const part = new File(dir, `${STUDIO_MODEL.file}.part`);
   if (part.exists) part.delete();
-  await File.downloadFileAsync(STUDIO_MODEL.url, part, {
-    idempotent: true,
-    onProgress: (p) => {
-      if (p.totalBytes > 0) onProgress?.(p.bytesWritten / p.totalBytes);
-    },
-  });
+  try {
+    await File.downloadFileAsync(STUDIO_MODEL.url, part, {
+      idempotent: true,
+      signal,
+      onProgress: (p) => {
+        if (p.totalBytes > 0) onProgress?.(p.bytesWritten / p.totalBytes);
+      },
+    });
+  } catch (e) {
+    if (part.exists) part.delete();
+    throw e;
+  }
+  if (signal?.aborted) {
+    if (part.exists) part.delete();
+    throw new Error('Cancelled');
+  }
   if ((part.size ?? 0) < STUDIO_MODEL.bytes * 0.99) {
     part.delete();
     throw new Error('The download was incomplete');
@@ -54,6 +67,9 @@ interface StudioState {
 }
 
 export const useStudio = create<StudioState>(() => ({ enabled: false }));
+
+/** The singing model's download (0..1) while it runs, else null. */
+export const useStudioDownload = create<{ progress: number | null }>(() => ({ progress: null }));
 
 export async function loadStudioSettings(): Promise<void> {
   const enabled = await getSetting(await openDb(), 'studio.enabled', false);

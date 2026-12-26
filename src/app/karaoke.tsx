@@ -6,7 +6,7 @@ import { listRecordings, listStudioAssets } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
 import { enableStudio } from '@/studio/enable';
 import { useStudio } from '@/studio/model';
-import { unprepareSong, usePrepare, type QueuedSong } from '@/studio/prepare';
+import { unprepareSong, usePrepare, usePrepareEta, type QueuedSong } from '@/studio/prepare';
 import { cancelQueued } from '@/studio/queue';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, radius, space } from '@/theme/tokens';
@@ -30,6 +30,7 @@ export default function Karaoke() {
   const queue = usePrepare((s) => s.queue);
   const timingId = usePrepare((s) => s.timingId);
   const studioOn = useStudio((s) => s.enabled);
+  const eta = usePrepareEta();
   const { data: ready } = useQuery((db) => listStudioAssets(db));
   const { data: recs } = useQuery((db) => listRecordings(db));
   const busy = current || queue.length > 0;
@@ -90,7 +91,9 @@ export default function Karaoke() {
           {current && (
             <QueueRow
               song={current}
-              detail={`${stage ? STAGE[stage] : 'Starting'} · ${Math.round(progress * 100)}%`}
+              detail={[stage ? STAGE[stage] : 'Starting', `${Math.round(progress * 100)}%`, eta]
+                .filter(Boolean)
+                .join(' · ')}
               progress={progress}
               onCancel={() => void cancelQueued(current.trackId)}
             />
@@ -103,7 +106,7 @@ export default function Karaoke() {
               onCancel={() => void cancelQueued(q.trackId)}
             />
           ))}
-          <Txt variant="caption" tone="tertiary" style={styles.note}>
+          <Txt variant="subhead" tone="secondary" style={styles.note}>
             Keep listening: musica lets you know when each song is ready. It works while musica is
             open or playing music.
           </Txt>

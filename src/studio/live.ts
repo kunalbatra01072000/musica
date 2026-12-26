@@ -9,7 +9,8 @@ export interface LiveState {
   level: number;
   /** On pitch right now (null when there's no note to sing). */
   onPitch: boolean | null;
-  score: number;
+  /** Null until the first note you could sing has gone by (no "0" before you've sung). */
+  score: number | null;
 }
 
 export const useLive = create<LiveState>(() => ({
@@ -18,5 +19,5 @@ export const useLive = create<LiveState>(() => ({
   pitch: 0,
   level: 0,
   onPitch: null,
-  score: 0,
+  score: null,
 }));

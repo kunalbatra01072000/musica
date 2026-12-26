@@ -25,6 +25,7 @@ import {
 } from '../lyrics/generate';
 import { MusicaStudio } from '../native/studio';
 import { bumpLibrary } from '../store/library';
+import { etaSeconds, fmtEta } from './eta';
 import { melodyFromPitch } from './melody';
 import { STUDIO_MODEL, studioModelFile, studioModelInstalled } from './model';
 
@@ -46,6 +47,8 @@ interface PrepareState {
   trackId: number | null;
   stage: PrepareStage | null;
   progress: number;
+  /** When the song being prepared now started (ms), for the time left. */
+  startedAt: number | null;
   current: QueuedSong | null;
   /** Waiting their turn, in order (not including `current`). */
   queue: QueuedSong[];
@@ -59,6 +62,7 @@ export const usePrepare = create<PrepareState>(() => ({
   trackId: null,
   stage: null,
   progress: 0,
+  startedAt: null,
   current: null,
   queue: [],
   timingId: null,
@@ -78,6 +82,16 @@ export const studioBusy = () => {
 export function setSinging(on: boolean): void {
   usePrepare.setState({ singing: on });
   if (on && autoTranscribing()) cancelGeneration();
+}
+
+/** "about 3 min left" for the song being prepared (null early on, or for another song). */
+export function usePrepareEta(trackId?: number): string | null {
+  // Re-evaluated as progress arrives (every few seconds while separating).
+  return usePrepare((s) =>
+    s.startedAt === null || (trackId !== undefined && s.trackId !== trackId)
+      ? null
+      : fmtEta(etaSeconds(Date.now() - s.startedAt, s.progress)),
+  );
 }
 
 /** Prepared parts of a song, if their files are still there. */
@@ -123,6 +137,7 @@ export async function prepareSong(t: TrackRow): Promise<StudioAsset> {
   cancelled = false;
   const set = (stage: PrepareStage, progress: number) =>
     usePrepare.setState({ trackId: t.id, stage, progress });
+  usePrepare.setState({ startedAt: Date.now() });
   set('separate', 0);
   // Timing the words takes minutes too, so it gets a real share of the bar.
   const sepEnd = installedModel() ? 0.7 : 0.9;
@@ -173,7 +188,7 @@ export async function prepareSong(t: TrackRow): Promise<StudioAsset> {
     throw e;
   } finally {
     sub.remove();
-    usePrepare.setState({ trackId: null, stage: null, progress: 0 });
+    usePrepare.setState({ trackId: null, stage: null, progress: 0, startedAt: null });
   }
 }
 

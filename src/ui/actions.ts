@@ -29,7 +29,7 @@ import { startRadio } from '../radio/start';
 import { currentTrack, usePlayer } from '../player/store';
 import { chapterIndex, isRemixTrack } from '../remix/useRemix';
 import { useStudio } from '../studio/model';
-import { sing } from '../studio/sing';
+import { prepareAllFlow, sing } from '../studio/sing';
 import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
 import { releaseLabel } from './items';
@@ -495,6 +495,15 @@ export async function openAlbumActions(album: {
         icon: 'add-circle-outline',
         onPress: () => void addTracksToPlaylist(tracks.map((t) => t.id)),
       },
+      ...(useStudio.getState().enabled && tracks.length
+        ? [
+            {
+              label: 'Prepare all for karaoke',
+              icon: 'mic-outline' as const,
+              onPress: () => void prepareAllFlow(tracks),
+            },
+          ]
+        : []),
       ...(tracks.length >= 2
         ? [
             {
