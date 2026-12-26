@@ -8,6 +8,12 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v13 from `474005e` (run 51851486515, build 14) with Rounds 8–14 (voice assistant Phases 1–3, AirPlay, genre and mood pills, Retest fixes): `musica-v13-ios-release.ipa`; Android `musica-v13-android-release.apk` (arm64), both in the project session's `files\builds` folder.
 
+## 2026-12-26 · Round 20 (buttons in a row)
+
+| #     | Review | Status | What changed |
+| ----- | ------ | ------ | ------------ |
+| R20.1 | Buttons in a row no longer stretch to fill it (e.g. Play and Share on a recording) | ✅ | Cause: `Button` passed the caller's `style` to the scaled inner view of `PressableScale`, so `flex: 1`, `alignSelf` and margins never reached the parent row. Git history shows this has been the case since the first commit: `Button`/`PressableScale` layout is unchanged, the contrast commits only changed colours, and a walkthrough shot from before them already shows Play/Shuffle hugging their labels. Fix: placement keys (flex, alignSelf, margins, position, width) go to the outer pressable via `splitButtonStyle` (`src/ui/buttonLayout.ts`). `flex` becomes grow/shrink from a zero basis with a 46 pt min height, so row buttons split the row equally and a `flex` Button in a column can't collapse to nothing (the R14.7 invisible-button bug). Emulator (release x86_64): album Play/Shuffle and recording Play/Share split the row; the Sing review's Save / Sing again and Wrapped's Play your top songs span the card; the voice confirm (Cancel / Turn on) and download (Not now / Download) cards' buttons are visible. Also fixes the same rows in remixes, lyrics, track edit, recordings, the rules editor and Parts. 4 tests. |
+
 ## 2026-12-26 · Round 19 (Studio improvements: approved top 8)
 
 From the Studio mode review (emulator walkthrough plus a comparison with Smule, StarMaker, KaraFun, Moises, Voloco and BandLab). The user approved all eight; done JS-first, one commit each (the commits say R18.x: the remix ideas took Round 18 meanwhile).

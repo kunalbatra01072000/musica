@@ -35,6 +35,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { absUri } from '../lib/paths';
+import { BUTTON_HEIGHT, splitButtonStyle } from './buttonLayout';
 import { useTheme } from '../theme/ThemeProvider';
 import {
   buttonColors,
@@ -120,6 +121,7 @@ export const haptic = {
 export function PressableScale({
   children,
   style,
+  outerStyle,
   scaleTo = 0.96,
   hapticOnPress,
   onPress,
@@ -127,6 +129,8 @@ export function PressableScale({
 }: PropsWithChildren<
   Omit<PressableProps, 'style'> & {
     style?: StyleProp<ViewStyle>;
+    /** Layout in the parent (flex, margins, alignSelf); `style` styles the scaled inner view. */
+    outerStyle?: StyleProp<ViewStyle>;
     scaleTo?: number;
     hapticOnPress?: boolean;
   }
@@ -137,6 +141,7 @@ export function PressableScale({
   return (
     <Pressable
       {...rest}
+      style={outerStyle}
       onPress={(e) => {
         if (hapticOnPress) haptic.tap();
         onPress?.(e);
@@ -224,6 +229,7 @@ export function Button({
 }) {
   const { colors } = useTheme();
   const { bg, fg } = buttonColors(kind, colors, onDark);
+  const { outer, inner } = splitButtonStyle(style);
   return (
     <PressableScale
       onPress={onPress}
@@ -231,7 +237,8 @@ export function Button({
       hapticOnPress
       accessibilityRole="button"
       accessibilityLabel={title}
-      style={[styles.button, { backgroundColor: bg, opacity: disabled ? 0.45 : 1 }, style]}
+      outerStyle={outer}
+      style={[styles.button, { backgroundColor: bg, opacity: disabled ? 0.45 : 1 }, inner]}
     >
       {loading ? (
         <ActivityIndicator color={fg} />
@@ -609,7 +616,7 @@ export const plural = (n: number, word: string) =>
 const styles = StyleSheet.create({
   iconBtn: { alignItems: 'center', justifyContent: 'center', borderRadius: radius.full },
   button: {
-    height: 46,
+    height: BUTTON_HEIGHT,
     paddingHorizontal: space.xl,
     borderRadius: radius.full,
     flexDirection: 'row',
