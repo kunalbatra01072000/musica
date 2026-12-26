@@ -28,6 +28,7 @@ import {
   Skeleton,
   Txt,
 } from '@/ui/primitives';
+import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 
 /** A short music-flavoured title that suits the time of day; a fresh pick on each launch. */
@@ -53,6 +54,7 @@ export default function Home() {
   const { width } = useWindowDimensions();
   const { colors } = useTheme();
   const pad = useBottomPad();
+  const hideMic = useHideMicOnScroll();
   const lifted = useDragLock();
   const importing = useImport((s) => s.running);
   const { data: collections, loading } = useQuery((db) => listCollections(db), [], {
@@ -85,6 +87,8 @@ export default function Home() {
 
   return (
     <ScrollView
+      onScroll={hideMic}
+      scrollEventThrottle={32}
       scrollEnabled={!lifted}
       contentContainerStyle={{ paddingBottom: pad }}
       showsVerticalScrollIndicator={false}

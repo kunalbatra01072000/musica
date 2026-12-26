@@ -15,6 +15,7 @@ From the product and UX review (emulator walkthrough of a release build plus a c
 | #     | Review | Status | What changed |
 | ----- | ------ | ------ | ------------ |
 | R17.1 | Lyrics panel: **Get lyrics** and **Write & sync** were dark text on the always-dark player, nearly invisible; tertiary text was about 2.5:1 contrast | 🔧 | `Button` has an `onDark` variant (white text on a light veil) for the player, used by the lyrics panel's buttons, the Sing screen's **Cancel** / **Close** (same bug) and Wrapped's **Play your top songs** (a forced white button with theme text, so white on white in dark mode). Tertiary text is darker in light mode (#7A7A85) and lighter in dark mode (#7C7C88), at least 3.9:1 on every surface; secondary text stays above 4.5:1. Tests check the token contrast and the player buttons. |
+| R17.2 | The floating voice mic covered row ⋯ buttons, album covers and a Settings switch | 🔧 | Tab screens' lists leave room for the mic at the end (`useBottomPad` adds it on tabs), and the mic slides off to the side while you scroll down, coming back when you scroll up, near the top, at the end, when the voice card is up, or on another tab. While hidden it's out of the accessibility tree too. Test: the scroll rule (down hides, up shows, jitter ignored, top and end show). |
 
 ## 2026-12-26 · Round 16 (AirPlay still silent on the TV, build 15)
 

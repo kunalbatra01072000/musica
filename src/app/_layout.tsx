@@ -20,6 +20,7 @@ import { RemixPill } from '@/remix/ui/RemixProgress';
 import { AppThemeProvider, useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
 import { AlbumDropLayer } from '@/ui/albumDrag';
+import { showMic } from '@/ui/chrome';
 import { SheetHost } from '@/ui/sheets';
 import { ToastHost } from '@/ui/ToastHost';
 import { MIC_SIZE, VoiceAssistant } from '@/voice/ui/VoiceAssistant';
@@ -81,6 +82,8 @@ function Shell() {
   // The voice assistant's mic floats above the tab bar; pills and toasts go above it.
   const showVoice = inTabs && !inEditor;
   const micRoom = showVoice ? MIC_SIZE + space.sm : 0;
+  const route = segments.join('/');
+  useEffect(() => showMic(), [route]);
 
   const navTheme = useMemo(() => {
     const base = isDark ? DarkTheme : DefaultTheme;

@@ -20,6 +20,7 @@ import Animated, {
 
 import { useTheme } from '../../theme/ThemeProvider';
 import { layout, radius, space } from '../../theme/tokens';
+import { useChrome } from '../../ui/chrome';
 import { Artwork, Button, Glass, Txt } from '../../ui/primitives';
 import {
   acceptVoiceDownload,
@@ -34,7 +35,7 @@ import {
 } from '../controller';
 import { useVoice } from '../store';
 
-export const MIC_SIZE = 52;
+export const MIC_SIZE = layout.micSize;
 
 /**
  * The voice assistant: a mic button floating above the tab bar, and the card above it that shows
@@ -64,6 +65,16 @@ function MicButton() {
   const reduce = useReducedMotion();
   const ring = useSharedValue(0);
   const listening = phase === 'listening';
+  // Steps aside while a list scrolls down, unless the card is up.
+  const hidden = useChrome((s) => s.micHidden) && phase === 'idle';
+  const away = useSharedValue(0);
+  useEffect(() => {
+    away.set(withTiming(hidden ? 1 : 0, { duration: reduce ? 0 : 180 }));
+  }, [away, hidden, reduce]);
+  const awayStyle = useAnimatedStyle(() => ({
+    opacity: 1 - away.get(),
+    transform: [{ translateX: away.get() * (MIC_SIZE + layout.gutter) }],
+  }));
   useEffect(() => {
     ring.set(withTiming(listening && !reduce ? level : 0, { duration: 120 }));
   }, [ring, level, listening, reduce]);
@@ -72,7 +83,12 @@ function MicButton() {
     opacity: 0.25 + ring.get() * 0.35,
   }));
   return (
-    <View style={styles.micWrap}>
+    <Animated.View
+      style={[styles.micWrap, awayStyle]}
+      pointerEvents={hidden ? 'none' : 'auto'}
+      accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+    >
       {listening && (
         <Animated.View
           pointerEvents="none"
@@ -108,7 +124,7 @@ function MicButton() {
           />
         )}
       </Pressable>
-    </View>
+    </Animated.View>
   );
 }
 

@@ -33,6 +33,7 @@ import { toast, useToast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
 import { Card, Divider, haptic, type IconName, plural, Txt } from '@/ui/primitives';
+import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 import { confirm, showActions } from '@/ui/sheets';
 import { offlineRecognizer } from '@/native/speech';
@@ -600,6 +601,7 @@ function startRestore() {
 
 export default function Settings() {
   const pad = useBottomPad();
+  const hideMic = useHideMicOnScroll();
   const { data: stats } = useQuery((db) =>
     db.get<{ n: number; size: number; dur: number }>(
       'SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS size, COALESCE(SUM(duration), 0) AS dur FROM tracks',
@@ -609,7 +611,11 @@ export default function Settings() {
   const length = total >= 3600 ? `${Math.round(total / 3600)} hr` : `${Math.round(total / 60)} min`;
 
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: pad }}>
+    <ScrollView
+      onScroll={hideMic}
+      scrollEventThrottle={32}
+      contentContainerStyle={{ paddingBottom: pad }}
+    >
       <ScreenHeader title="Settings" />
       <View style={styles.body}>
         <Txt variant="caption" tone="secondary" style={styles.label}>

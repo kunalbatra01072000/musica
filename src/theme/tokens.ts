@@ -111,4 +111,6 @@ export const layout = {
   miniPlayerHeight: 64,
   rowHeight: 64,
   gutter: 20,
+  /** The voice assistant's floating mic. */
+  micSize: 52,
 };

@@ -33,12 +33,14 @@ import {
   SectionHeader,
   Txt,
 } from '@/ui/primitives';
+import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 
 export default function Search() {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const pad = useBottomPad();
+  const hideMic = useHideMicOnScroll();
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   const lifted = useDragLock();
@@ -103,6 +105,8 @@ export default function Search() {
       </View>
 
       <ScrollView
+        onScroll={hideMic}
+        scrollEventThrottle={32}
         scrollEnabled={!lifted}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"

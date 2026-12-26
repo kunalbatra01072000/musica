@@ -18,6 +18,7 @@ import { DragToQueue, useDragLock } from '@/ui/albumDrag';
 import { ListRow } from '@/ui/items';
 import { confirmDeletePlaylist, newPlaylistFlow } from '@/ui/playlistActions';
 import { EmptyState, IconButton, Mosaic, plural, RowSkeletons } from '@/ui/primitives';
+import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 import { showActions } from '@/ui/sheets';
 
@@ -93,6 +94,7 @@ function RecordingsRow() {
 
 export default function Playlists() {
   const pad = useBottomPad();
+  const hideMic = useHideMicOnScroll();
   const studio = useStudio((s) => s.enabled);
   const lifted = useDragLock();
   const { data, loading } = useQuery((db) => listPlaylists(db), [], { on: WITH_PLAYS });
@@ -113,6 +115,8 @@ export default function Playlists() {
         />
       ) : (
         <FlashList
+          onScroll={hideMic}
+          scrollEventThrottle={32}
           data={data ?? []}
           scrollEnabled={!lifted}
           ListHeaderComponent={

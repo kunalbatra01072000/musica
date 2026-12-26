@@ -58,6 +58,7 @@ import {
   RowSkeletons,
   Txt,
 } from '@/ui/primitives';
+import { useHideMicOnScroll } from '@/ui/chrome';
 import { ScreenHeader, useBottomPad } from '@/ui/Screen';
 import { showActions } from '@/ui/sheets';
 
@@ -187,6 +188,7 @@ export default function Library() {
 function Songs() {
   const { colors } = useTheme();
   const pad = useBottomPad();
+  const hideMic = useHideMicOnScroll();
   const sort = usePrefs((s) => s.songSort);
   const lovedOnly = usePrefs((s) => s.lovedOnly);
   const { data, loading } = useQuery(
@@ -237,6 +239,8 @@ function Songs() {
   return (
     <View style={{ flex: 1 }}>
       <FlashList
+        onScroll={hideMic}
+        scrollEventThrottle={32}
         data={tracks}
         keyExtractor={(t) => String(t.id)}
         extraData={extra}
@@ -424,6 +428,7 @@ function Albums() {
   const { width } = useWindowDimensions();
   const lifted = useDragLock();
   const pad = useBottomPad();
+  const hideMic = useHideMicOnScroll();
   const sort = usePrefs((s) => s.albumSort);
   const show = usePrefs((s) => s.albumShow);
   const { data: all, loading } = useQuery((db) => listAlbums(db, sort), [sort]);
@@ -453,6 +458,8 @@ function Albums() {
     );
   return (
     <FlashList
+      onScroll={hideMic}
+      scrollEventThrottle={32}
       data={data}
       numColumns={2}
       scrollEnabled={!lifted}
@@ -487,6 +494,7 @@ function Albums() {
 
 function Artists() {
   const pad = useBottomPad();
+  const hideMic = useHideMicOnScroll();
   const { data, loading } = useQuery((db) => listArtists(db));
   if (loading) return <RowSkeletons />;
   if (!data?.length)
@@ -500,6 +508,8 @@ function Artists() {
     );
   return (
     <FlashList
+      onScroll={hideMic}
+      scrollEventThrottle={32}
       data={data}
       keyExtractor={(a) => String(a.id)}
       ListHeaderComponent={
@@ -551,6 +561,7 @@ function NewButton({ label, onPress }: { label: string; onPress: () => void }) {
 function Genres() {
   const { width } = useWindowDimensions();
   const pad = useBottomPad();
+  const hideMic = useHideMicOnScroll();
   const { data, loading } = useQuery((db) => listGenres(db));
   const w = (width - layout.gutter * 2 - space.md) / 2;
   const genres = useMemo(() => data ?? [], [data]);
@@ -558,7 +569,11 @@ function Genres() {
   if (!genres.length)
     return <EmptyState icon="pricetags-outline" title="No genres yet" style={{ marginTop: 60 }} />;
   return (
-    <ScrollView contentContainerStyle={[styles.genreGrid, { paddingBottom: pad }]}>
+    <ScrollView
+      onScroll={hideMic}
+      scrollEventThrottle={32}
+      contentContainerStyle={[styles.genreGrid, { paddingBottom: pad }]}
+    >
       {genres.map((g) => (
         <GenreTile
           key={g.id}

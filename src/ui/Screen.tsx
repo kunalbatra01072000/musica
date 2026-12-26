@@ -32,12 +32,13 @@ import {
   Txt,
 } from './primitives';
 
-/** Bottom padding so content clears the tab bar and mini player. */
+/** Bottom padding so content clears the tab bar, mini player and (on tabs) the voice mic. */
 export function useBottomPad(): number {
   const insets = useSafeAreaInsets();
   const segments = useSegments();
   const hasQueue = usePlayer((s) => s.queue.length > 0);
-  const tabs = segments[0] === '(tabs)' ? layout.tabBarHeight : 0;
+  const inTabs = segments[0] === '(tabs)';
+  const tabs = inTabs ? layout.tabBarHeight + layout.micSize + space.sm : 0;
   return insets.bottom + tabs + (hasQueue ? layout.miniPlayerHeight + space.lg : 0) + space.xl;
 }
 
