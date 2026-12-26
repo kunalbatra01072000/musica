@@ -6,6 +6,9 @@ import {
   upsertArtist,
 } from '../db/repos/library';
 import type { Db } from '../db/types';
+import { setSongMood } from '../db/repos/mood';
+import { createPlaylist, getPlaylist, parseRules } from '../db/repos/playlists';
+import { compileRules, type SmartRules } from '../playlists/rules';
 import { decadePresets, rankSuggestions, valueSuggestions } from '../playlists/suggest';
 import { testDb } from './fixtures/db';
 
@@ -102,5 +105,96 @@ describe('smart playlist value suggestions', () => {
         },
       }),
     ).toBe(2);
+  });
+});
+
+describe('rules with several values', () => {
+  // "Rock songs by Demi or Katy that are Energy or Dance" (the user's example).
+  const example: SmartRules = {
+    root: {
+      match: 'all',
+      rules: [
+        { field: 'genre', op: 'is', value: 'Rock' },
+        { field: 'artist', op: 'isAnyOf', values: ['Demi Lovato', 'katy perry'] },
+        { field: 'mood', op: 'isAnyOf', values: ['energy', 'dance'] },
+      ],
+    },
+  };
+
+  async function lib() {
+    const db = await testDb();
+    const ids = {
+      demiRock: await addSong(db, 'Confident', 'Demi Lovato', 'Confident', 2015, ['Rock']),
+      katyRock: await addSong(db, 'Part Of Me', 'Katy Perry', 'Teenage Dream', 2012, ['Rock']),
+      katyChill: await addSong(db, 'Bigger', 'Katy Perry', 'Witness', 2017, ['Rock']),
+      katyPop: await addSong(db, 'Roar', 'Katy Perry', 'Prism', 2013, ['Pop']),
+      other: await addSong(db, 'Halo', 'Beyonc?', 'Sasha', 2008, ['Rock']),
+    };
+    await setSongMood(db, [ids.demiRock, ids.other, ids.katyPop], 'energy');
+    await setSongMood(db, [ids.katyRock], 'dance');
+    await setSongMood(db, [ids.katyChill], 'chill');
+    return { db, ids };
+  }
+
+  it('matches each value like a single "is" rule (case, credits, picked moods)', async () => {
+    const { db, ids } = await lib();
+    const c = compileRules(example);
+    expect(c.params).toEqual(['Rock', 'Demi Lovato', 'katy perry']);
+    const rows = await db.all<{ id: number }>(
+      `SELECT t.id FROM tracks t WHERE ${c.where} ORDER BY t.id`,
+      c.params,
+    );
+    expect(rows.map((r) => r.id)).toEqual([ids.demiRock, ids.katyRock]);
+    // One value is exactly the single-value rule.
+    const one = compileRules({
+      root: { match: 'all', rules: [{ field: 'artist', op: 'isAnyOf', values: ['Katy Perry'] }] },
+    });
+    const is = compileRules({
+      root: { match: 'all', rules: [{ field: 'artist', op: 'is', value: 'Katy Perry' }] },
+    });
+    expect(one.where).toBe(is.where);
+    // "is none of" is the opposite.
+    const none = await countRules(db, {
+      root: {
+        match: 'all',
+        rules: [{ field: 'artist', op: 'isNoneOf', values: ['Demi Lovato', 'Katy Perry'] }],
+      },
+    });
+    expect(none).toBe(1);
+    expect(() =>
+      compileRules({
+        root: { match: 'all', rules: [{ field: 'mood', op: 'isAnyOf', values: [] }] },
+      }),
+    ).toThrow();
+  });
+
+  it('saves and loads nested groups and old playlists unchanged', async () => {
+    const { db } = await lib();
+    const nested: SmartRules = {
+      root: {
+        match: 'all',
+        rules: [
+          { field: 'genre', op: 'is', value: 'Rock' },
+          {
+            match: 'any',
+            rules: [
+              { field: 'artist', op: 'is', value: 'Demi Lovato' },
+              { field: 'year', op: 'lt', value: 2013 },
+            ],
+          },
+        ],
+      },
+      sort: { field: 'random', dir: 'asc' },
+    };
+    for (const rules of [nested, example]) {
+      const id = await createPlaylist(db, 'x', 'smart', rules);
+      expect(parseRules((await getPlaylist(db, id))!.rules)).toEqual(rules);
+    }
+    // Rock and (Demi or before 2013): Confident, Part Of Me, Halo.
+    expect(await countRules(db, nested)).toBe(3);
+    const old = parseRules(
+      '{"root":{"match":"all","rules":[{"field":"genre","op":"contains","value":"rock"}]}}',
+    )!;
+    expect(await countRules(db, old)).toBe(4);
   });
 });

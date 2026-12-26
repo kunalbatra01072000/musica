@@ -22,8 +22,12 @@ import {
   FIELD_LABEL,
   OP_LABEL,
   OPS_BY_KIND,
+  isGroup,
+  isMultiOp,
   type Rule,
   type RuleField,
+  type RuleGroup,
+  type RuleOp,
   type SmartRules,
   type SortField,
   validateRules,
@@ -83,8 +87,7 @@ export default function SmartEditor() {
   const isNew = id === 'new';
   const pid = isNew ? null : Number(id);
   const [name, setName] = useState('');
-  const [match, setMatch] = useState<'all' | 'any'>('all');
-  const [rules, setRules] = useState<Rule[]>([defaultRule()]);
+  const [root, setRoot] = useState<RuleGroup>({ match: 'all', rules: [defaultRule()] });
   const [sort, setSort] = useState<SmartRules['sort']>({ field: 'random', dir: 'asc' });
   const [limit, setLimit] = useState('');
   const [count, setCount] = useState<number | null>(null);
@@ -97,15 +100,15 @@ export default function SmartEditor() {
         const r = parseRules(p?.rules ?? null);
         if (!p || !r) return;
         setName(p.name);
-        setMatch(r.root.match);
-        setRules(r.root.rules.filter((x): x is Rule => 'field' in x));
+        // Nested groups are kept and edited as they are (never dropped).
+        setRoot(r.root);
         setSort(r.sort ?? { field: 'random', dir: 'asc' });
         setLimit(r.limit ? String(r.limit) : '');
       });
   }, [pid]);
 
   const smart: SmartRules = {
-    root: { match, rules },
+    root,
     sort,
     limit: parseInt(limit, 10) > 0 ? parseInt(limit, 10) : undefined,
   };
@@ -123,9 +126,6 @@ export default function SmartEditor() {
     return () => clearTimeout(t);
   }, [key, error]);
   const shownCount = error ? null : count;
-
-  const update = (i: number, patch: Partial<Rule>) =>
-    setRules((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const save = async () => {
     if (error) return;
@@ -163,31 +163,7 @@ export default function SmartEditor() {
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <Field label="Name" value={name} onChangeText={setName} placeholder="Smart playlist" />
 
-        <View style={styles.matchRow}>
-          <Txt variant="callout" tone="secondary">
-            Match
-          </Txt>
-          <Chip label="All rules" active={match === 'all'} onPress={() => setMatch('all')} />
-          <Chip label="Any rule" active={match === 'any'} onPress={() => setMatch('any')} />
-        </View>
-
-        {rules.map((r, i) => (
-          <Animated.View key={i} entering={FadeIn} exiting={FadeOut} layout={LinearTransition}>
-            <RuleCard
-              rule={r}
-              onChange={(p) => update(i, p)}
-              onRemove={
-                rules.length > 1 ? () => setRules((rs) => rs.filter((_, j) => j !== i)) : undefined
-              }
-            />
-          </Animated.View>
-        ))}
-        <Button
-          title="Add rule"
-          icon="add"
-          kind="secondary"
-          onPress={() => setRules((rs) => [...rs, defaultRule('artist')])}
-        />
+        <RulesEditor group={root} onChange={setRoot} />
 
         <View style={styles.matchRow}>
           <Txt variant="callout" tone="secondary">
@@ -247,6 +223,99 @@ export default function SmartEditor() {
   );
 }
 
+/**
+ * A group of rules ("All" or "Any" of them), with nested groups edited in place. The top level
+ * can add an "Any of these" group for cases a rule with several values can't express.
+ */
+function RulesEditor({
+  group,
+  onChange,
+  onRemove,
+  depth = 0,
+}: {
+  group: RuleGroup;
+  onChange: (g: RuleGroup) => void;
+  onRemove?: () => void;
+  depth?: number;
+}) {
+  const { colors } = useTheme();
+  const set = (i: number, item: Rule | RuleGroup) =>
+    onChange({ ...group, rules: group.rules.map((r, j) => (j === i ? item : r)) });
+  const remove = (i: number) =>
+    onChange({ ...group, rules: group.rules.filter((_, j) => j !== i) });
+  const add = (item: Rule | RuleGroup) => onChange({ ...group, rules: [...group.rules, item] });
+  const body = (
+    <>
+      <View style={styles.matchRow}>
+        <Txt variant="callout" tone="secondary">
+          Match
+        </Txt>
+        <Chip
+          label={depth ? 'All of these' : 'All rules'}
+          active={group.match === 'all'}
+          onPress={() => onChange({ ...group, match: 'all' })}
+        />
+        <Chip
+          label={depth ? 'Any of these' : 'Any rule'}
+          active={group.match === 'any'}
+          onPress={() => onChange({ ...group, match: 'any' })}
+        />
+        {onRemove && (
+          <>
+            <View style={{ flex: 1 }} />
+            <IconButton name="close" size={18} label="Remove group" onPress={onRemove} />
+          </>
+        )}
+      </View>
+      {group.rules.map((r, i) => (
+        <Animated.View key={i} entering={FadeIn} exiting={FadeOut} layout={LinearTransition}>
+          {isGroup(r) ? (
+            <RulesEditor
+              group={r}
+              depth={depth + 1}
+              onChange={(g) => set(i, g)}
+              onRemove={() => remove(i)}
+            />
+          ) : (
+            <RuleCard
+              rule={r}
+              onChange={(p) => set(i, { ...r, ...p })}
+              onRemove={depth || group.rules.length > 1 ? () => remove(i) : undefined}
+            />
+          )}
+        </Animated.View>
+      ))}
+      <View style={styles.matchRow}>
+        <Button
+          title="Add rule"
+          icon="add"
+          kind="secondary"
+          style={{ flex: 1 }}
+          onPress={() => add(defaultRule('artist'))}
+        />
+        {depth === 0 && (
+          <Button
+            title="Add group"
+            icon="git-branch-outline"
+            kind="secondary"
+            style={{ flex: 1 }}
+            onPress={() => add({ match: 'any', rules: [defaultRule('artist')] })}
+          />
+        )}
+      </View>
+    </>
+  );
+  if (!depth) return body;
+  return (
+    <View
+      style={[styles.group, { borderColor: colors.accent, backgroundColor: colors.accentSoft }]}
+      accessibilityLabel={`Group: ${group.match === 'all' ? 'all' : 'any'} of these rules`}
+    >
+      {body}
+    </View>
+  );
+}
+
 function RuleCard({
   rule,
   onChange,
@@ -259,6 +328,31 @@ function RuleCard({
   const { colors } = useTheme();
   const kind = FIELD_KIND[rule.field];
   const [focused, setFocused] = useState(false);
+  const multi = isMultiOp(rule.op);
+  const values = rule.values ?? [];
+  const toggle = (v: string) => {
+    const has = values.some((x) => x.toLowerCase() === v.toLowerCase());
+    onChange({
+      values: has ? values.filter((x) => x.toLowerCase() !== v.toLowerCase()) : [...values, v],
+      ...(kind === 'text' ? { value: '' } : {}),
+    });
+  };
+  const addTyped = () => {
+    const v = String(rule.value ?? '').trim();
+    if (v && !values.some((x) => x.toLowerCase() === v.toLowerCase())) toggle(v);
+  };
+  const setOp = (op: RuleOp) => {
+    if (isMultiOp(op) && !multi) {
+      const cur = String(rule.value ?? '').trim();
+      onChange({ op, values: cur ? [cur] : [], value: kind === 'mood' ? undefined : '' });
+    } else if (!isMultiOp(op) && multi)
+      onChange({
+        op,
+        value: values[0] ?? (kind === 'mood' ? MOODS[0]!.id : ''),
+        values: undefined,
+      });
+    else onChange({ op });
+  };
   const pickField = () =>
     showActions({
       title: 'Field',
@@ -266,7 +360,7 @@ function RuleCard({
         label: FIELD_LABEL[f],
         icon: 'pricetag-outline',
         selected: f === rule.field,
-        onPress: () => onChange(defaultRule(f)),
+        onPress: () => onChange({ ...defaultRule(f), values: undefined, value2: undefined }),
       })),
     });
   const pickOp = () =>
@@ -276,7 +370,7 @@ function RuleCard({
         label: OP_LABEL[op],
         icon: 'git-compare-outline',
         selected: op === rule.op,
-        onPress: () => onChange({ op }),
+        onPress: () => setOp(op),
       })),
     });
 
@@ -291,6 +385,9 @@ function RuleCard({
       onChangeText={set}
       onFocus={track ? () => setFocused(true) : undefined}
       onBlur={track ? () => setFocused(false) : undefined}
+      onSubmitEditing={track && multi ? addTyped : undefined}
+      blurOnSubmit={!(track && multi)}
+      returnKeyType={track && multi ? 'done' : undefined}
       accessibilityLabel={`${FIELD_LABEL[rule.field]} value`}
       placeholder={placeholder}
       placeholderTextColor={colors.textTertiary}
@@ -326,8 +423,21 @@ function RuleCard({
               key={m.id}
               label={m.title}
               icon={m.icon}
-              active={rule.value === m.id}
-              onPress={() => onChange({ value: m.id })}
+              active={multi ? values.includes(m.id) : rule.value === m.id}
+              onPress={() => (multi ? toggle(m.id) : onChange({ value: m.id }))}
+            />
+          ))}
+        </View>
+      )}
+      {multi && kind === 'text' && values.length > 0 && (
+        <View style={styles.moods} accessibilityLabel="Chosen values">
+          {values.map((v) => (
+            <Chip
+              key={v}
+              label={v}
+              icon={rule.field === 'genre' ? genreIcon(v) : 'close-circle'}
+              active
+              onPress={() => toggle(v)}
             />
           ))}
         </View>
@@ -341,9 +451,11 @@ function RuleCard({
               ? 'Days'
               : kind === 'number'
                 ? 'Value'
-                : hasSuggestions(rule.field)
-                  ? `Type or pick ${FIELD_LABEL[rule.field].toLowerCase()}`
-                  : 'Text',
+                : multi
+                  ? `Add ${FIELD_LABEL[rule.field].toLowerCase()}`
+                  : hasSuggestions(rule.field)
+                    ? `Type or pick ${FIELD_LABEL[rule.field].toLowerCase()}`
+                    : 'Text',
             true,
           )}
           {rule.op === 'between' && (
@@ -367,12 +479,13 @@ function RuleCard({
       )}
       {kind === 'text' &&
         hasSuggestions(rule.field) &&
-        (focused || !String(rule.value ?? '').trim()) && (
+        (multi || focused || !String(rule.value ?? '').trim()) && (
           <ValueHints
             field={rule.field}
             text={String(rule.value ?? '')}
-            selected={String(rule.value ?? '')}
+            selected={multi ? values : [String(rule.value ?? '')]}
             onPick={(value) => {
+              if (multi) return toggle(value);
               Keyboard.dismiss();
               onChange({ value });
             }}
@@ -394,7 +507,7 @@ function ValueHints({
 }: {
   field: SuggestField;
   text: string;
-  selected: string;
+  selected: string[];
   onPick: (value: string) => void;
 }) {
   const { data } = useQuery((db) => valueSuggestions(db, field, text), [field, text]);
@@ -416,7 +529,7 @@ function ValueHints({
           key={s.value}
           label={`${s.value} · ${s.songs}`}
           icon={field === 'genre' ? genreIcon(s.value) : icon}
-          active={s.value === selected}
+          active={selected.some((x) => x.toLowerCase() === s.value.toLowerCase())}
           onPress={() => onPick(s.value)}
         />
       ))}
@@ -468,4 +581,5 @@ const styles = StyleSheet.create({
   },
   input: { flex: 1, height: 42, borderRadius: radius.md, paddingHorizontal: space.md },
   moods: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  group: { gap: space.md, padding: space.md, borderRadius: radius.lg, borderWidth: 1 },
 });

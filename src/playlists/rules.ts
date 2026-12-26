@@ -1,7 +1,8 @@
 import type { Param } from '../db/types';
 import { moodById, moodCondition, type MoodId } from '../mood/moods';
 
-export type TextField = 'title' | 'artist' | 'album' | 'albumArtist' | 'genre' | 'format' | 'composer';
+export type TextField =
+  'title' | 'artist' | 'album' | 'albumArtist' | 'genre' | 'format' | 'composer';
 export type NumberField = 'year' | 'duration' | 'playCount' | 'rating' | 'trackNo';
 export type DateField = 'addedAt' | 'lastPlayedAt';
 export type BoolField = 'favorite';
@@ -9,7 +10,8 @@ export type BoolField = 'favorite';
 export type MoodField = 'mood';
 export type RuleField = TextField | NumberField | DateField | BoolField | MoodField;
 
-export type TextOp = 'contains' | 'notContains' | 'is' | 'isNot' | 'startsWith';
+export type TextOp =
+  'contains' | 'notContains' | 'is' | 'isNot' | 'startsWith' | 'isAnyOf' | 'isNoneOf';
 export type NumberOp = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'between';
 export type DateOp = 'inLast' | 'notInLast' | 'never';
 export type BoolOp = 'isTrue' | 'isFalse';
@@ -21,6 +23,8 @@ export interface Rule {
   value?: string | number;
   /** Upper bound for `between`. */
   value2?: number;
+  /** The values for `isAnyOf` / `isNoneOf` (each matched like `is`). */
+  values?: string[];
 }
 
 export interface RuleGroup {
@@ -69,11 +73,11 @@ export const FIELD_KIND: Record<RuleField, FieldKind> = {
 };
 
 export const OPS_BY_KIND: Record<FieldKind, RuleOp[]> = {
-  text: ['contains', 'notContains', 'is', 'isNot', 'startsWith'],
+  text: ['contains', 'notContains', 'is', 'isNot', 'startsWith', 'isAnyOf', 'isNoneOf'],
   number: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'],
   date: ['inLast', 'notInLast', 'never'],
   bool: ['isTrue', 'isFalse'],
-  mood: ['is', 'isNot'],
+  mood: ['is', 'isNot', 'isAnyOf', 'isNoneOf'],
 };
 
 const COLUMN: Record<Exclude<RuleField, 'genre' | 'mood'>, string> = {
@@ -105,7 +109,10 @@ const SORT_SQL: Record<Exclude<SortField, 'random' | 'mood'>, string> = {
 };
 
 const DAY_MS = 86_400_000;
-const isGroup = (r: Rule | RuleGroup): r is RuleGroup => 'rules' in r;
+export const isGroup = (r: Rule | RuleGroup): r is RuleGroup => 'rules' in r;
+
+/** Ops that take several values (`Rule.values`). */
+export const isMultiOp = (op: RuleOp) => op === 'isAnyOf' || op === 'isNoneOf';
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 export interface Compiled {
@@ -119,6 +126,19 @@ function compileRule(rule: Rule, params: Param[], now: number): string {
   const kind = FIELD_KIND[rule.field];
   if (!kind) throw new Error(`Unknown field ${rule.field}`);
   const v = rule.value;
+
+  if (isMultiOp(rule.op)) {
+    if (kind !== 'text' && kind !== 'mood')
+      throw new Error(`Invalid op ${rule.op} for ${rule.field}`);
+    const values = (rule.values ?? []).map((x) => String(x)).filter((x) => x.trim());
+    if (!values.length) throw new Error(`Pick at least one ${rule.field}`);
+    // Each value matches exactly as an "is" rule would (case, artist credits, picked moods).
+    const any = values.map((value) =>
+      compileRule({ field: rule.field, op: 'is', value }, params, now),
+    );
+    const or = any.length === 1 ? any[0]! : `(${any.join(' OR ')})`;
+    return rule.op === 'isAnyOf' ? or : `NOT ${or}`;
+  }
 
   if (rule.field === 'genre' || rule.field === 'artist') {
     // Matches when any of the track's genres / credited artists does.
@@ -182,7 +202,14 @@ function compileRule(rule: Rule, params: Param[], now: number): string {
     case 'number': {
       const n = Number(v);
       if (!Number.isFinite(n)) throw new Error(`Invalid number for ${rule.field}`);
-      const ops: Partial<Record<RuleOp, string>> = { eq: '=', neq: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' };
+      const ops: Partial<Record<RuleOp, string>> = {
+        eq: '=',
+        neq: '<>',
+        gt: '>',
+        gte: '>=',
+        lt: '<',
+        lte: '<=',
+      };
       if (rule.op === 'between') {
         const n2 = Number(rule.value2);
         if (!Number.isFinite(n2)) throw new Error('between needs two values');
@@ -214,7 +241,9 @@ function compileRule(rule: Rule, params: Param[], now: number): string {
 }
 
 function compileGroup(group: RuleGroup, params: Param[], now: number): string {
-  const parts = group.rules.map((r) => (isGroup(r) ? compileGroup(r, params, now) : compileRule(r, params, now)));
+  const parts = group.rules.map((r) =>
+    isGroup(r) ? compileGroup(r, params, now) : compileRule(r, params, now),
+  );
   if (!parts.length) return '1';
   return `(${parts.join(group.match === 'all' ? ' AND ' : ' OR ')})`;
 }
@@ -258,6 +287,8 @@ export const OP_LABEL: Record<RuleOp, string> = {
   is: 'is',
   isNot: 'is not',
   startsWith: 'starts with',
+  isAnyOf: 'is any of',
+  isNoneOf: 'is none of',
   eq: '=',
   neq: '≠',
   gt: '>',
