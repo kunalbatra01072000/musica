@@ -50,6 +50,13 @@ export function luminance(h: string): number {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
 }
 
+/** WCAG contrast ratio between two hex colours (1–21). */
+export function contrast(a: string, b: string): number {
+  const x = luminance(a);
+  const y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
 /**
  * Extracts a base (dominant, quantized-bucket) and accent (most vibrant) color.
  * Buckets pixels in a 4-bit-per-channel histogram, weighting saturated colors for the accent.

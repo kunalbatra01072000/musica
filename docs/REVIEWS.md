@@ -8,6 +8,14 @@ Every review shared while testing musica, with what was done about it. Newest fi
 
 **Built, not yet installed:** iOS v13 from `474005e` (run 51851486515, build 14) with Rounds 8–14 (voice assistant Phases 1–3, AirPlay, genre and mood pills, Retest fixes): `musica-v13-ios-release.ipa`; Android `musica-v13-android-release.apk` (arm64), both in the project session's `files\builds` folder.
 
+## 2026-12-26 · Round 17 (product & UX review: approved top 10)
+
+From the product and UX review (emulator walkthrough of a release build plus a comparison with other players). The user approved all ten.
+
+| #     | Review | Status | What changed |
+| ----- | ------ | ------ | ------------ |
+| R17.1 | Lyrics panel: **Get lyrics** and **Write & sync** were dark text on the always-dark player, nearly invisible; tertiary text was about 2.5:1 contrast | 🔧 | `Button` has an `onDark` variant (white text on a light veil) for the player, used by the lyrics panel's buttons. Tertiary text is darker in light mode (#7A7A85) and lighter in dark mode (#7C7C88), at least 3.9:1 on every surface; secondary text stays above 4.5:1. Tests check the token contrast and the player buttons. |
+
 ## 2026-12-26 · Round 16 (AirPlay still silent on the TV, build 15)
 
 | #     | Review | Status | What changed |

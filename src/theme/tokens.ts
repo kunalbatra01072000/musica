@@ -27,7 +27,7 @@ export const light: Colors = {
   fillStrong: 'rgba(16,16,24,0.09)',
   text: '#0D0D12',
   textSecondary: '#6A6A75',
-  textTertiary: '#A3A3AD',
+  textTertiary: '#7A7A85',
   separator: 'rgba(16,16,24,0.08)',
   accent: '#6B4EFF',
   accentSoft: 'rgba(107,78,255,0.12)',
@@ -46,7 +46,7 @@ export const dark: Colors = {
   fillStrong: 'rgba(255,255,255,0.11)',
   text: '#F4F4F6',
   textSecondary: '#9A9AA6',
-  textTertiary: '#5F5F6B',
+  textTertiary: '#7C7C88',
   separator: 'rgba(255,255,255,0.08)',
   accent: '#8E7BFF',
   accentSoft: 'rgba(142,123,255,0.16)',
@@ -56,6 +56,30 @@ export const dark: Colors = {
   overlay: 'rgba(0,0,0,0.55)',
   tabBar: 'rgba(11,11,15,0.78)',
 };
+
+export type ButtonKind = 'primary' | 'secondary' | 'ghost' | 'danger';
+
+/** A button's background and text colours; `onDark` is for surfaces that are always dark (the player). */
+export function buttonColors(kind: ButtonKind, colors: Colors, onDark = false) {
+  if (onDark) {
+    const veil = 'rgba(255,255,255,0.16)';
+    return {
+      bg: { primary: '#FFFFFF', secondary: veil, ghost: 'transparent', danger: veil }[kind],
+      fg: { primary: '#111116', secondary: '#FFFFFF', ghost: '#FFFFFF', danger: '#FF8A8F' }[kind],
+    };
+  }
+  return {
+    bg: { primary: colors.accent, secondary: colors.fill, ghost: 'transparent', danger: colors.fill }[
+      kind
+    ],
+    fg: {
+      primary: colors.onAccent,
+      secondary: colors.text,
+      ghost: colors.accent,
+      danger: colors.danger,
+    }[kind],
+  };
+}
 
 const family = Platform.select({ ios: 'System', default: undefined });
 

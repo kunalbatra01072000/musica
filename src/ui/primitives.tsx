@@ -36,7 +36,15 @@ import Animated, {
 
 import { absUri } from '../lib/paths';
 import { useTheme } from '../theme/ThemeProvider';
-import { motion, radius, space, type as typeScale, type TypeVariant } from '../theme/tokens';
+import {
+  buttonColors,
+  type ButtonKind,
+  motion,
+  radius,
+  space,
+  type as typeScale,
+  type TypeVariant,
+} from '../theme/tokens';
 
 export type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -197,28 +205,19 @@ export function Button({
   loading,
   style,
   disabled,
+  onDark,
 }: {
   title: string;
   icon?: IconName;
   onPress?: () => void;
-  kind?: 'primary' | 'secondary' | 'ghost' | 'danger';
+  kind?: ButtonKind;
   loading?: boolean;
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
+  onDark?: boolean;
 }) {
   const { colors } = useTheme();
-  const bg = {
-    primary: colors.accent,
-    secondary: colors.fill,
-    ghost: 'transparent',
-    danger: colors.fill,
-  }[kind];
-  const fg = {
-    primary: colors.onAccent,
-    secondary: colors.text,
-    ghost: colors.accent,
-    danger: colors.danger,
-  }[kind];
+  const { bg, fg } = buttonColors(kind, colors, onDark);
   return (
     <PressableScale
       onPress={onPress}

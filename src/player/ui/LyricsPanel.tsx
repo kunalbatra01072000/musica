@@ -92,7 +92,9 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
           <Txt variant="subhead" tone="white" style={styles.note}>
             musica is listening to this song · {Math.round(writing * 100)}%
           </Txt>
-          {askedFor && <Button title="Stop" icon="stop" kind="ghost" onPress={stopLyricsJob} />}
+          {askedFor && (
+            <Button title="Stop" icon="stop" kind="ghost" onDark onPress={stopLyricsJob} />
+          )}
         </View>
       );
     return (
@@ -110,13 +112,21 @@ export function LyricsPanel({ track, onEdit }: { track: TrackRow; onEdit: () => 
             title={waiting ? 'Get them now' : 'Get lyrics'}
             icon="sparkles-outline"
             kind="secondary"
+            onDark
             onPress={() => void generateLyricsFlow(track)}
           />
-          <Button title="Write & sync" icon="create-outline" kind="secondary" onPress={onEdit} />
+          <Button
+            title="Write & sync"
+            icon="create-outline"
+            kind="secondary"
+            onDark
+            onPress={onEdit}
+          />
           <Button
             title="Add .lrc file"
             icon="document-text-outline"
             kind="ghost"
+            onDark
             onPress={() => void attachLyrics(trackId)}
           />
         </View>
