@@ -24,8 +24,10 @@ import {
   getRhythm,
   remixTrackIds,
   saveRhythm,
+  smartRemixSongs,
 } from '../db/repos/remix';
 import { getStudioAsset } from '../db/repos/studio';
+import type { SmartRules } from '../playlists/rules';
 import type { Db } from '../db/types';
 import { storeArtwork } from '../lib/device';
 import { absUri, MUSIC, relPath, uuid } from '../lib/paths';
@@ -72,6 +74,10 @@ export interface RemixRequest {
   scale?: number;
   /** Evolution with songs swapped or removed: what each song shows while it plays. */
   captions?: Record<number, string>;
+  /** Smart remix (kind 'mix'): the songs come from these rules, chosen when it's made. */
+  rules?: SmartRules;
+  /** The smart playlist the rules came from (names the remix). */
+  rulesName?: string;
 }
 
 interface RemixJobState {
@@ -194,6 +200,12 @@ async function syncedLines(db: Db, t: TrackRow): Promise<TimedLine[] | null> {
 }
 
 function remixTitle(req: RemixRequest, songs: TrackRow[]): string {
+  if (req.rules)
+    return `${req.rulesName?.trim() || baseTitle({ kind: 'mix' }, songs)}: Smart Remix`;
+  return baseTitle(req, songs);
+}
+
+function baseTitle(req: Pick<RemixRequest, 'kind' | 'artistName'>, songs: TrackRow[]): string {
   if (req.kind === 'evolution')
     return `${req.artistName ?? songs[0]?.artist ?? 'Artist'}: Evolution`;
   if (req.kind === 'album') return `${songs[0]?.album ?? 'Album'}: Album Remix`;
@@ -247,6 +259,16 @@ async function chooseSongs(
       tracks: albumRemixSongs(await albumTracks(db, req.albumId), await remixTrackIds(db)),
       captions,
     };
+  }
+  if (req.rules) {
+    const { tracks } = await smartRemixSongs(db, req.rules);
+    if (tracks.length < 2)
+      throw new Error(
+        tracks.length
+          ? 'Only one song matches these rules. A smart remix needs at least two'
+          : 'No songs match these rules',
+      );
+    return { tracks, captions };
   }
   const ids = req.trackIds ?? [];
   const tracks = await getTracksByIds(db, ids);
@@ -418,6 +440,8 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
         plan,
         seed,
         createdAt: now,
+        rules: req.rules ?? null,
+        rulesName: req.rules ? (req.rulesName ?? null) : null,
       });
       return id;
     });

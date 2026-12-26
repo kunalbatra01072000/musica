@@ -321,3 +321,32 @@ export const FIELD_LABEL: Record<RuleField, string> = {
   favorite: 'Favorite',
   mood: 'Mood',
 };
+
+/** A rule in words ("Artist is any of Demi Lovato, Katy Perry"), for summaries. */
+export function describeRule(r: Rule): string {
+  const label = FIELD_LABEL[r.field];
+  const show = (v: string | number | undefined) =>
+    r.field === 'mood' ? (moodById(String(v ?? ''))?.title ?? String(v ?? '')) : String(v ?? '');
+  if (isMultiOp(r.op)) return `${label} ${OP_LABEL[r.op]} ${(r.values ?? []).map(show).join(', ')}`;
+  switch (r.op) {
+    case 'isTrue':
+    case 'isFalse':
+      return `${label}: ${OP_LABEL[r.op]}`;
+    case 'between':
+      return `${label} ${r.value}–${r.value2}`;
+    case 'inLast':
+    case 'notInLast':
+      return `${label} ${OP_LABEL[r.op]} ${r.value} days`;
+    case 'never':
+      return `${label}: never`;
+    default:
+      return `${label} ${OP_LABEL[r.op]} ${show(r.value)}`;
+  }
+}
+
+/** Rules in words: all of them joined with " · ", any of them with " or " (groups in brackets). */
+export function describeRules(g: RuleGroup, nested = false): string {
+  const parts = g.rules.map((r) => (isGroup(r) ? describeRules(r, true) : describeRule(r)));
+  const text = parts.join(g.match === 'all' ? ' · ' : ' or ');
+  return nested && parts.length > 1 ? `(${text})` : text;
+}

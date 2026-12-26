@@ -7,8 +7,10 @@ import {
 } from '../db/repos/library';
 import type { Db } from '../db/types';
 import { setSongMood } from '../db/repos/mood';
+import { addRemix, getRemixByTrack, rulesMood, smartRemixSongs } from '../db/repos/remix';
+import type { RemixPlan } from '../remix/plan';
 import { createPlaylist, getPlaylist, parseRules } from '../db/repos/playlists';
-import { compileRules, type SmartRules } from '../playlists/rules';
+import { compileRules, describeRules, type SmartRules } from '../playlists/rules';
 import { decadePresets, rankSuggestions, valueSuggestions } from '../playlists/suggest';
 import { testDb } from './fixtures/db';
 
@@ -196,5 +198,99 @@ describe('rules with several values', () => {
       '{"root":{"match":"all","rules":[{"field":"genre","op":"contains","value":"rock"}]}}',
     )!;
     expect(await countRules(db, old)).toBe(4);
+  });
+});
+
+describe('smart remixes', () => {
+  it('picks matching songs, never remixes or short songs, best mood fit or most played first', async () => {
+    const db = await testDb();
+    const rock: number[] = [];
+    for (let i = 0; i < 30; i++)
+      rock.push(await addSong(db, `Rock ${i}`, 'Band', 'LP', 2010, ['Rock'], i));
+    const short = await addSong(db, 'Interlude', 'Band', 'LP', 2010, ['Rock'], 99);
+    await db.run('UPDATE tracks SET duration = 30 WHERE id = ?', [short]);
+    // An earlier remix tagged Rock is a library song too, but never a source.
+    await addRemix(db, {
+      trackId: rock[29]!,
+      kind: 'mix',
+      artistId: null,
+      albumId: null,
+      sources: [rock[0]!, rock[1]!],
+      keepOrder: false,
+      plan: {} as RemixPlan,
+      seed: 1,
+      createdAt: 1,
+    });
+    const rules: SmartRules = {
+      root: { match: 'all', rules: [{ field: 'genre', op: 'is', value: 'rock' }] },
+    };
+    const { tracks, matched } = await smartRemixSongs(db, rules);
+    expect(matched).toBe(29);
+    expect(tracks).toHaveLength(25);
+    // Most played first: Rock 28 (28 plays) down to Rock 4.
+    expect(tracks[0]!.title).toBe('Rock 28');
+    expect(tracks.at(-1)!.title).toBe('Rock 4');
+    expect((await smartRemixSongs(db, { ...rules, limit: 3 })).tracks).toHaveLength(3);
+
+    // With a mood rule, the songs picked for that mood come first.
+    await setSongMood(db, [rock[2]!, rock[3]!], 'energy');
+    const energy: SmartRules = {
+      root: {
+        match: 'all',
+        rules: [
+          { field: 'genre', op: 'is', value: 'Rock' },
+          { field: 'mood', op: 'isAnyOf', values: ['energy', 'dance'] },
+        ],
+      },
+    };
+    expect(rulesMood(energy.root)).toBe('energy');
+    const mood = await smartRemixSongs(db, energy);
+    expect(
+      mood.tracks
+        .slice(0, 2)
+        .map((t) => t.title)
+        .sort(),
+    ).toEqual(['Rock 2', 'Rock 3']);
+  });
+
+  it('keeps the rules with the remix and describes them', async () => {
+    const db = await testDb();
+    const id = await addSong(db, 'Mix', 'musica', 'musica Remixes', 2026, []);
+    const rules: SmartRules = {
+      root: {
+        match: 'all',
+        rules: [
+          { field: 'genre', op: 'is', value: 'Rock' },
+          { field: 'artist', op: 'isAnyOf', values: ['Demi Lovato', 'Katy Perry'] },
+          { field: 'mood', op: 'isAnyOf', values: ['energy', 'dance'] },
+          {
+            match: 'any',
+            rules: [
+              { field: 'year', op: 'lt', value: 2013 },
+              { field: 'favorite', op: 'isTrue' },
+            ],
+          },
+        ],
+      },
+    };
+    await addRemix(db, {
+      trackId: id,
+      kind: 'mix',
+      artistId: null,
+      albumId: null,
+      sources: [],
+      keepOrder: false,
+      plan: {} as RemixPlan,
+      seed: 1,
+      createdAt: 1,
+      rules,
+      rulesName: 'Rock Demi Katy',
+    });
+    const r = (await getRemixByTrack(db, id))!;
+    expect(r.rules).toEqual(rules);
+    expect(r.rulesName).toBe('Rock Demi Katy');
+    expect(describeRules(rules.root)).toBe(
+      'Genre is Rock · Artist is any of Demi Lovato, Katy Perry · Mood is any of Energy, Dance · (Year < 2013 or Favorite: yes)',
+    );
   });
 });

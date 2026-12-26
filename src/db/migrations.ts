@@ -380,6 +380,12 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE tracks ADD COLUMN genres_user INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE tracks ADD COLUMN mood_user TEXT;
   `,
+  // Smart remixes: custom mixes whose songs come from smart rules (JSON SmartRules), re-evaluated
+  // by Remix again; rules_name is the smart playlist they came from (the remix's title).
+  `
+  ALTER TABLE remixes ADD COLUMN rules TEXT;
+  ALTER TABLE remixes ADD COLUMN rules_name TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

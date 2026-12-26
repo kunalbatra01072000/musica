@@ -1,5 +1,8 @@
 import type { Rhythm } from '../../remix/analyze';
 import type { RemixPlan } from '../../remix/plan';
+import { compileRules, isGroup, type RuleGroup, type SmartRules } from '../../playlists/rules';
+import type { MoodId } from '../../mood/moods';
+import { MAX_SONGS } from '../../remix/select';
 import type { Db } from '../types';
 import { releaseTypeSql, TRACK_SELECT, type TrackRow } from './library';
 
@@ -16,6 +19,10 @@ export interface Remix {
   plan: RemixPlan;
   seed: number;
   createdAt: number;
+  /** Smart remixes: the rules that choose the songs (re-evaluated by Remix again). */
+  rules?: SmartRules | null;
+  /** The smart playlist the rules came from. */
+  rulesName?: string | null;
 }
 
 interface RemixDbRow {
@@ -29,6 +36,8 @@ interface RemixDbRow {
   plan: string;
   seed: number;
   created_at: number;
+  rules: string | null;
+  rules_name: string | null;
 }
 
 const toRemix = (r: RemixDbRow): Remix => ({
@@ -42,6 +51,8 @@ const toRemix = (r: RemixDbRow): Remix => ({
   plan: JSON.parse(r.plan) as RemixPlan,
   seed: r.seed,
   createdAt: r.created_at,
+  rules: r.rules ? (JSON.parse(r.rules) as SmartRules) : null,
+  rulesName: r.rules_name,
 });
 
 export async function getRhythm(db: Db, trackId: number, version: number): Promise<Rhythm | null> {
@@ -73,8 +84,9 @@ export async function saveRhythm(
 
 export async function addRemix(db: Db, r: Omit<Remix, 'id'>): Promise<number> {
   const res = await db.run(
-    `INSERT INTO remixes (track_id, kind, artist_id, album_id, sources, keep_order, plan, seed, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO remixes (track_id, kind, artist_id, album_id, sources, keep_order, plan, seed, created_at,
+       rules, rules_name)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       r.trackId,
       r.kind,
@@ -85,6 +97,8 @@ export async function addRemix(db: Db, r: Omit<Remix, 'id'>): Promise<number> {
       JSON.stringify(r.plan),
       r.seed,
       r.createdAt,
+      r.rules ? JSON.stringify(r.rules) : null,
+      r.rulesName ?? null,
     ],
   );
   return res.lastInsertRowId;
@@ -261,4 +275,50 @@ export async function setAlbumYearIfMissing(db: Db, albumId: number, year: numbe
 
 export async function setTrackYearIfMissing(db: Db, trackId: number, year: number): Promise<void> {
   await db.run('UPDATE tracks SET year = ? WHERE id = ? AND year IS NULL', [year, trackId]);
+}
+
+// ---------- Smart remixes ----------
+
+/** Songs shorter than this aren't remixed (as in the song picker). */
+export const MIN_REMIX_SECONDS = 45;
+
+/** The first mood the rules ask for (not under "is not" / "is none of"), to order by its fit. */
+export function rulesMood(g: RuleGroup): MoodId | null {
+  for (const r of g.rules) {
+    if (isGroup(r)) {
+      const m = rulesMood(r);
+      if (m) return m;
+    } else if (r.field === 'mood') {
+      if (r.op === 'is' && r.value) return String(r.value) as MoodId;
+      if (r.op === 'isAnyOf' && r.values?.length) return r.values[0] as MoodId;
+    }
+  }
+  return null;
+}
+
+/**
+ * The songs a smart remix uses: those matching the rules, without remixes, long-form audio or
+ * songs under 45 s. At most MAX_SONGS (or the rules' limit): the best fit for the rules' mood
+ * first (or their mood sort), else the most played.
+ */
+export async function smartRemixSongs(
+  db: Db,
+  rules: SmartRules,
+  { seed = 0, now = Date.now() }: { seed?: number; now?: number } = {},
+): Promise<{ tracks: TrackRow[]; matched: number }> {
+  const mood = rules.sort?.field === 'mood' ? (rules.sort.mood ?? null) : rulesMood(rules.root);
+  const c = compileRules(
+    { root: rules.root, sort: mood ? { field: 'mood', dir: 'desc', mood } : undefined },
+    now,
+    seed,
+  );
+  const orderBy = mood ? c.orderBy : 't.play_count DESC, t.last_played_at DESC NULLS LAST, t.id';
+  const rows = await db.all<TrackRow>(
+    `${TRACK_SELECT} WHERE ${c.where} AND t.id NOT IN (SELECT track_id FROM remixes)
+       AND t.duration >= ${MIN_REMIX_SECONDS} ORDER BY ${orderBy}`,
+    c.params,
+  );
+  const ok = rows.filter((t) => !t.longForm);
+  const cap = Math.min(MAX_SONGS, rules.limit && rules.limit > 0 ? rules.limit : MAX_SONGS);
+  return { tracks: ok.slice(0, cap), matched: ok.length };
 }

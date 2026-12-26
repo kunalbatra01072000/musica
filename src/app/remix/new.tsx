@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -13,7 +13,16 @@ import {
   listTracks,
   type TrackRow,
 } from '@/db/repos/library';
-import { artistSongsByYear, remixTrackIds, undatedArtistSongs } from '@/db/repos/remix';
+import {
+  artistSongsByYear,
+  remixTrackIds,
+  rulesMood,
+  smartRemixSongs,
+  undatedArtistSongs,
+} from '@/db/repos/remix';
+import { getPlaylist, parseRules } from '@/db/repos/playlists';
+import { type RuleGroup, type SmartRules, validateRules } from '@/playlists/rules';
+import { defaultRule, RulesEditor } from '@/playlists/ui/RulesEditor';
 import { preparedTrackIds } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
 import { findReleaseYears } from '@/online/findYears';
@@ -59,10 +68,13 @@ import {
  * and mixes them. ?ids= preselects songs (from a selection, album or playlist).
  */
 export default function NewRemix() {
-  const { ids, artist, album, since } = useLocalSearchParams<{
+  const { ids, artist, album, since, smart, playlist } = useLocalSearchParams<{
     ids?: string;
     artist?: string;
     album?: string;
+    /** Smart remix: songs chosen by rules (?playlist= starts from a smart playlist's rules). */
+    smart?: string;
+    playlist?: string;
     /** "Change songs": when the evolution was made (epoch ms), to bring in eras added since. */
     since?: string;
   }>();
@@ -79,6 +91,8 @@ export default function NewRemix() {
 
   let body;
   if (running) body = <RemixProgress />;
+  else if (smart || playlist)
+    body = <SmartRemix playlistId={playlist ? Number(playlist) : null} onStart={start} />;
   else if (albumId !== null) body = <AlbumRemix albumId={albumId} onStart={start} />;
   else if (artistId !== null)
     body = (
@@ -317,6 +331,27 @@ function PickForRemix({
           ),
         }}
       />
+      <Pressable
+        onPress={() => router.setParams({ smart: '1' })}
+        style={({ pressed }) => [
+          styles.smartEntry,
+          { backgroundColor: colors.accentSoft },
+          pressed && { opacity: 0.7 },
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel="Smart remix: songs chosen by rules"
+      >
+        <Ionicons name="sparkles" size={20} color={colors.accent} />
+        <View style={{ flex: 1 }}>
+          <Txt variant="callout" tone="accent" style={{ fontWeight: '700' }}>
+            Smart remix
+          </Txt>
+          <Txt variant="caption" tone="secondary">
+            Let rules pick the songs (genre, artist, mood…). Remix again picks again.
+          </Txt>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={colors.accent} />
+      </Pressable>
       <View style={[styles.box, { backgroundColor: colors.fill }]}>
         <Ionicons name="search" size={17} color={colors.textSecondary} />
         <TextInput
@@ -417,6 +452,126 @@ function PickForRemix({
     </View>
   );
 }
+
+/** Smart remix: rules (as in smart playlists) choose the songs, at most MAX_SONGS. */
+function SmartRemix({
+  playlistId,
+  onStart,
+}: {
+  playlistId: number | null;
+  onStart: (r: RemixRequest) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const { data: pl } = useQuery(
+    async (db) => (playlistId ? getPlaylist(db, playlistId) : null),
+    [playlistId],
+  );
+  const saved = pl ? parseRules(pl.rules) : null;
+  const [edited, setEdited] = useState<RuleGroup | null>(null);
+  const root = edited ?? saved?.root ?? { match: 'all', rules: [defaultRule()] };
+  const rules: SmartRules = {
+    root,
+    sort: saved?.sort?.field === 'mood' ? saved.sort : undefined,
+    limit: saved?.limit,
+  };
+  const error = validateRules(rules);
+  const key = JSON.stringify(rules);
+  const { data } = useQuery(
+    async (db) => (error ? null : smartRemixSongs(db, JSON.parse(key) as SmartRules)),
+    [key, error],
+  );
+  const [scale, setScale] = useState(1);
+  const songs = data?.tracks ?? [];
+  // A remix named after the playlist only while it uses the playlist's rules as they are.
+  const name = saved && !edited ? pl?.name : undefined;
+  return (
+    <View style={{ flex: 1 }}>
+      <Stack.Screen
+        options={{
+          title: name ? `Smart remix: ${name}` : 'Smart remix',
+          headerLeft: () => (
+            <IconButton name="close" label="Cancel" onPress={() => router.back()} />
+          ),
+        }}
+      />
+      <ScrollView
+        contentContainerStyle={{ padding: layout.gutter, gap: space.lg, paddingBottom: 340 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Txt variant="subhead" tone="secondary">
+          The songs that match these rules, mixed into one. Remix again picks them again, so songs
+          you add later that match can join.
+        </Txt>
+        <RulesEditor group={root} onChange={setEdited} />
+        {songs.length > 0 && (
+          <View style={{ gap: space.xs }}>
+            <Txt variant="headline">In the remix</Txt>
+            {songs.map((t) => (
+              <View key={t.id} style={styles.smartRow}>
+                <Artwork uri={t.artwork} size={40} seed={t.album ?? t.title} />
+                <View style={{ flex: 1 }}>
+                  <Txt variant="callout" numberOfLines={1}>
+                    {t.title}
+                  </Txt>
+                  <Txt variant="caption" tone="secondary" numberOfLines={1}>
+                    {t.artist}
+                  </Txt>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+      </ScrollView>
+      <View
+        style={[
+          styles.panel,
+          {
+            backgroundColor: colors.elevated,
+            borderColor: colors.separator,
+            paddingBottom: insets.bottom + space.md,
+          },
+        ]}
+      >
+        <Txt variant="caption" tone={songs.length < 2 && !error ? 'danger' : 'secondary'}>
+          {error
+            ? 'Finish the rules'
+            : !data
+              ? ' '
+              : songs.length < 2
+                ? songs.length
+                  ? 'Only one song matches. Loosen the rules for at least two.'
+                  : 'No songs match these rules (remixes, audiobooks and songs under 45 s are left out).'
+                : data.matched > songs.length
+                  ? `${data.matched} songs match; the ${songs.length} ${rulesMoodLabel(rules)} are used.`
+                  : `${plural(songs.length, 'song')} match.`}
+        </Txt>
+        {songs.length >= 2 && (
+          <LengthSlider
+            durations={songs.map((t) => t.duration)}
+            scale={scale}
+            onChange={setScale}
+          />
+        )}
+        <Button
+          title={
+            songs.length < 2
+              ? 'Needs at least 2 songs'
+              : `Make smart remix · ${plural(songs.length, 'song')}`
+          }
+          icon="sparkles"
+          disabled={!!error || songs.length < 2}
+          onPress={() => onStart({ kind: 'mix', rules, rulesName: name, scale })}
+        />
+      </View>
+    </View>
+  );
+}
+
+const rulesMoodLabel = (r: SmartRules) =>
+  r.sort?.field === 'mood' || rulesMood(r.root)
+    ? 'best mood fits'
+    : 'most played';
 
 function Evolution({
   artistId,
@@ -528,7 +683,9 @@ function Evolution({
           icon: 'swap-horizontal-outline' as const,
           onPress: () =>
             setPicks(
-              sortEras(eras.map((e, k) => (k === i ? { song: o, caption: swapCaption(o, era) } : e))),
+              sortEras(
+                eras.map((e, k) => (k === i ? { song: o, caption: swapCaption(o, era) } : e)),
+              ),
             ),
         })),
         {
@@ -722,6 +879,16 @@ function Evolution({
 }
 
 const styles = StyleSheet.create({
+  smartEntry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    marginHorizontal: layout.gutter,
+    marginTop: space.md,
+    padding: space.md,
+    borderRadius: radius.lg,
+  },
+  smartRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, height: 52 },
   box: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -71,6 +71,16 @@ export default function PlaylistScreen() {
     showActions({
       title: playlist.name,
       actions: [
+        ...(smart
+          ? [
+              {
+                label: 'Smart remix',
+                icon: 'sparkles-outline' as const,
+                onPress: () =>
+                  router.push({ pathname: '/remix/new', params: { playlist: String(pid) } }),
+              },
+            ]
+          : []),
         smart
           ? {
               label: 'Edit rules',

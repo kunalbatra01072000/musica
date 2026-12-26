@@ -5,7 +5,8 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getTrack, getTracksByIds, type TrackRow } from '@/db/repos/library';
-import { artistSongsByYear, getRemixByTrack } from '@/db/repos/remix';
+import { artistSongsByYear, getRemixByTrack, smartRemixSongs } from '@/db/repos/remix';
+import { describeRules } from '@/playlists/rules';
 import { useQuery } from '@/hooks/useQuery';
 import { playCurrentFrom, playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
@@ -66,10 +67,20 @@ export default function RemixScreen() {
               remix.createdAt,
             ).filter((e) => e.isNew)
           : [];
+      // Smart remixes: songs that match the rules now but aren't in this take.
+      const inMix = new Set(remix?.sources ?? []);
+      const newMatches = remix?.rules
+        ? (
+            await smartRemixSongs(db, remix.rules).catch(() => ({ tracks: [] as TrackRow[] }))
+          ).tracks
+            .filter((t) => !inMix.has(t.id))
+            .map((t) => t.title)
+        : [];
       return {
         track,
         remix,
         newEras,
+        newMatches,
         sources: new Map<number, TrackRow>(sources.map((t) => [t.id, t])),
       };
     },
@@ -104,6 +115,9 @@ export default function RemixScreen() {
       albumId: remix.albumId ?? undefined,
       keepOrder: remix.keepOrder,
       scale: remix.plan.scale ?? 1,
+      // A smart remix picks its songs from its rules again, so new matches can join.
+      rules: remix.rules ?? undefined,
+      rulesName: remix.rulesName ?? undefined,
       // An evolution keeps its songs (as picked or swapped) and their captions.
       captions: Object.fromEntries(
         remix.plan.chapters.filter((c) => c.caption).map((c) => [c.trackId, c.caption!]),
@@ -135,7 +149,9 @@ export default function RemixScreen() {
                 ? `Evolution${years.length > 1 ? ` · ${years[0]}–${years[years.length - 1]}` : ''}`
                 : remix.kind === 'album'
                   ? 'Album remix'
-                  : 'Remix'}{' '}
+                  : remix.rules
+                    ? 'Smart remix'
+                    : 'Remix'}{' '}
               · {plural(chapters.length, 'song')} · {fmtDuration(track.duration)}
             </Txt>
           )}
@@ -150,10 +166,26 @@ export default function RemixScreen() {
               style={{ flex: 1 }}
             />
           </View>
+          {!!remix?.rules && (
+            <View style={[styles.rules, { backgroundColor: colors.fill }]}>
+              <Ionicons name="sparkles" size={16} color={colors.accent} />
+              <Txt variant="subhead" style={{ flex: 1 }} accessibilityLabel="Rules">
+                {describeRules(remix.rules.root)}
+              </Txt>
+            </View>
+          )}
+          {!!data?.newMatches.length && (
+            <Txt variant="subhead" tone="accent" style={{ textAlign: 'center' }}>
+              New matches since this remix: {data.newMatches.slice(0, 3).join(', ')}
+              {data.newMatches.length > 3 ? ` and ${data.newMatches.length - 3} more` : ''}
+            </Txt>
+          )}
           <Txt variant="caption" tone="tertiary" style={{ textAlign: 'center' }}>
-            {remix?.kind === 'mix'
-              ? 'Remix again keeps this one and makes a new take: another order, other parts and transitions.'
-              : `Remix again makes a new take (other parts and transitions) that replaces this one: ${remix?.kind === 'album' ? 'an album' : 'an artist'} has one ${remix?.kind === 'album' ? 'album remix' : 'evolution'}.`}
+            {remix?.rules
+              ? 'Remix again keeps this one and makes a new take from the songs that match the rules now.'
+              : remix?.kind === 'mix'
+                ? 'Remix again keeps this one and makes a new take: another order, other parts and transitions.'
+                : `Remix again makes a new take (other parts and transitions) that replaces this one: ${remix?.kind === 'album' ? 'an album' : 'an artist'} has one ${remix?.kind === 'album' ? 'album remix' : 'evolution'}.`}
           </Txt>
           {remix?.kind === 'evolution' && remix.artistId !== null && (
             <>
@@ -247,6 +279,15 @@ export default function RemixScreen() {
 }
 
 const styles = StyleSheet.create({
+  rules: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    borderRadius: radius.lg,
+    alignSelf: 'stretch',
+  },
   hero: { alignItems: 'center', gap: space.sm, paddingHorizontal: layout.gutter },
   buttons: { flexDirection: 'row', gap: space.md, alignSelf: 'stretch', marginTop: space.md },
   section: { paddingHorizontal: layout.gutter, marginTop: space.xxl, marginBottom: space.sm },
