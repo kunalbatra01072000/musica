@@ -58,6 +58,7 @@ import { remixLengthScale } from './settings';
 import { planRemix, type Recipe, type RemixPlan, type RemixSong } from './plan';
 import { pruneReplacedRemixes } from './prune';
 import { planVersus } from './versus';
+import { applySound, SOUNDS } from './sound';
 import { WEEK_MS, weekLabel, WEEKLY_SONGS } from './week';
 
 export const REMIX_ARTIST = 'musica';
@@ -208,6 +209,11 @@ async function syncedLines(db: Db, t: TrackRow): Promise<TimedLine[] | null> {
 }
 
 function remixTitle(req: RemixRequest, songs: TrackRow[]): string {
+  const base = remixBaseTitle(req, songs);
+  return req.recipe?.sound ? `${base} (${SOUNDS[req.recipe.sound].title})` : base;
+}
+
+function remixBaseTitle(req: RemixRequest, songs: TrackRow[]): string {
   if (req.recipe?.mode === 'edit' && songs[0])
     return `${songs[0].title} (${editName(req.recipe.edit ?? 'extended', req.recipe.minutes)})`;
   if (req.recipe?.mode === 'versus' && songs.length === 2)
@@ -391,7 +397,14 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
             recipe: req.recipe,
             features: { tape: !!studio.mixFeatures?.includes('tape') },
           });
-    const plan = made;
+    // Slowed + reverb, Sped up (these change pitch, chosen explicitly) or Lo-fi.
+    const sound = req.recipe?.sound;
+    const plan = sound
+      ? applySound(made, sound, {
+          reverb: !!studio.mixFeatures?.includes('reverb'),
+          crackle: !!studio.mixFeatures?.includes('crackle'),
+        })
+      : made;
 
     // 3. Render.
     check();

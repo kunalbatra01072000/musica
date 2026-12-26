@@ -12,12 +12,14 @@ import type { Rhythm } from '../remix/analyze';
 import { canEdit, editName, planEdit, twins } from '../remix/edit';
 import { parseRecipe, remixLabel } from '../remix/labels';
 import { mashability, planVersus } from '../remix/versus';
+import { applySound, semitonesFor } from '../remix/sound';
 import { weekLabel, WEEK_MS, weeklyStatus } from '../remix/week';
 import {
   journeyArc,
   journeyTempo,
   MAX_STRETCH,
   planRemix,
+  playTime,
   pulse,
   type RemixSong,
 } from '../remix/plan';
@@ -478,6 +480,65 @@ describe('A vs B', () => {
     expect(plan.chapters.map((c) => c.caption)).toEqual(['The beat', 'The vocals']);
     expect(() => planVersus(voc, song(3, 120, 6, { stems: stems(3) }))).toThrow(/Keys clash/);
     expect(remixLabel('mix', { mode: 'versus' })).toBe('A vs B mashup');
+  });
+});
+
+describe('sounds', () => {
+  const songs = [song(1, 124, 0), song(2, 122, 7), song(3, 126, 2)];
+  const plan = planRemix(songs, { seed: 4, keepOrder: true, kind: 'mix' });
+
+  it('slows everything down with the pitch following, in step, with reverb', () => {
+    const slow = applySound(plan, 'slowed', { reverb: true });
+    expect(slow.recipe?.sound).toBe('slowed');
+    expect(slow.duration).toBeCloseTo(plan.duration / 0.85 + 2, 1);
+    slow.clips.forEach((c, i) => {
+      const o = plan.clips[i]!;
+      expect(c.semitones).toBeCloseTo(-2.81, 2);
+      expect(c.at).toBeCloseTo(o.at / 0.85, 2);
+      expect(c.rate[0]![1]).toBeCloseTo(o.rate[0]![1] * 0.85, 3);
+      // Same source, so the same beats line up: timeline length scales exactly.
+      expect(playTime(c.rate, c.from, c.to)).toBeCloseTo(playTime(o.rate, o.from, o.to) / 0.85, 2);
+      expect(c.reverb).toEqual([[c.at, 0.32]]);
+    });
+    expect(slow.chapters[1]!.at).toBeCloseTo(plan.chapters[1]!.at / 0.85, 2);
+    // The plan it came from is untouched, and keeps its key.
+    expect(plan.clips.every((c) => c.semitones === undefined)).toBe(true);
+  });
+
+  it('speeds up higher, and lo-fi keeps the key with crackle and muffled highs', () => {
+    const up = applySound(plan, 'spedup');
+    expect(up.clips[0]!.semitones).toBeCloseTo(3.16, 2);
+    expect(up.clips[0]!.reverb).toBeUndefined();
+    const lofi = applySound(plan, 'lofi', { reverb: true, crackle: true });
+    expect(lofi.duration).toBeCloseTo(plan.duration + 2, 2);
+    expect(lofi.clips.every((c) => c.semitones === undefined)).toBe(true);
+    expect(lofi.clips.every((c) => c.lp.every(([, v]) => v <= 3400) && c.lp.length > 0)).toBe(true);
+    expect(lofi.fx.filter((f) => f.type === 'crackle')).toEqual([
+      { type: 'crackle', at: 0, length: lofi.duration, gain: 1 },
+    ]);
+    // Without those native features: still the same plan, just no crackle or reverb.
+    const plain = applySound(plan, 'lofi');
+    expect(plain.fx.some((f) => f.type === 'crackle')).toBe(false);
+    expect(semitonesFor(0.5)).toBe(-12);
+  });
+
+  it('scales tape clips by speed too', () => {
+    const pair = [song(1, 100, 0), song(2, 140, 0)];
+    let tapePlan = planRemix(pair, { seed: 1, keepOrder: true, kind: 'mix' });
+    for (let seed = 1; seed <= 30 && !tapePlan.clips.some((c) => c.tape); seed++)
+      tapePlan = planRemix(pair, {
+        seed,
+        keepOrder: true,
+        kind: 'mix',
+        recipe: { tricks: 'lots' },
+        features: { tape: true },
+      });
+    const slow = applySound(tapePlan, 'slowed');
+    const before = tapePlan.clips.find((c) => c.tape)!;
+    const after = slow.clips.find((c) => c.tape)!;
+    expect(after.len).toBeCloseTo(before.len! / 0.85, 2);
+    expect(after.speed![0]![1]).toBeCloseTo(before.speed![0]![1] * 0.85, 3);
+    expect(after.semitones).toBeUndefined();
   });
 });
 

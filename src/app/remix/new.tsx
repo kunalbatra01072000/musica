@@ -51,6 +51,7 @@ import { DEFAULT_CADENCE, type Recipe } from '@/remix/plan';
 import { startRemix } from '@/remix/start';
 import { JourneyPicker, type JourneyChoice } from '@/remix/ui/JourneyPicker';
 import { OptionRow } from '@/remix/ui/OptionRow';
+import { type SoundChoice, SoundPicker, soundOf } from '@/remix/ui/SoundPicker';
 import { VersusMaker } from '@/remix/ui/VersusMaker';
 import { RemixProgress } from '@/remix/ui/RemixProgress';
 import { LengthSlider } from '@/remix/ui/LengthSlider';
@@ -168,6 +169,7 @@ function EditSong({ trackId, onStart }: { trackId: number; onStart: (r: RemixReq
   );
   const [edit, setEdit] = useState<EditKind>('extended');
   const [minutes, setMinutes] = useState<number>(LOOP_MINUTES[0]);
+  const [sound, setSound] = useState<SoundChoice>('original');
   const track = data?.track;
   const about = !track
     ? ''
@@ -269,6 +271,7 @@ function EditSong({ trackId, onStart }: { trackId: number; onStart: (r: RemixReq
           {about}
           {edit === 'loop' ? ' · a long one takes a while to make' : ''}
         </Txt>
+        <SoundPicker value={sound} onChange={setSound} />
         <Button
           title={`Make ${EDITS.find((e) => e.value === edit)!.title.toLowerCase()}`}
           icon="color-wand"
@@ -278,7 +281,12 @@ function EditSong({ trackId, onStart }: { trackId: number; onStart: (r: RemixReq
               kind: 'mix',
               trackIds: [trackId],
               keepOrder: true,
-              recipe: { mode: 'edit', edit, ...(edit === 'loop' ? { minutes } : {}) },
+              recipe: {
+                mode: 'edit',
+                edit,
+                ...(edit === 'loop' ? { minutes } : {}),
+                ...(soundOf(sound) ? { sound: soundOf(sound) } : {}),
+              },
             })
           }
         />
@@ -457,8 +465,9 @@ function PickForRemix({
   const [journey, setJourney] = useState<JourneyChoice>('classic');
   const [cadence, setCadence] = useState(DEFAULT_CADENCE);
   const [tricks, setTricks] = useState<Tricks>('some');
+  const [sound, setSound] = useState<SoundChoice>('original');
   const cap = mode === 'medley' ? MAX_MEDLEY_SONGS : MAX_SONGS;
-  const recipe = recipeOf(mode, journey, cadence, tricks);
+  const recipe = recipeOf(mode, journey, cadence, tricks, sound);
   const songs = useMemo(() => data?.songs ?? [], [data]);
   // A preset (selection, album) may include songs that can't be remixed.
   const picked = useMemo(() => {
@@ -609,7 +618,7 @@ function PickForRemix({
           extraData={{ order, auto }}
           keyExtractor={(t) => String(t.id)}
           keyboardDismissMode="on-drag"
-          contentContainerStyle={{ paddingBottom: 510 }}
+          contentContainerStyle={{ paddingBottom: 550 }}
           renderItem={({ item }) => (
             <TrackItem
               track={item}
@@ -705,6 +714,7 @@ function PickForRemix({
           onCadence={setCadence}
         />
         {journey !== 'sleep' && <TricksRow value={tricks} onChange={setTricks} />}
+        <SoundPicker value={sound} onChange={setSound} />
         <Button
           title={
             picked.length < 2
@@ -728,12 +738,14 @@ function recipeOf(
   journey: JourneyChoice,
   cadence: number,
   tricks: Tricks = 'off',
+  sound: SoundChoice = 'original',
 ): Recipe | undefined {
   const r: Recipe = {
     ...(mode === 'medley' ? { mode: 'medley' as const } : {}),
     ...(journey !== 'classic' ? { journey } : {}),
     ...(journey === 'workout' ? { cadence } : {}),
     ...(tricks !== 'off' && journey !== 'sleep' ? { tricks } : {}),
+    ...(soundOf(sound) ? { sound: soundOf(sound) } : {}),
   };
   return Object.keys(r).length ? r : undefined;
 }
@@ -792,6 +804,7 @@ function SmartRemix({
   const [journey, setJourney] = useState<JourneyChoice>('classic');
   const [cadence, setCadence] = useState(DEFAULT_CADENCE);
   const [tricks, setTricks] = useState<Tricks>('some');
+  const [sound, setSound] = useState<SoundChoice>('original');
   const songs = data?.tracks ?? [];
   // A remix named after the playlist only while it uses the playlist's rules as they are.
   const name = saved && !edited ? pl?.name : undefined;
@@ -806,7 +819,7 @@ function SmartRemix({
         }}
       />
       <ScrollView
-        contentContainerStyle={{ padding: layout.gutter, gap: space.lg, paddingBottom: 460 }}
+        contentContainerStyle={{ padding: layout.gutter, gap: space.lg, paddingBottom: 500 }}
         keyboardShouldPersistTaps="handled"
       >
         <Txt variant="subhead" tone="secondary">
@@ -870,6 +883,7 @@ function SmartRemix({
           onCadence={setCadence}
         />
         {journey !== 'sleep' && <TricksRow value={tricks} onChange={setTricks} />}
+        <SoundPicker value={sound} onChange={setSound} />
         <Button
           title={
             songs.length < 2
@@ -884,7 +898,7 @@ function SmartRemix({
               rules,
               rulesName: name,
               scale,
-              recipe: recipeOf('mix', journey, cadence, tricks),
+              recipe: recipeOf('mix', journey, cadence, tricks, sound),
             })
           }
         />
