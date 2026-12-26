@@ -28,7 +28,7 @@ import { CROSSFADE_OPTIONS, fmtRate, SPEEDS } from '@/player/crossfade';
 import { loadPlayerPrefs, setCrossfade, setRate, setSmartShuffle } from '@/player/engine';
 import { usePlayer } from '@/player/store';
 import { REMIX_LENGTHS, type RemixLength } from '@/remix/length';
-import { loadRemixLengths, setRemixLength, useRemixLengths } from '@/remix/settings';
+import { loadRemixLengths, setRemixLength, setWeeklyAuto, useRemixLengths } from '@/remix/settings';
 import { toast, useToast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
@@ -518,6 +518,23 @@ function RemixSection() {
         title="Evolution remixes"
         value={REMIX_LENGTHS[lengths.evolution].label}
         onPress={() => pick('evolution', 'Evolution remix length')}
+      />
+      <Divider inset={56} />
+      <Row
+        icon="calendar"
+        color="#2CB67D"
+        title="Your week in a mix, every week"
+        subtitle="Made while musica is open, from what you played most"
+        right={
+          <Switch
+            value={lengths.weeklyAuto}
+            onValueChange={(v) => {
+              haptic.tap();
+              void setWeeklyAuto(v);
+            }}
+            accessibilityLabel="Make your week in a mix every week"
+          />
+        }
       />
     </Card>
   );

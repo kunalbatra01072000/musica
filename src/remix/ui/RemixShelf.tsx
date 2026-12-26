@@ -9,12 +9,18 @@ import { layout, radius, space } from '../../theme/tokens';
 import { Artwork, PressableScale, SectionHeader, Txt } from '../../ui/primitives';
 import { remixAvailable } from '../job';
 import { parseRecipe, remixLabel } from '../labels';
+import { startRemix } from '../start';
+import { weekLabel, weeklyStatus } from '../week';
 
 /** Home: make a remix, your remixes, and artists whose evolution could be a remix. */
 export function RemixShelf({ tile }: { tile: number }) {
   const { data } = useQuery(async (db) => {
-    const [mine, artists] = await Promise.all([listRemixTracks(db, 12), evolutionArtists(db, 10)]);
-    return { mine, artists };
+    const [mine, artists, week] = await Promise.all([
+      listRemixTracks(db, 12),
+      evolutionArtists(db, 10),
+      weeklyStatus(db),
+    ]);
+    return { mine, artists, week, weekOf: weekLabel(Date.now()) };
   });
   if (!remixAvailable() || !data) return null;
   return (
@@ -41,6 +47,32 @@ export function RemixShelf({ tile }: { tile: number }) {
             Pick songs, musica mixes them
           </Txt>
         </PressableScale>
+        {data.week.due && (
+          <PressableScale
+            style={{ width: tile, gap: 6 }}
+            onPress={() => void startRemix({ kind: 'mix', recipe: { mode: 'weekly' } })}
+            accessibilityLabel="Make your week in a mix"
+          >
+            <LinearGradient
+              colors={['#2CB67D', '#1F6FEB']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={[styles.newCard, { width: tile, height: tile }]}
+            >
+              <Ionicons name="calendar" size={34} color="#fff" />
+              <Txt
+                variant="callout"
+                tone="white"
+                style={{ fontWeight: '700', textAlign: 'center' }}
+              >
+                Your week{'\n'}in a mix
+              </Txt>
+            </LinearGradient>
+            <Txt variant="subhead" tone="secondary" numberOfLines={2}>
+              {data.week.songs} songs you played most · {data.weekOf}
+            </Txt>
+          </PressableScale>
+        )}
         {data.mine.map((t) => (
           <PressableScale
             key={t.id}

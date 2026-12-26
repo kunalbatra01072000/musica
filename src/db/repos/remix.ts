@@ -159,7 +159,7 @@ export async function remixesWithSongs(db: Db, songIds: number[]): Promise<numbe
 
 /**
  * Remix songs replaced by a newer one: an artist has one evolution and an album one remix (the
- * latest). Custom mixes are all kept.
+ * latest), and there's one "Your week in a mix". Custom mixes are all kept.
  */
 export async function replacedRemixTracks(db: Db): Promise<number[]> {
   const rows = await db.all<{ id: number }>(
@@ -168,9 +168,56 @@ export async function replacedRemixTracks(db: Db): Promise<number[]> {
        SELECT 1 FROM remixes n WHERE n.kind = r.kind
          AND ((r.kind = 'evolution' AND n.artist_id = r.artist_id)
            OR (r.kind = 'album' AND n.album_id = r.album_id))
+         AND (n.created_at > r.created_at OR (n.created_at = r.created_at AND n.id > r.id)))
+     UNION
+     SELECT r.track_id AS id FROM remixes r
+     WHERE ${WEEKLY} AND EXISTS (
+       SELECT 1 FROM remixes n WHERE ${WEEKLY.split('r.').join('n.')}
          AND (n.created_at > r.created_at OR (n.created_at = r.created_at AND n.id > r.id)))`,
   );
   return rows.map((r) => r.id);
+}
+
+const WEEKLY = `json_extract(r.plan, '$.recipe.mode') = 'weekly'`;
+
+/** The latest "Your week in a mix", if one was made. */
+export function latestWeekly(db: Db): Promise<{ trackId: number; createdAt: number } | null> {
+  return db.get(
+    `SELECT r.track_id AS trackId, r.created_at AS createdAt FROM remixes r WHERE ${WEEKLY}
+     ORDER BY r.created_at DESC, r.id DESC LIMIT 1`,
+  );
+}
+
+/**
+ * What you played most since `since` (epoch ms), most plays first (then most recent): songs
+ * that can be remixed, one take of each song, at most `limit`.
+ */
+export async function playedSince(
+  db: Db,
+  since: number,
+  limit: number,
+): Promise<(TrackRow & { weekPlays: number })[]> {
+  const rows = await db.all<TrackRow & { weekPlays: number; lastAt: number }>(
+    `${TRACK_SELECT.replace(
+      'SELECT',
+      `SELECT (SELECT COUNT(*) FROM play_events e WHERE e.track_id = t.id AND e.played_at >= ?) AS weekPlays,
+        (SELECT MAX(e.played_at) FROM play_events e WHERE e.track_id = t.id) AS lastAt,`,
+    )}
+     WHERE t.id IN (SELECT track_id FROM play_events WHERE played_at >= ?)
+       AND t.id NOT IN (SELECT track_id FROM remixes) AND t.duration >= 45
+     ORDER BY weekPlays DESC, lastAt DESC, t.id`,
+    [since, since],
+  );
+  const seen = new Set<string>();
+  const out: (TrackRow & { weekPlays: number })[] = [];
+  for (const t of rows) {
+    const k = `${t.title.toLowerCase().trim()}|${(t.artist ?? '').toLowerCase()}`;
+    if (t.longForm || seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 export interface EraSong {

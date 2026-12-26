@@ -1,3 +1,5 @@
+import { AppState } from 'react-native';
+
 import type { Db } from './db/types';
 import { onSongsEdited } from './db/repos/library';
 import { onLyricsChanged } from './db/repos/lyrics';
@@ -10,6 +12,7 @@ import { startEnrich } from './online/enrich';
 import { loadOnline, useOnline } from './online/settings';
 import { refreshRemixLyrics } from './remix/lyrics';
 import { pruneReplacedRemixes } from './remix/prune';
+import { maybeMakeWeeklyMix } from './remix/weekly';
 import { bumpLibrary } from './store/library';
 import { loadStudioSettings } from './studio/model';
 import { cleanupStudioFiles } from './studio/prepare';
@@ -19,6 +22,8 @@ import { resumePrepareQueue } from './studio/queue';
 export const MAINTENANCE_DELAY_MS = 3000;
 /** Background loops (lookups, analysis, lyrics) start after this, once Home has loaded. */
 export const LOOPS_DELAY_MS = 5000;
+/** The weekly mix (when it's on and due) waits for the rest to settle. */
+export const WEEKLY_DELAY_MS = 90_000;
 
 /**
  * Everything the app starts in the background, loaded (with `require`) and run after the first
@@ -95,6 +100,13 @@ export function startBackgroundWork(db: Db): () => void {
     void analyzeNewTracks().catch(() => {});
     void autoLyricsForNewTracks().catch(() => {});
   });
+
+  // "Your week in a mix", when it's on and due: a while after launch, and when musica comes back.
+  later(WEEKLY_DELAY_MS, () => void maybeMakeWeeklyMix().catch(() => {}));
+  const app = AppState.addEventListener('change', (s) => {
+    if (s === 'active' && !stopped) void maybeMakeWeeklyMix().catch(() => {});
+  });
+  offs.push(() => app.remove());
 
   return () => {
     stopped = true;

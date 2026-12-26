@@ -36,8 +36,11 @@ export interface RemixSong {
  * of take. All optional; a plain DJ mix has none.
  */
 export interface Recipe {
-  /** medley: just the hooks, fast cuts. edit: one song re-arranged on its bars. */
-  mode?: 'medley' | 'edit';
+  /**
+   * medley: just the hooks, fast cuts. edit: one song re-arranged on its bars. weekly: what you
+   * played most this week (one is kept; a new one replaces it).
+   */
+  mode?: 'medley' | 'edit' | 'weekly';
   /** Decade megamix (a medley): the decade's most played songs, oldest first ("2010"). */
   decade?: number;
   /** Edits: an extended mix, a radio edit, or an endless-feeling loop. */

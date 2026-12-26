@@ -183,11 +183,13 @@ export default function RemixScreen() {
             </Txt>
           )}
           <Txt variant="caption" tone="tertiary" style={{ textAlign: 'center' }}>
-            {remix?.rules
-              ? 'Remix again keeps this one and makes a new take from the songs that match the rules now.'
-              : remix?.kind === 'mix'
-                ? 'Remix again keeps this one and makes a new take: another order, other parts and transitions.'
-                : `Remix again makes a new take (other parts and transitions) that replaces this one: ${remix?.kind === 'album' ? 'an album' : 'an artist'} has one ${remix?.kind === 'album' ? 'album remix' : 'evolution'}.`}
+            {remix?.plan.recipe?.mode === 'weekly'
+              ? 'Remix again mixes the songs you played most in the last seven days, replacing this one (there’s one weekly mix).'
+              : remix?.rules
+                ? 'Remix again keeps this one and makes a new take from the songs that match the rules now.'
+                : remix?.kind === 'mix'
+                  ? 'Remix again keeps this one and makes a new take: another order, other parts and transitions.'
+                  : `Remix again makes a new take (other parts and transitions) that replaces this one: ${remix?.kind === 'album' ? 'an album' : 'an artist'} has one ${remix?.kind === 'album' ? 'album remix' : 'evolution'}.`}
           </Txt>
           {remix?.kind === 'evolution' && remix.artistId !== null && (
             <>

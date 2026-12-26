@@ -1,9 +1,17 @@
 import { insertTrack, upsertAlbum, upsertArtist } from '../db/repos/library';
-import { addRemix, decadeSongs, listRemixTracks, remixDecades } from '../db/repos/remix';
+import {
+  addRemix,
+  decadeSongs,
+  listRemixTracks,
+  playedSince,
+  remixDecades,
+  replacedRemixTracks,
+} from '../db/repos/remix';
 import type { Db } from '../db/types';
 import type { Rhythm } from '../remix/analyze';
 import { canEdit, editName, planEdit, twins } from '../remix/edit';
 import { parseRecipe, remixLabel } from '../remix/labels';
+import { weekLabel, WEEK_MS, weeklyStatus } from '../remix/week';
 import {
   journeyArc,
   journeyTempo,
@@ -329,6 +337,64 @@ describe('DJ tricks', () => {
       recipe: { journey: 'sleep', tricks: 'lots' },
     });
     expect(sleep.clips.length).toBe(2);
+  });
+});
+
+describe('your week in a mix', () => {
+  it('picks the week’s most played songs and keeps one weekly mix', async () => {
+    const db = await testDb();
+    const now = Date.UTC(2026, 11, 26, 12);
+    const a = await addSong(db, 'Often', {});
+    const b = await addSong(db, 'Sometimes', {});
+    const c = await addSong(db, 'Once', {});
+    const old = await addSong(db, 'Last month', {});
+    const short = await addSong(db, 'Skit', { duration: 20 });
+    const play = async (id: number, at: number, times = 1) => {
+      for (let k = 0; k < times; k++)
+        await db.run('INSERT INTO play_events (track_id, played_at, completed) VALUES (?, ?, 1)', [
+          id,
+          at - k,
+        ]);
+    };
+    await play(a, now - 3600e3, 5);
+    await play(b, now - 2 * 86400e3, 2);
+    await play(c, now - 6 * 86400e3);
+    await play(old, now - 30 * 86400e3, 9);
+    await play(short, now - 3600e3, 9);
+    const songs = await playedSince(db, now - WEEK_MS, 15);
+    expect(songs.map((t) => t.id)).toEqual([a, b, c]);
+    expect(songs[0]!.weekPlays).toBe(5);
+    // Three songs isn't enough for a weekly mix; a fourth is.
+    expect((await weeklyStatus(db, now)).due).toBe(false);
+    const d = await addSong(db, 'Fourth', {});
+    await play(d, now - 3600e3);
+    expect(await weeklyStatus(db, now)).toEqual({ songs: 4, latest: null, due: true });
+
+    const weekly = async (title: string, at: number) => {
+      const id = await addSong(db, title, {});
+      await addRemix(db, {
+        trackId: id,
+        kind: 'mix',
+        artistId: null,
+        albumId: null,
+        sources: [],
+        keepOrder: false,
+        plan: { recipe: { mode: 'weekly' } } as never,
+        seed: 1,
+        createdAt: at,
+      });
+      return id;
+    };
+    const first = await weekly('Week 1', now - 8 * 86400e3);
+    const second = await weekly('Week 2', now - 86400e3);
+    expect(await replacedRemixTracks(db)).toEqual([first]);
+    const status = await weeklyStatus(db, now);
+    expect(status.latest?.trackId).toBe(second);
+    expect(status.due).toBe(false);
+    expect((await weeklyStatus(db, now + 7 * 86400e3)).due).toBe(false); // nothing played then
+    expect(weekLabel(now)).toBe('Dec 20–26');
+    expect(weekLabel(Date.UTC(2026, 11, 3, 12))).toBe('Nov 27 – Dec 3');
+    expect(remixLabel('mix', { mode: 'weekly' })).toBe('Your week');
   });
 });
 

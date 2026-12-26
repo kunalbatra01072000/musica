@@ -22,6 +22,7 @@ import {
   addRemix,
   artistSongsByYear,
   decadeSongs,
+  playedSince,
   getRhythm,
   remixTrackIds,
   saveRhythm,
@@ -56,6 +57,7 @@ import { albumRemixSongs, pickEras } from './select';
 import { remixLengthScale } from './settings';
 import { planRemix, type Recipe, type RemixPlan, type RemixSong } from './plan';
 import { pruneReplacedRemixes } from './prune';
+import { WEEK_MS, weekLabel, WEEKLY_SONGS } from './week';
 
 export const REMIX_ARTIST = 'musica';
 export const REMIX_ALBUM = 'musica Remixes';
@@ -207,6 +209,7 @@ async function syncedLines(db: Db, t: TrackRow): Promise<TimedLine[] | null> {
 function remixTitle(req: RemixRequest, songs: TrackRow[]): string {
   if (req.recipe?.mode === 'edit' && songs[0])
     return `${songs[0].title} (${editName(req.recipe.edit ?? 'extended', req.recipe.minutes)})`;
+  if (req.recipe?.mode === 'weekly') return `Your Week in a Mix · ${weekLabel(Date.now())}`;
   if (req.recipe?.decade) return `The ${req.recipe.decade}s: Megamix`;
   const base = req.rules
     ? `${req.rulesName?.trim() || baseTitle({ kind: 'mix' }, songs)}: Smart Remix`
@@ -271,6 +274,11 @@ async function chooseSongs(
       tracks: albumRemixSongs(await albumTracks(db, req.albumId), await remixTrackIds(db)),
       captions,
     };
+  }
+  if (req.recipe?.mode === 'weekly') {
+    const tracks = await playedSince(db, Date.now() - WEEK_MS, WEEKLY_SONGS);
+    if (tracks.length < 2) throw new Error('Play a few more songs this week first');
+    return { tracks, captions };
   }
   if (req.recipe?.decade) {
     const tracks = await decadeSongs(db, req.recipe.decade);
@@ -483,7 +491,8 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
       // Lyrics are a bonus; the remix itself is saved.
     }
     // An artist has one evolution and an album one remix: this one replaces the previous take.
-    if (req.kind !== 'mix') await pruneReplacedRemixes(trackId).catch(() => {});
+    if (req.kind !== 'mix' || req.recipe?.mode === 'weekly')
+      await pruneReplacedRemixes(trackId).catch(() => {});
     bumpLibrary();
     set({ progress: 1 });
     const done = `“${title}” is ready`;
