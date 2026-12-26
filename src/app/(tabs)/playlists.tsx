@@ -10,6 +10,7 @@ import {
   type PlaylistSummary,
 } from '@/db/repos/playlists';
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
+import { customRemixTracks } from '@/db/repos/remix';
 import { WITH_PLAYS, useQuery } from '@/hooks/useQuery';
 import { remixAvailable } from '@/remix/job';
 import { useStudio } from '@/studio/model';
@@ -47,6 +48,35 @@ function playlistActions(p: PlaylistSummary) {
       },
     ],
   });
+}
+
+/** Built in: your own remixes (not evolutions or album remixes), newest first. */
+function RemixesRow() {
+  const { data } = useQuery((db) => customRemixTracks(db), [], { on: WITH_PLAYS });
+  const covers = [
+    ...new Set((data ?? []).map((t) => t.artwork).filter((a): a is string => !!a)),
+  ].slice(0, 4);
+  return (
+    <ListRow
+      title="Remixes"
+      subtitle={
+        data?.length
+          ? `${data.length} ${data.length === 1 ? 'remix' : 'remixes'}`
+          : 'Pick songs and musica mixes them into one'
+      }
+      left={
+        <Mosaic
+          covers={covers}
+          size={52}
+          seed="Remixes"
+          icon="color-wand"
+          colors={['#7F5AF0', '#2CB67D']}
+          rounded={10}
+        />
+      }
+      onPress={() => router.push(data?.length ? '/remixes' : '/remix/new')}
+    />
+  );
 }
 
 /** Studio mode: karaoke (songs ready to sing, getting ready) and your takes, listed first. */
@@ -123,18 +153,12 @@ export default function Playlists() {
           ListHeaderComponent={
             <>
               {(data?.length ?? 0) > 0 && (
-                <Tip id="dragToPlayer" style={{ marginHorizontal: layout.gutter, marginBottom: space.sm }} />
-              )}
-              {remixAvailable() && (
-                <ListRow
-                  title="Remixes"
-                  subtitle="Pick songs and musica mixes them into one"
-                  left={
-                    <Mosaic covers={[]} size={52} seed="Remixes" icon="color-wand" colors={['#7F5AF0', '#2CB67D']} rounded={10} />
-                  }
-                  onPress={() => router.push('/remix/new')}
+                <Tip
+                  id="dragToPlayer"
+                  style={{ marginHorizontal: layout.gutter, marginBottom: space.sm }}
                 />
               )}
+              {remixAvailable() && <RemixesRow />}
               {studio ? <RecordingsRow /> : null}
             </>
           }

@@ -129,6 +129,17 @@ export function listRemixTracks(
   );
 }
 
+/**
+ * The Remixes playlist: your own remixes (picked songs, smart, medleys, edits, journeys, weekly,
+ * A vs B, sounds…), newest first. Evolutions and album remixes live on their artist / album.
+ */
+export function customRemixTracks(db: Db): Promise<TrackRow[]> {
+  return db.all<TrackRow>(
+    `${TRACK_SELECT} JOIN remixes r ON r.track_id = t.id WHERE r.kind = 'mix'
+     ORDER BY r.created_at DESC, r.id DESC`,
+  );
+}
+
 export async function latestEvolution(db: Db, artistId: number): Promise<Remix | null> {
   const r = await db.get<RemixDbRow>(
     "SELECT * FROM remixes WHERE kind = 'evolution' AND artist_id = ? ORDER BY created_at DESC LIMIT 1",

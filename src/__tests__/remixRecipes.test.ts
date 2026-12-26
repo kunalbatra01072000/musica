@@ -12,6 +12,7 @@ import { loadCandidates } from '../db/repos/analysis';
 import type { SmartRules } from '../playlists/rules';
 import {
   addRemix,
+  customRemixTracks,
   decadeSongs,
   listRemixTracks,
   playedSince,
@@ -596,6 +597,25 @@ describe('remixes only play when asked for', () => {
     expect(withoutRemixes(all).map((t) => t.id)).toEqual([song]);
     const onlyRemixes = all.filter((t) => isRemixRow(t));
     expect(withoutRemixes(onlyRemixes)).toEqual(onlyRemixes);
+    // The Remixes playlist: custom remixes only, newest first (the evolution isn't one).
+    const custom = async (title: string, at: number) => {
+      const id = await addSong(db, title, {});
+      await addRemix(db, {
+        trackId: id,
+        kind: 'mix',
+        artistId: null,
+        albumId: null,
+        sources: [song],
+        keepOrder: false,
+        plan: {} as never,
+        seed: 1,
+        createdAt: at,
+      });
+      return id;
+    };
+    const older = await custom('Older mix', 5);
+    const newer = await custom('Newer mix', 9);
+    expect((await customRemixTracks(db)).map((t) => t.id)).toEqual([newer, older]);
   });
 });
 

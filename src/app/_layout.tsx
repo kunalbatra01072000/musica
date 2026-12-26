@@ -156,6 +156,7 @@ function Shell() {
           <Stack.Screen name="pick/[id]" options={{ ...modal, title: 'Add songs' }} />
           <Stack.Screen name="remix/new" options={{ ...modal, title: 'New remix' }} />
           <Stack.Screen name="remix/[id]" />
+          <Stack.Screen name="remixes" />
         </Stack>
         {/* Under the player, so the full-screen player covers it. */}
         {!inEditor && <RemixPill bottom={aboveMini + micRoom} />}
