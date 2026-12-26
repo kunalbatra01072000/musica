@@ -48,6 +48,7 @@ import {
 import { takeSpan } from '@/studio/layers';
 import { punchRegion, punchSection } from '@/studio/punch';
 import { linesFor } from '@/studio/lines';
+import { measuredLatency } from '@/studio/latency';
 import {
   isDuet,
   loadParts,
@@ -890,7 +891,8 @@ export default function Sing() {
         path,
         songStart: r.songStart,
         takeSeconds: r.duration,
-        latencyMs: measured ?? r.latencyMs,
+        // Measured on this take (speaker), else this output's timing check, else what's reported.
+        latencyMs: measured ?? (await measuredLatency(studio.route())) ?? r.latencyMs,
         onSpeaker: wasOnSpeaker,
         score: scorer.current ? scorer.current.score : null,
         lineScores: scorer.current?.lineScores() ?? [],
@@ -952,6 +954,11 @@ export default function Sing() {
           ? 'On the speaker the guide vocal is muted while recording, so the mic doesn’t catch the singer. Use headphones to hear it.'
           : 'Tip: with headphones only your voice is recorded',
         'headset',
+      );
+    else if (studio.route().bluetooth && (await measuredLatency(studio.route())) === null)
+      toast(
+        'On Bluetooth your voice may land late. Check timing for it in Settings → Studio',
+        'bluetooth',
       );
     haptic.impact();
     if (practiceRef.current) stopPractice();

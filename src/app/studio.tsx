@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
@@ -14,6 +15,9 @@ import {
   useStudioDownload,
 } from '@/studio/model';
 import { clearPrepared, unprepareSong } from '@/studio/prepare';
+import { loadLatencies, saveLatency } from '@/studio/latency';
+import { type CheckStage, runLatencyCheck } from '@/studio/latencyCheck';
+import { userMessage } from '@/lib/errors';
 import { toast } from '@/store/toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import { layout, space } from '@/theme/tokens';
@@ -62,6 +66,20 @@ export default function StudioSettings() {
     recordings: (await listRecordings(db)).length,
   }));
   const prepared = data?.prepared ?? [];
+  const { data: latencies, refresh: refreshLatencies } = useQuery(() => loadLatencies());
+  const [checking, setChecking] = useState<CheckStage | 'starting' | null>(null);
+  const checkTiming = async () => {
+    setChecking('starting');
+    try {
+      const r = await runLatencyCheck(setChecking);
+      toast(`${r.label}: takes are moved ${r.ms} ms earlier`, 'checkmark-circle');
+      refreshLatencies();
+    } catch (e) {
+      toast(userMessage(e, 'Couldn’t check the timing'), 'alert-circle');
+    } finally {
+      setChecking(null);
+    }
+  };
   const preparedBytes = prepared.reduce((n, a) => n + a.size, 0);
   const model = studioModelInstalled();
 
@@ -156,6 +174,54 @@ export default function StudioSettings() {
             </View>
           ))}
         </Card>
+
+        {model && (
+          <>
+            <Txt variant="caption" tone="secondary" style={styles.label}>
+              TIMING
+            </Txt>
+            <Card style={{ padding: space.lg, gap: space.md }}>
+              <Txt variant="subhead" tone="secondary">
+                Bluetooth and some phones delay the sound, so your voice can land late in a take.
+                Check each output once: musica plays clicks and listens. On headphones, clap along
+                with each click.
+              </Txt>
+              <Button
+                title={
+                  checking === 'listening'
+                    ? 'Listening… clap with the clicks on headphones'
+                    : checking === 'measuring'
+                      ? 'Measuring…'
+                      : checking
+                        ? 'Starting…'
+                        : 'Check timing for this output'
+                }
+                icon="pulse"
+                kind="secondary"
+                loading={!!checking}
+                disabled={!!checking}
+                onPress={() => void checkTiming()}
+              />
+              {Object.entries(latencies ?? {}).map(([key, l]) => (
+                <View key={key} style={styles.prepared}>
+                  <Txt variant="subhead" numberOfLines={1} style={{ flex: 1 }}>
+                    {l.label}
+                  </Txt>
+                  <Txt variant="subhead" tone="tertiary">
+                    {l.ms} ms
+                  </Txt>
+                  <Pressable
+                    hitSlop={10}
+                    onPress={() => void saveLatency(key, null).then(refreshLatencies)}
+                    accessibilityLabel={`Forget the timing for ${l.label}`}
+                  >
+                    <Ionicons name="close-circle" size={18} color={colors.textTertiary} />
+                  </Pressable>
+                </View>
+              ))}
+            </Card>
+          </>
+        )}
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
           STORAGE

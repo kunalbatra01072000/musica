@@ -13,6 +13,8 @@ import {
 } from '../studio/report';
 import { DEFAULT_SING_PREFS } from '../studio/model';
 import { presetOf, VOCAL_PRESETS, withPreset } from '../studio/presets';
+import { bestLag, onsetEnvelope } from '../studio/align';
+import { CHECK_SECONDS, CLICK_TIMES, clickTrackWav, plausibleLatency, routeId } from '../studio/latency';
 import { alternateVerses, isDuet, partsFor, storedParts, sungBy } from '../studio/parts';
 import { PUNCH_FADE, punchPlan, punchRegion, punchSection } from '../studio/punch';
 import { testDb } from './fixtures/db';
@@ -338,5 +340,56 @@ describe('duet parts', () => {
     for (let t = 5; t < 13; t += 0.05) k.add(t, midiToHz(t < 9 ? 60 : 50), 0);
     expect(k.lineScores()).toEqual([100, null]);
     expect(k.score).toBe(100);
+  });
+});
+
+describe('latency check', () => {
+  it('keeps one timing per output, Bluetooth devices by name', () => {
+    expect(routeId({ headphones: false, bluetooth: false })).toEqual({
+      key: 'speaker',
+      label: 'Phone speaker',
+    });
+    expect(routeId({ headphones: true, bluetooth: false }).key).toBe('wired');
+    expect(routeId({ headphones: false, bluetooth: true }, ' AirPods Pro ')).toEqual({
+      key: 'bluetooth:airpods pro',
+      label: 'AirPods Pro',
+    });
+    expect(routeId({ headphones: false, bluetooth: true }, null).key).toBe('bluetooth');
+    expect(plausibleLatency(240)).toBe(true);
+    expect(plausibleLatency(-40)).toBe(false);
+    expect(plausibleLatency(900)).toBe(false);
+    expect(plausibleLatency(null)).toBe(false);
+  });
+
+  it('writes a valid WAV with a click at each beat', () => {
+    const wav = clickTrackWav(2, [0.5, 1.5], 8000);
+    const v = new DataView(wav.buffer);
+    const str = (o: number) => String.fromCharCode(...wav.subarray(o, o + 4));
+    expect([str(0), str(8), str(12), str(36)]).toEqual(['RIFF', 'WAVE', 'fmt ', 'data']);
+    expect(v.getUint32(24, true)).toBe(8000);
+    expect(v.getUint32(40, true)).toBe(2 * 8000 * 2);
+    const sample = (t: number) => Math.abs(v.getInt16(44 + Math.round(t * 8000) * 2 + 2, true));
+    expect(sample(0.5)).toBeGreaterThan(1000);
+    expect(sample(1.0)).toBe(0);
+  });
+
+  it('finds how late the clicks come back through the mic', () => {
+    // The clicks at 16 kHz (what the aligner decodes to), heard 180 ms late, quieter, with noise.
+    const rate = 16000;
+    const wav = clickTrackWav(CHECK_SECONDS, CLICK_TIMES, rate);
+    const n = (wav.length - 44) / 2;
+    const v = new DataView(wav.buffer);
+    const ref = new Float32Array(n);
+    for (let i = 0; i < n; i++) ref[i] = v.getInt16(44 + i * 2, true) / 32768;
+    const delay = Math.round(0.18 * rate);
+    let seed = 7;
+    const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 0.02;
+    const heard = new Float32Array(n);
+    for (let i = 0; i < n; i++) heard[i] = (i >= delay ? 0.3 * ref[i - delay]! : 0) + noise();
+    const lag = bestLag(onsetEnvelope(ref), onsetEnvelope(heard))!;
+    expect(Math.abs(lag.ms - 180)).toBeLessThanOrEqual(10);
+    // The same bar measureTakeDelay sets for trusting a result.
+    expect(lag.corr).toBeGreaterThanOrEqual(0.08);
+    expect(lag.ratio).toBeGreaterThanOrEqual(1.6);
   });
 });
