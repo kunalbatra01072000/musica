@@ -17,7 +17,10 @@ import { absUri, deleteQuietly, uuid } from '../lib/paths';
 import { MusicaStudio } from '../native/studio';
 import { removeQueuedRecording, replaceQueuedRecording } from '../player/engine';
 import { bumpLibrary } from '../store/library';
+import { getSetting, setSetting } from '../db/repos/settings';
+import { useRemixJob } from '../remix/job';
 import { measureTakeDelay } from './align';
+import { punchPlan } from './punch';
 import { backingMix, layerMix, layerSpan } from './layers';
 import { preparedAsset } from './prepare';
 
@@ -69,6 +72,90 @@ async function renderMix(
     ...(opts.span ? { spanFrom: opts.span[0], spanTo: opts.span[1] } : {}),
   });
   return { rel, duration: r.duration };
+}
+
+// ---------- Punch-in (re-sing one line) ----------
+
+const PUNCH_UNDO_KEY = (id: number) => `studio.punchUndo.${id}`;
+
+/** What Undo puts back after re-singing a line: the voice before it. */
+interface PunchUndo {
+  voicePath: string;
+}
+
+/** This build can splice a line into a take (it has the remix renderer). */
+export const punchInAvailable = () => !!MusicaStudio?.renderMix;
+
+/**
+ * Splices a re-sung line (a short take, from newTakePath) into a recording's voice and mixes it
+ * again. The previous voice is kept for Undo (one level) until the next punch-in or Undo.
+ */
+export async function punchInRecording(
+  id: number,
+  take: { voiceUri: string; songStart: number; latencyMs: number; takeSeconds: number },
+  region: [number, number],
+): Promise<void> {
+  const studio = MusicaStudio;
+  if (!studio?.renderMix) throw new Error('Install the latest musica build to re-sing a line');
+  if (useRemixJob.getState().running) throw new Error('A remix is being made. Try again when it’s done');
+  const db = await openDb();
+  const r = await getRecording(db, id);
+  if (!r) throw new Error('Recording not found');
+  if (r.backingPath) throw new Error('Lines can be re-sung on a first take, not on a layer');
+  const voice = new File(absUri(r.voicePath)!);
+  if (!voice.exists) throw new Error('This recording’s voice is missing');
+  const original = {
+    path: voice.uri,
+    songStart: r.songStart,
+    offsetMs: r.latencyMs + r.nudgeMs,
+    duration: voiceLength(r),
+  };
+  const plan = punchPlan(
+    original,
+    {
+      path: take.voiceUri,
+      songStart: take.songStart,
+      offsetMs: take.latencyMs + r.nudgeMs,
+      duration: take.takeSeconds,
+    },
+    region,
+  );
+  if (!plan) throw new Error('That line isn’t inside this take');
+  const rel = `${RECORDINGS_DIR}/${uuid()}-voice.m4a`;
+  recordingsDir();
+  await studio.renderMix(JSON.stringify(plan), absUri(rel)!);
+  deleteQuietly(take.voiceUri);
+  // One level of Undo: the voice before this line was re-sung.
+  const prev = await getSetting<PunchUndo | null>(db, PUNCH_UNDO_KEY(id), null);
+  if (prev) deleteQuietly(prev.voicePath);
+  await setSetting(db, PUNCH_UNDO_KEY(id), { voicePath: r.voicePath });
+  await updateRecording(db, id, { voicePath: rel });
+  // Speaker takes are lined up again from the new voice (remixRecording measures it).
+  await remixRecording(id, r.mix, r.nudgeMs);
+}
+
+/** A line was re-sung on this recording and can be undone. */
+export async function canUndoPunchIn(id: number): Promise<boolean> {
+  const undo = await getSetting<PunchUndo | null>(await openDb(), PUNCH_UNDO_KEY(id), null);
+  return !!undo && new File(absUri(undo.voicePath)!).exists;
+}
+
+/** Puts back the voice from before the last re-sung line. */
+export async function undoPunchIn(id: number): Promise<void> {
+  const db = await openDb();
+  const undo = await getSetting<PunchUndo | null>(db, PUNCH_UNDO_KEY(id), null);
+  const r = await getRecording(db, id);
+  if (!undo || !r) throw new Error('Nothing to undo');
+  await updateRecording(db, id, { voicePath: undo.voicePath });
+  await setSetting(db, PUNCH_UNDO_KEY(id), null);
+  deleteQuietly(r.voicePath);
+  await remixRecording(id, r.mix, r.nudgeMs);
+}
+
+function voiceLength(r: Recording): number {
+  // A plain take's mix runs from its start to 1.5 s after its voice ends (cut at the song's end,
+  // which only shortens it), so this never reads past the end of the voice file.
+  return Math.max(1, r.duration - 1.5);
 }
 
 // ---------- Vocal layering ----------
@@ -244,6 +331,12 @@ export async function removeRecording(r: Recording): Promise<void> {
   deleteQuietly(r.mixPath);
   if (r.backingPath) deleteQuietly(r.backingPath);
   if (r.ownArtwork) deleteQuietly(r.ownArtwork);
+  const db = await openDb();
+  const undo = await getSetting<PunchUndo | null>(db, PUNCH_UNDO_KEY(r.id), null);
+  if (undo) {
+    deleteQuietly(undo.voicePath);
+    await setSetting(db, PUNCH_UNDO_KEY(r.id), null);
+  }
   bumpLibrary();
 }
 

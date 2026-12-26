@@ -291,7 +291,15 @@ export async function updateRecording(
   patch: Partial<
     Pick<
       Recording,
-      'title' | 'mixPath' | 'mix' | 'nudgeMs' | 'duration' | 'ownArtwork' | 'latencyMs' | 'mixEnd'
+      | 'title'
+      | 'mixPath'
+      | 'mix'
+      | 'nudgeMs'
+      | 'duration'
+      | 'ownArtwork'
+      | 'latencyMs'
+      | 'mixEnd'
+      | 'voicePath'
     >
   >,
 ): Promise<void> {
@@ -300,6 +308,7 @@ export async function updateRecording(
   if (patch.title !== undefined) sets.push('title = ?') && params.push(patch.title);
   if (patch.mixEnd !== undefined) sets.push('mix_end = ?') && params.push(patch.mixEnd);
   if (patch.mixPath !== undefined) sets.push('mix_path = ?') && params.push(patch.mixPath);
+  if (patch.voicePath !== undefined) sets.push('voice_path = ?') && params.push(patch.voicePath);
   if (patch.mix !== undefined) sets.push('mix = ?') && params.push(JSON.stringify(patch.mix));
   if (patch.nudgeMs !== undefined) sets.push('nudge_ms = ?') && params.push(patch.nudgeMs);
   if (patch.duration !== undefined) sets.push('duration = ?') && params.push(patch.duration);

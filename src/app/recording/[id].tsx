@@ -16,14 +16,17 @@ import { useQuery } from '@/hooks/useQuery';
 import { playTracks } from '@/player/engine';
 import { useCurrentTrack, usePlayer } from '@/player/store';
 import {
+  canUndoPunchIn,
   fmtDate,
   layeringAvailable,
+  punchInAvailable,
   recordingAsTrack,
   remixRecording,
   removeRecording,
   renameRecording,
   setRecordingCover,
   shareRecording,
+  undoPunchIn,
 } from '@/studio/recordings';
 import { sing, singOver } from '@/studio/sing';
 import { stars } from '@/studio/scoring';
@@ -73,6 +76,8 @@ export default function RecordingScreen() {
     },
     [recId],
   );
+  // A line was re-sung on this take and can be undone.
+  const { data: canUndo, refresh: refreshUndo } = useQuery(() => canUndoPunchIn(recId), [recId]);
   const current = useCurrentTrack();
   const playing = usePlayer((s) => s.playing);
   const [title, setTitle] = useState('');
@@ -265,6 +270,59 @@ export default function RecordingScreen() {
             </View>
             <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
           </PressableScale>
+        )}
+
+        {r.trackId !== null && !r.backingPath && punchInAvailable() && (
+          <PressableScale
+            style={[styles.layer, { backgroundColor: colors.fill }]}
+            disabled={busy || !r.mixPath}
+            onPress={async () => {
+              if (!(await preparedAsset(r.trackId!))) {
+                toast('Prepare the song for karaoke again first (Sing on the song)', 'mic');
+                return;
+              }
+              router.push({
+                pathname: '/sing/[id]',
+                params: { id: String(r.trackId), punch: String(r.id) },
+              });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Re-sing a line"
+          >
+            <View style={[styles.layerIcon, { backgroundColor: colors.accent }]}>
+              <Ionicons name="mic" size={20} color="#fff" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Txt variant="callout" style={{ fontWeight: '700' }}>
+                Re-sing a line
+              </Txt>
+              <Txt variant="subhead" tone="secondary">
+                Fix one line without singing the whole song again
+              </Txt>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+          </PressableScale>
+        )}
+        {canUndo && (
+          <Button
+            title="Undo re-sung line"
+            icon="arrow-undo"
+            kind="ghost"
+            disabled={busy}
+            onPress={async () => {
+              setBusy(true);
+              try {
+                await undoPunchIn(r.id);
+                refreshUndo();
+                toast('Your take is back as it was', 'arrow-undo');
+              } catch (e) {
+                toast(userMessage(e, 'Couldn’t undo'), 'alert-circle');
+              } finally {
+                setBusy(false);
+              }
+            }}
+            style={{ marginTop: space.sm }}
+          />
         )}
 
         <Txt variant="caption" tone="secondary" style={styles.label}>

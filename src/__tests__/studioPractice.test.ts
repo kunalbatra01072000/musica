@@ -13,6 +13,7 @@ import {
 } from '../studio/report';
 import { DEFAULT_SING_PREFS } from '../studio/model';
 import { presetOf, VOCAL_PRESETS, withPreset } from '../studio/presets';
+import { PUNCH_FADE, punchPlan, punchRegion, punchSection } from '../studio/punch';
 import { testDb } from './fixtures/db';
 import { ScoreKeeper } from '../studio/scoring';
 import { preparable } from '../studio/queue';
@@ -251,5 +252,52 @@ describe('vocal presets', () => {
     expect(presetOf(DEFAULT_SING_PREFS)?.id).toBe('studio');
     const keys = VOCAL_PRESETS.map((p) => `${p.echo}/${p.reverb}`);
     expect(new Set(keys).size).toBe(VOCAL_PRESETS.length);
+  });
+});
+
+describe('punch-in', () => {
+  // A take from 20 s of the song, 120 ms late, 60 s long; a line at 40..44 s re-sung from 37 s.
+  const original = { path: 'orig.m4a', songStart: 20, offsetMs: 120, duration: 60 };
+  const punch = { path: 'new.m4a', songStart: 37, offsetMs: 200, duration: 8.5 };
+
+  it('records a few seconds of backing before the line and replaces just the line', () => {
+    expect(punchSection({ start: 40, end: 44 }, 200)).toEqual({ start: 37, end: 45.2 });
+    expect(punchSection({ start: 1, end: 3 }, 200).start).toBe(0);
+    expect(punchRegion({ start: 40, end: 44 })).toEqual([39.75, 44.45]);
+  });
+
+  it('splices the new line in on the original timeline, with crossfades', () => {
+    const plan = punchPlan(original, punch, [39.75, 44.45])!;
+    const [before, line, after] = plan.clips;
+    const f = PUNCH_FADE / 2;
+    // Song 39.75 s is 19.87 s into the original (late by 0.12 s) and 2.95 s into the new take.
+    const tA = 39.75 - 20 + 0.12;
+    const tB = 44.45 - 20 + 0.12;
+    expect(before).toMatchObject({ path: 'orig.m4a', from: 0, at: 0 });
+    expect(before!.to).toBeCloseTo(tA + f);
+    expect(line!.path).toBe('new.m4a');
+    expect(line!.from).toBeCloseTo(39.75 - 37 + 0.2 - f);
+    expect(line!.to).toBeCloseTo(44.45 - 37 + 0.2 + f);
+    expect(line!.at).toBeCloseTo(tA - f);
+    expect(after!.from).toBeCloseTo(tB - f);
+    expect(after!.at).toBeCloseTo(tB - f);
+    expect(after!.to).toBe(60);
+    // Played at its own speed, so the clip lasts as long on the timeline as in the file.
+    expect(line!.rate).toEqual([[line!.from, 1]]);
+    // The old voice fades out exactly as the new one fades in.
+    expect(before!.vol.at(-1)).toEqual([tA + f, 0]);
+    expect(line!.vol[0]).toEqual([tA - f, 0]);
+    expect(line!.vol[1]).toEqual([tA + f, 1]);
+    expect(plan.duration).toBe(60);
+  });
+
+  it('refuses a line the take or the new recording does not cover', () => {
+    expect(punchPlan(original, punch, [10, 14])).toBeNull();
+    expect(punchPlan(original, { ...punch, duration: 5 }, [39.75, 44.45])).toBeNull();
+    expect(punchPlan(original, punch, [82, 84])).toBeNull();
+    // The last line of a take: nothing of the original after it.
+    const plan = punchPlan({ ...original, duration: 24.3 }, punch, [39.75, 44.45])!;
+    expect(plan.clips).toHaveLength(2);
+    expect(plan.duration).toBeCloseTo(44.45 - 20 + 0.12 + PUNCH_FADE / 2);
   });
 });

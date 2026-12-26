@@ -24,6 +24,7 @@ import { generateLyricsFlow } from '@/lyrics/generateFlow';
 import {
   bestScore,
   getRecording,
+  type Recording,
   type StudioAsset,
   type StudioMixSettings,
 } from '@/db/repos/studio';
@@ -41,9 +42,11 @@ import {
   layerMix,
   newTakePath,
   prepareBacking,
+  punchInRecording,
   saveTake,
 } from '@/studio/recordings';
 import { takeSpan } from '@/studio/layers';
+import { punchRegion, punchSection } from '@/studio/punch';
 import { linesFor } from '@/studio/lines';
 import {
   crossedEnd,
@@ -105,15 +108,18 @@ const STAGE_LABEL = {
 } as const;
 
 export default function Sing() {
-  const { id, over, practice: practiceParam } = useLocalSearchParams<{
+  const { id, over, practice: practiceParam, punch } = useLocalSearchParams<{
     id: string;
     over?: string;
+    /** Punch-in: re-sing a line of this recording. */
+    punch?: string;
     /** "Practice these" from a recording: line indexes to loop, e.g. "3,4,9". */
     practice?: string;
   }>();
   const trackId = Number(id);
   // Singing over this recording (vocal layering).
   const overId = over ? Number(over) : null;
+  const punchId = punch ? Number(punch) : null;
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
@@ -174,6 +180,11 @@ export default function Sing() {
   const mounted = useRef(true);
   // The recording being sung over, mixed into a backing (vocal layering).
   const [layer, setLayer] = useState<Backing | null>(null);
+  // Punch-in: the recording a line is re-sung on, and that line.
+  const [punchRec, setPunchRec] = useState<Recording | null>(null);
+  const punchRef = useRef<Recording | null>(null);
+  const [punchLine, setPunchLineState] = useState<number | null>(null);
+  const punchLineRef = useRef<number | null>(null);
   const layerRef = useRef<Backing | null>(null);
   // Practice loop (a line or lines over and over, with a count-in).
   const [practice, setPracticeState] = useState<Practice | null>(null);
@@ -222,10 +233,10 @@ export default function Sing() {
       }
       loaded.current = true;
       // A layer is sung in the key of the take under it.
-      const k = backing?.base.mix.key ?? 0;
+      const k = backing?.base.mix.key ?? punchRef.current?.mix.key ?? 0;
       setKey(k);
       keyRef.current = k;
-      studio.setMix(backing ? layerMix({ ...p, key: k }, backing.guideBaked) : { ...p, key: 0 });
+      studio.setMix(backing ? layerMix({ ...p, key: k }, backing.guideBaked) : { ...p, key: k });
       studio.setMonitor(p.monitor);
       setPrefs(p);
       setDuration(r.duration);
@@ -274,10 +285,17 @@ export default function Sing() {
         layerRef.current = backing;
         limitRef.current = takeSpan(backing.base);
         setLayer(backing);
+      } else if (punchId !== null) {
+        const rec = await getRecording(await openDb(), punchId);
+        if (!rec || rec.trackId !== t.id) throw new Error('That recording is no longer here');
+        if (rec.backingPath) throw new Error('Lines can be re-sung on a first take, not on a layer');
+        punchRef.current = rec;
+        limitRef.current = takeSpan(rec);
+        setPunchRec(rec);
       }
       await start(t, a, backing);
     },
-    [overId, start],
+    [overId, punchId, start],
   );
 
   useEffect(() => {
@@ -524,6 +542,54 @@ export default function Sing() {
 
   const lineText = (i: number) => lines[i]?.words.map((w) => w.text).join(' ') ?? '';
 
+  /** Punch-in: picks the line to re-sing; Record then plays a few seconds before it and records it. */
+  const choosePunchLine = (i: number) => {
+    const line = lines[i];
+    const limit = limitRef.current;
+    if (!line || recording || countIn) return;
+    if (limit && !linesWithin([line], limit).length) {
+      toast('That line is outside your take', 'information-circle');
+      return;
+    }
+    haptic.tap();
+    punchLineRef.current = i;
+    setPunchLineState(i);
+    const sec = punchSection(line, duration);
+    setSection(sec);
+    MusicaStudio?.pause();
+    MusicaStudio?.seek(sectionRef.current?.start ?? sec.start);
+    useLive.setState({ position: sectionRef.current?.start ?? sec.start });
+  };
+
+  /** Punch-in: splices the re-sung line into the recording and opens it. */
+  const applyPunch = async () => {
+    const rec = punchRef.current;
+    const li = punchLineRef.current;
+    const line = li === null ? undefined : lines[li];
+    if (!pending || !rec || !line) return;
+    setSaving(true);
+    try {
+      await punchInRecording(
+        rec.id,
+        {
+          voiceUri: pending.path,
+          songStart: pending.songStart,
+          latencyMs: pending.latencyMs,
+          takeSeconds: pending.takeSeconds,
+        },
+        punchRegion(line),
+      );
+      if (prefs) void saveSingPrefs(prefs);
+      setPending(null);
+      toast(`Line ${li! + 1} re-sung. Undo is on the recording`, 'checkmark-circle');
+      router.replace(`/recording/${rec.id}`);
+    } catch (e) {
+      toast(userMessage(e, 'Couldn’t put the line in'), 'alert-circle');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // ---------- Practice loop ----------
 
   /** 3-2-1 (with a tap on each beat); false if it was stopped meanwhile. */
@@ -610,6 +676,15 @@ export default function Sing() {
     showActions({
       title: lineText(i),
       actions: [
+        ...(punchRef.current
+          ? [
+              {
+                label: 'Re-sing this line',
+                icon: 'mic-outline' as const,
+                onPress: () => choosePunchLine(i),
+              },
+            ]
+          : []),
         {
           label: 'Loop this line',
           icon: 'repeat',
@@ -789,6 +864,10 @@ export default function Sing() {
     const studio = MusicaStudio;
     if (!studio || countIn) return;
     if (recording) return finishTake();
+    if (punchRef.current && punchLineRef.current === null) {
+      toast('Tap the line you want to re-sing first', 'hand-left-outline');
+      return;
+    }
     if (!micRef.current) {
       askForMic();
       return;
@@ -945,10 +1024,12 @@ export default function Sing() {
           <Txt variant="subhead" tone="white" numberOfLines={1} style={{ opacity: 0.7 }}>
             {layer
               ? `Singing over your take · voice ${layer.base.layers + 1}`
+              : punchRec
+                ? 'Re-sing a line of your take'
               : (track?.artist ?? '')}
           </Txt>
         </View>
-        {layer || overId !== null ? (
+        {layer || overId !== null || punchId !== null ? (
           <View style={{ minWidth: 56 }} />
         ) : (
           <View
@@ -1044,7 +1125,13 @@ export default function Sing() {
               lines={lines}
               accent={accent}
               section={section}
-              onLine={recording ? undefined : (i) => jump((lines[i]?.start ?? 1) - 1)}
+              onLine={
+                recording
+                  ? undefined
+                  : punchRec
+                    ? choosePunchLine
+                    : (i) => jump((lines[i]?.start ?? 1) - 1)
+              }
               onLineLongPress={recording ? undefined : lineActions}
               onGetLyrics={track && !recording ? () => void generateLyricsFlow(track) : undefined}
               onWriteLyrics={
@@ -1142,7 +1229,11 @@ export default function Sing() {
                 >
                   <Ionicons name="cut-outline" size={14} color="#fff" />
                   <Txt variant="caption" tone="white" style={{ letterSpacing: 0 }}>
-                    {limitRef.current &&
+                    {punchRec
+                      ? punchLine === null
+                        ? 'Tap the line to re-sing'
+                        : `Re-sings line ${punchLine + 1}`
+                      : limitRef.current &&
                     section.start === limitRef.current.start &&
                     section.end === limitRef.current.end
                       ? 'Records over your whole take'
@@ -1338,7 +1429,18 @@ export default function Sing() {
             style={{ flexGrow: 0, borderRadius: radius.xl, backgroundColor: colors.elevated }}
             contentContainerStyle={styles.summary}
           >
-            {pending?.score == null ? (
+            {punchRec ? (
+              <>
+                <Ionicons name="mic" size={44} color={colors.accent} />
+                <Txt variant="title" style={{ textAlign: 'center' }}>
+                  Line {(punchLine ?? 0) + 1} re-sung
+                </Txt>
+                <Txt variant="subhead" tone="secondary" style={{ textAlign: 'center' }}>
+                  Use it to put it in your take in place of the old line, with a short crossfade
+                  either side. You can undo it on the recording.
+                </Txt>
+              </>
+            ) : pending?.score == null ? (
               <>
                 <Ionicons name="layers" size={44} color={colors.accent} />
                 <Txt variant="title" style={{ textAlign: 'center' }}>
@@ -1383,10 +1485,10 @@ export default function Sing() {
               </>
             )}
             <Button
-              title="Save recording"
-              icon="download-outline"
+              title={punchRec ? 'Use this line' : 'Save recording'}
+              icon={punchRec ? 'checkmark' : 'download-outline'}
               loading={saving}
-              onPress={() => void keep()}
+              onPress={() => void (punchRec ? applyPunch() : keep())}
               style={{ alignSelf: 'stretch' }}
             />
             <Button
