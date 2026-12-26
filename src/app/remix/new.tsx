@@ -578,6 +578,7 @@ function PickForRemix({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
+          style={{ flexGrow: 0 }}
           contentContainerStyle={styles.decades}
         >
           <Txt variant="subhead" tone="secondary" style={{ fontWeight: '600' }}>
