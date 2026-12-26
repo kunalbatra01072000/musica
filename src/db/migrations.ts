@@ -386,6 +386,12 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE remixes ADD COLUMN rules TEXT;
   ALTER TABLE remixes ADD COLUMN rules_name TEXT;
   `,
+  // Volume levelling: each song's loudness (LUFS) from its ReplayGain tags or measured on the
+  // phone, and its album's (from album gain tags, or the mean of its songs).
+  `
+  ALTER TABLE tracks ADD COLUMN loudness REAL;
+  ALTER TABLE tracks ADD COLUMN album_loudness REAL;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

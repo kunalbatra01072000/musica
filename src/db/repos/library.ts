@@ -39,6 +39,9 @@ export interface TrackRow {
   longFormPref: number | null;
   /** Saved position (seconds) for long-form tracks. */
   resumePosition: number | null;
+  /** Loudness (LUFS) for volume levelling: from ReplayGain tags or measured; null until known. */
+  loudness?: number | null;
+  albumLoudness?: number | null;
 }
 
 export interface AlbumRow {
@@ -106,7 +109,8 @@ export const TRACK_SELECT = `
     aa.name AS albumArtist, COALESCE(t.artwork_path, al.artwork_path) AS artwork,
     CASE WHEN t.artwork_path IS NOT NULL THEN t.palette ELSE al.palette END AS palette,
     t.artwork_path AS ownArtwork,
-    ${LONG_FORM_SQL} AS longForm, t.long_form AS longFormPref, t.resume_position AS resumePosition
+    ${LONG_FORM_SQL} AS longForm, t.long_form AS longFormPref, t.resume_position AS resumePosition,
+    t.loudness, t.album_loudness AS albumLoudness
   FROM tracks t
   LEFT JOIN artists ar ON ar.id = t.artist_id
   LEFT JOIN albums al ON al.id = t.album_id
@@ -343,6 +347,8 @@ export interface TrackInsert {
   composer?: string;
   addedAt: number;
   originalTags: OriginalTags;
+  loudness?: number | null;
+  albumLoudness?: number | null;
 }
 
 /** Tag values as read from the file — used by "Reset to original". */
@@ -361,8 +367,9 @@ export interface OriginalTags {
 export async function insertTrack(db: Db, t: TrackInsert): Promise<number> {
   const r = await db.run(
     `INSERT INTO tracks (file_path, file_hash, original_name, format, size, duration, bitrate, sample_rate,
-      title, artist_id, album_id, track_no, disc_no, year, composer, added_at, original_tags)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      title, artist_id, album_id, track_no, disc_no, year, composer, added_at, original_tags,
+      loudness, album_loudness)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       t.filePath,
       t.fileHash,
@@ -381,6 +388,8 @@ export async function insertTrack(db: Db, t: TrackInsert): Promise<number> {
       t.composer ?? null,
       t.addedAt,
       JSON.stringify(t.originalTags),
+      t.loudness ?? null,
+      t.albumLoudness ?? null,
     ],
   );
   await linkTrackArtists(db, r.lastInsertRowId);

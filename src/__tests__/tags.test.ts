@@ -78,6 +78,16 @@ describe('mp3', () => {
     expect(tags.duration).toBeCloseTo((1000 * 1152) / 44100, 3);
   });
 
+  it('reads ReplayGain from TXXX frames (for volume levelling)', async () => {
+    const tag = id3v2([
+      textFrame('TXXX', 'replaygain_track_gain\u0000-6.48 dB'),
+      textFrame('TXXX', 'REPLAYGAIN_ALBUM_GAIN\u0000+1.20 dB', 0),
+      textFrame('TXXX', 'SOMETHING ELSE\u0000-3 dB'),
+    ]);
+    const { tags } = await readTags(memorySource(cat(tag, mp3Frames(4))), 'mp3');
+    expect(tags.replayGain).toEqual({ track: -6.48, album: 1.2 });
+  });
+
   it('reads ID3v2.4 multi-value genres', async () => {
     const tag = id3v2([textFrame('TCON', 'Rock\u0000Pop'), textFrame('TDRC', '2004-05-01')], 4);
     const { tags } = await readTags(memorySource(cat(tag, mp3Frames(4))), 'mp3');
@@ -156,6 +166,8 @@ describe('flac', () => {
         'TRACKTOTAL=10',
         'DATE=1971-06-22',
         'UNSYNCEDLYRICS=Songs are like tattoos',
+        'REPLAYGAIN_TRACK_GAIN=-7.10 dB',
+        'REPLAYGAIN_ALBUM_GAIN=-6.50 dB',
       ],
       picture: PNG,
     });
@@ -171,6 +183,7 @@ describe('flac', () => {
       lyrics: 'Songs are like tattoos',
       sampleRate: 44100,
       channels: 2,
+      replayGain: { track: -7.1, album: -6.5 },
     });
     expect(tags.duration).toBeCloseTo(200, 5);
     expect(tags.picture?.mime).toBe('image/png');

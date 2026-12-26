@@ -1,7 +1,7 @@
 import { ascii, type ByteSource, u24be, u32be, u32le } from '../lib/bytes';
 import { decodeLatin1, decodeUtf8 } from '../lib/text';
 import { id3v2Length } from './id3';
-import { type RawTags, parsePair, parseYear, splitGenres } from './types';
+import { parseGainDb, type RawTags, parsePair, parseYear, splitGenres } from './types';
 
 /** Applies Vorbis comments (FLAC / Ogg) to tags. */
 export function applyVorbisComments(b: Uint8Array, tags: RawTags) {
@@ -43,6 +43,10 @@ export function applyVorbisComments(b: Uint8Array, tags: RawTags) {
   tags.discNo ??= dn;
   tags.discTotal ??= dt ?? parsePair(one('DISCTOTAL', 'TOTALDISCS'))[0];
   if (!tags.genres.length && map.get('GENRE')) tags.genres = splitGenres(map.get('GENRE')!);
+  const tg = parseGainDb(one('REPLAYGAIN_TRACK_GAIN'));
+  const ag = parseGainDb(one('REPLAYGAIN_ALBUM_GAIN'));
+  if (tags.replayGain === undefined && (tg !== null || ag !== null))
+    tags.replayGain = { track: tg ?? undefined, album: ag ?? undefined };
 }
 
 function flacPicture(b: Uint8Array) {

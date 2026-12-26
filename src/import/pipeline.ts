@@ -14,6 +14,7 @@ import {
   usableAlbumArtist,
 } from '../db/repos/library';
 import { setLyrics } from '../db/repos/lyrics';
+import { loudnessFromReplayGain } from '../player/loudness';
 import type { Db } from '../db/types';
 import { emptyTags, extOf, formatFromName, readTags, type RawTags } from '../tags';
 import { audioProblem } from '../tags/validate';
@@ -146,6 +147,10 @@ export async function importOne(env: ImportEnv, item: ImportItem): Promise<Impor
         composer: meta.composer ?? undefined,
         addedAt: now,
         originalTags: meta,
+        loudness:
+          tags.replayGain?.track != null ? loudnessFromReplayGain(tags.replayGain.track) : null,
+        albumLoudness:
+          tags.replayGain?.album != null ? loudnessFromReplayGain(tags.replayGain.album) : null,
       });
       await setTrackGenres(env.db, id, meta.genres);
       if (tags.lyrics) await setLyrics(env.db, id, 'embedded', tags.lyrics);

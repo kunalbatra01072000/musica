@@ -620,6 +620,12 @@ export function duckPlayback(to: number): void {
   applyLevel();
 }
 
+/** Volume levelling for the playing song (see leveling.ts): 1 is as recorded. */
+export function setTrackGain(gain: number): void {
+  trackGain = Math.max(0, Math.min(1, gain));
+  applyLevel();
+}
+
 /** The sleep timer's fade: 1 is full volume, 0 silent. */
 export function setSleepGain(gain: number): void {
   sleepGain = Math.max(0, Math.min(1, gain));

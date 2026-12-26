@@ -8,6 +8,7 @@ import { recoverSinglesArtwork } from './import/singlesArtwork';
 import { gcArtwork } from './lib/maintenance';
 import { autoLyricsForNewTracks } from './lyrics/auto';
 import { analyzeNewTracks } from './ml/queue';
+import { levelNewTracks, startLeveling } from './player/leveling';
 import { startEnrich } from './online/enrich';
 import { loadOnline, useOnline } from './online/settings';
 import { refreshRemixLyrics } from './remix/lyrics';
@@ -57,12 +58,14 @@ export function startBackgroundWork(db: Db): () => void {
     useImport.subscribe((s, prev) => {
       if (prev.running && !s.running && s.added) {
         void analyzeNewTracks().catch(() => {});
+        levelNewTracks();
         void autoLyricsForNewTracks(true).catch(() => {});
         startEnrich();
       }
     }),
   );
   void loadStudioSettings().catch(() => {});
+  void startLeveling().catch(() => {});
   // Settings shows these right away; turning lookups on later starts filling in missing info.
   void loadOnline()
     .then(() => {

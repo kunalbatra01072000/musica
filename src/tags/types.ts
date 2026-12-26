@@ -24,6 +24,8 @@ export interface RawTags {
   bitrate?: number;
   sampleRate?: number;
   channels?: number;
+  /** ReplayGain tags (dB), for volume levelling. */
+  replayGain?: { track?: number; album?: number };
 }
 
 export const emptyTags = (): RawTags => ({ genres: [] });
@@ -80,4 +82,12 @@ export function splitGenres(values: string[]): string[] {
     }
   }
   return out;
+}
+
+/** ReplayGain "-6.48 dB" to -6.48 (null when it isn't a number). */
+export function parseGainDb(v: string | undefined | null): number | null {
+  const m = v?.trim().match(/^([+-]?\d+(?:\.\d+)?)\s*(?:db)?$/i);
+  if (!m) return null;
+  const g = parseFloat(m[1]!);
+  return Number.isFinite(g) && Math.abs(g) < 60 ? g : null;
 }

@@ -26,6 +26,9 @@ import { lookUpAgain, refreshEnrich, setEnrich, useEnrich } from '@/online/enric
 import { setOnline, useOnline } from '@/online/settings';
 import { CROSSFADE_OPTIONS, fmtRate, SPEEDS } from '@/player/crossfade';
 import { loadPlayerPrefs, setAutoplay, setCrossfade, setRate, setSmartShuffle } from '@/player/engine';
+import { setLevelMode, useLeveling } from '@/player/leveling';
+import type { LevelMode } from '@/player/loudness';
+
 import { usePlayer } from '@/player/store';
 import { REMIX_LENGTHS, type RemixLength } from '@/remix/length';
 import { loadRemixLengths, setRemixLength, setWeeklyAuto, useRemixLengths } from '@/remix/settings';
@@ -40,6 +43,8 @@ import { offlineRecognizer } from '@/native/speech';
 import { aliasCount, forgetAliases } from '@/voice/aliases';
 import { loadVoicePrefs, setSpoken, useVoicePrefs } from '@/voice/prefs';
 import { canSpeak } from '@/voice/speak';
+
+const LEVEL_LABEL: Record<LevelMode, string> = { off: 'Off', song: 'By song', album: 'By album' };
 
 const fmtBytes = (n: number) =>
   n > 1e9
@@ -131,6 +136,8 @@ function PlaybackSection() {
   const crossfade = usePlayer((s) => s.crossfade);
   const rate = usePlayer((s) => s.rate);
   const autoplay = usePlayer((s) => s.autoplay);
+  const levelMode = useLeveling((s) => s.mode);
+  const levelLeft = useLeveling((s) => s.left);
   useEffect(() => {
     void loadPlayerPrefs();
   }, []);
@@ -169,6 +176,27 @@ function PlaybackSection() {
               icon: 'speedometer-outline',
               selected: Math.abs(r - rate) < 0.01,
               onPress: () => setRate(r),
+            })),
+          })
+        }
+      />
+      <Divider inset={56} />
+      <Row
+        icon="volume-medium"
+        color="#3E63DD"
+        title="Even out volume"
+        info="Plays loud songs a little quieter so every song sounds about as loud. By album keeps an album's own ups and downs. Uses ReplayGain tags when a file has them; otherwise musica measures a few seconds of each song on this phone."
+        subtitle={levelLeft ? `Measuring ${plural(levelLeft, 'song')}…` : undefined}
+        value={LEVEL_LABEL[levelMode]}
+        onPress={() =>
+          showActions({
+            title: 'Even out volume',
+            subtitle: 'Songs from different places can be much louder than others.',
+            actions: (['off', 'song', 'album'] as const).map((m) => ({
+              label: LEVEL_LABEL[m],
+              icon: m === 'off' ? 'remove-circle-outline' : m === 'song' ? 'musical-note-outline' : 'disc-outline',
+              selected: m === levelMode,
+              onPress: () => void setLevelMode(m),
             })),
           })
         }

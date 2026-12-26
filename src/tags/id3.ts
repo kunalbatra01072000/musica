@@ -1,7 +1,7 @@
 import { ascii, type ByteSource, syncsafe, u24be, u32be } from '../lib/bytes';
 import { clean, decodeLatin1, decodeUtf16, decodeUtf8 } from '../lib/text';
 import { resolveTcon } from './genres';
-import { type RawTags, parsePair, parseYear, splitGenres } from './types';
+import { parseGainDb, type RawTags, parsePair, parseYear, splitGenres } from './types';
 
 const MAX_TAG = 32 * 1024 * 1024;
 /** Embedded pictures above this are skipped (and, in big tags, never read). */
@@ -280,6 +280,18 @@ export async function readId3v2(src: ByteSource, tags: RawTags, offset = 0): Pro
       case 'USLT': {
         const l = langText(data);
         tags.lyrics ??= clean(l?.text);
+        break;
+      }
+      case 'TXXX': {
+        // enc, description\0, value
+        if (data.length < 3) break;
+        const enc = data[0]!;
+        const [dEnd, vStart] = termEnd(enc, data, 1);
+        const desc = decodeText(enc, data.subarray(1, dEnd)).toUpperCase();
+        const gain = parseGainDb(decodeText(enc, data.subarray(vStart)).replace(/\u0000/g, ''));
+        if (gain === null) break;
+        if (desc === 'REPLAYGAIN_TRACK_GAIN') (tags.replayGain ??= {}).track ??= gain;
+        else if (desc === 'REPLAYGAIN_ALBUM_GAIN') (tags.replayGain ??= {}).album ??= gain;
         break;
       }
       case 'APIC':
