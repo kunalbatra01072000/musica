@@ -11,6 +11,8 @@ import {
   timingText,
   weakestLines,
 } from '../studio/report';
+import { DEFAULT_SING_PREFS } from '../studio/model';
+import { presetOf, VOCAL_PRESETS, withPreset } from '../studio/presets';
 import { testDb } from './fixtures/db';
 import { ScoreKeeper } from '../studio/scoring';
 import { preparable } from '../studio/queue';
@@ -232,3 +234,22 @@ describe('take report', () => {
   });
 });
 
+describe('vocal presets', () => {
+  it('sets echo and reverb only, and is recognised again', () => {
+    const mix = { music: 0.9, guide: 0.2, voice: 0.7, echo: 0.33, reverb: 0.44, key: 2 };
+    expect(presetOf(mix)).toBeNull();
+    const stage = VOCAL_PRESETS.find((p) => p.id === 'stage')!;
+    const staged = withPreset(mix, stage);
+    expect(staged).toEqual({ ...mix, echo: 0.15, reverb: 0.6 });
+    expect(presetOf(staged)?.id).toBe('stage');
+    // A slider nudge of a hair still reads as the preset; a real change doesn't.
+    expect(presetOf({ ...staged, reverb: 0.61 })?.id).toBe('stage');
+    expect(presetOf({ ...staged, reverb: 0.7 })).toBeNull();
+  });
+
+  it('starts new singers on the Studio preset, and presets are distinct', () => {
+    expect(presetOf(DEFAULT_SING_PREFS)?.id).toBe('studio');
+    const keys = VOCAL_PRESETS.map((p) => `${p.echo}/${p.reverb}`);
+    expect(new Set(keys).size).toBe(VOCAL_PRESETS.length);
+  });
+});

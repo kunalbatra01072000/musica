@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Modal, Pressable, StyleSheet, Switch, View } from 'react-native';
+import { useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -8,6 +9,7 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { radius, space } from '../../theme/tokens';
 import { type IconName, Txt } from '../../ui/primitives';
 import { Slider } from '../../ui/Slider';
+import { presetOf, VOCAL_PRESETS, withPreset } from '../presets';
 
 type Level = 'music' | 'guide' | 'voice' | 'echo' | 'reverb';
 
@@ -57,6 +59,10 @@ export function MixSheet({
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const preset = presetOf(mix);
+  // Echo and reverb sliders: shown when asked for, or for your own mix (no preset matches).
+  const [advanced, setAdvanced] = useState(false);
+  const showFx = advanced || !preset;
   const levels = LEVELS.filter((l) => !(l.key === 'guide' && layered?.guideBaked)).map((l) =>
     l.key === 'music' && layered
       ? { ...l, label: 'Backing', icon: 'layers' as IconName, hint: 'The song and your earlier take' }
@@ -93,7 +99,9 @@ export function MixSheet({
               </Txt>
             </View>
           )}
-          {levels.map((l) => (
+          {levels
+            .filter((l) => l.key !== 'echo' && l.key !== 'reverb')
+            .map((l) => (
             <View key={l.key} style={styles.row}>
               <View style={styles.label}>
                 <Ionicons name={l.icon} size={16} color={colors.textSecondary} />
@@ -116,6 +124,66 @@ export function MixSheet({
               />
             </View>
           ))}
+          <View style={styles.label}>
+            <Ionicons name="color-wand" size={16} color={colors.textSecondary} />
+            <Txt variant="callout" style={{ flex: 1 }}>
+              Voice effect
+            </Txt>
+            <Pressable
+              hitSlop={8}
+              onPress={() => setAdvanced((a) => !a)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showFx }}
+            >
+              <Txt variant="subhead" tone="accent">
+                {showFx ? (preset ? 'Hide echo & reverb' : 'Your own mix') : 'Echo & reverb'}
+              </Txt>
+            </Pressable>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.presets}>
+            {VOCAL_PRESETS.map((p) => {
+              const on = preset?.id === p.id;
+              return (
+                <Pressable
+                  key={p.id}
+                  onPress={() => onChange(withPreset(mix, p))}
+                  style={[
+                    styles.preset,
+                    { backgroundColor: on ? colors.accent : colors.fill },
+                  ]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={`${p.label} voice effect`}
+                >
+                  <Ionicons name={p.icon} size={14} color={on ? '#fff' : colors.text} />
+                  <Txt variant="subhead" style={{ color: on ? '#fff' : colors.text, fontWeight: '600' }}>
+                    {p.label}
+                  </Txt>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          {showFx &&
+            levels
+              .filter((l) => l.key === 'echo' || l.key === 'reverb')
+              .map((l) => (
+                <View key={l.key} style={styles.row}>
+                  <View style={styles.label}>
+                    <Ionicons name={l.icon} size={16} color={colors.textSecondary} />
+                    <Txt variant="callout" style={{ flex: 1 }}>
+                      {l.label}
+                    </Txt>
+                    <Txt variant="subhead" tone="tertiary">
+                      {Math.round(mix[l.key] * 100)}%
+                    </Txt>
+                  </View>
+                  <Slider
+                    value={mix[l.key]}
+                    onChange={(v) => onChange({ ...mix, [l.key]: v })}
+                    accessibilityLabel={l.label}
+                  />
+                </View>
+              ))}
           {monitor !== null && (
             <View style={[styles.monitor, { borderTopColor: colors.separator }]}>
               <View style={{ flex: 1 }}>
@@ -157,6 +225,15 @@ const styles = StyleSheet.create({
   },
   grabber: { alignSelf: 'center', width: 36, height: 5, borderRadius: 3, marginBottom: space.sm },
   row: { gap: 2 },
+  presets: { gap: space.sm, paddingVertical: 2 },
+  preset: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    height: 34,
+    borderRadius: radius.full,
+  },
   note: {
     flexDirection: 'row',
     gap: space.sm,
