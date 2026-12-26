@@ -55,7 +55,8 @@ import { JOURNEYS } from './labels';
 import { syncRemixLyrics } from './lyrics';
 import { albumRemixSongs, pickEras } from './select';
 import { remixLengthScale } from './settings';
-import { planRemix, type Recipe, type RemixPlan, type RemixSong } from './plan';
+import { estimateLength, lengthRecipe, planToLength } from './length';
+import { type Recipe, type RemixPlan, type RemixSong } from './plan';
 import { pruneReplacedRemixes } from './prune';
 import { planVersus } from './versus';
 import { applySound, SOUNDS } from './sound';
@@ -87,6 +88,8 @@ export interface RemixRequest {
   rulesName?: string;
   /** Medley, decade megamix… (kept with the plan for Remix again). */
   recipe?: Recipe;
+  /** Length (s) to land on; by default what the maker showed for these songs at `scale`. */
+  target?: number;
 }
 
 interface RemixJobState {
@@ -384,19 +387,37 @@ export async function makeRemix(req: RemixRequest): Promise<number | null> {
     const versus = req.recipe?.mode === 'versus';
     if (versus && (songs.length !== 2 || !songs[0]!.stems || !songs[1]!.stems))
       throw new Error('A vs B needs two songs prepared for karaoke');
+    // The length the maker showed (stand-ins at this scale): the real songs are fitted to it.
+    const target =
+      req.target ??
+      estimateLength(
+        tracks.map((t) => t.duration),
+        scale,
+        req.kind,
+        lengthRecipe(req.recipe),
+      );
+    const speed = req.recipe?.sound ? SOUNDS[req.recipe.sound].speed : 1;
     const made = versus
       ? planVersus(songs[0]!, songs[1]!, seed)
       : edit
         ? planEdit(songs[0]!, { seed, edit, minutes: req.recipe?.minutes })
-        : planRemix(songs, {
-            seed,
-            // A decade megamix plays oldest first.
-            keepOrder: !!req.keepOrder || !!req.recipe?.decade,
-            kind: req.kind,
-            scale,
-            recipe: req.recipe,
-            features: { tape: !!studio.mixFeatures?.includes('tape') },
-          });
+        : {
+            ...planToLength(
+              songs,
+              {
+                seed,
+                // A decade megamix plays oldest first.
+                keepOrder: !!req.keepOrder || !!req.recipe?.decade,
+                kind: req.kind,
+                scale,
+                recipe: req.recipe,
+                features: { tape: !!studio.mixFeatures?.includes('tape') },
+              },
+              // Slowed / Sped up change the length afterwards.
+              target * speed,
+            ),
+            ...(target > 0 ? { target: Math.round(target) } : {}),
+          };
     // Slowed + reverb, Sped up (these change pitch, chosen explicitly) or Lo-fi.
     const sound = req.recipe?.sound;
     const plan = sound

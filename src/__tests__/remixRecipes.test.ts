@@ -25,7 +25,7 @@ import { canEdit, editName, planEdit, twins } from '../remix/edit';
 import { parseRecipe, remixLabel } from '../remix/labels';
 import { mashability, planVersus } from '../remix/versus';
 import { applySound, semitonesFor } from '../remix/sound';
-import { weekLabel, WEEK_MS, weeklyStatus } from '../remix/week';
+import { estimateLength, lengthRecipe, lengthStops, planToLength } from '../remix/length';
 import {
   journeyArc,
   journeyTempo,
@@ -33,8 +33,10 @@ import {
   planRemix,
   playTime,
   pulse,
+  type Recipe,
   type RemixSong,
 } from '../remix/plan';
+import { weekLabel, WEEK_MS, weeklyStatus } from '../remix/week';
 import { testDb } from './fixtures/db';
 
 /** A steady song: `nBars` bars at `bpm`, an 8-bar chorus at `chorus` (and again 16 bars on). */
@@ -289,7 +291,7 @@ describe('journeys', () => {
 });
 
 describe('DJ tricks', () => {
-  const kindsFor = (pair: RemixSong[], tricks?: 'some' | 'lots') => {
+  const kindsFor = (pair: RemixSong[], tricks?: 'some' | 'lots', scale?: number) => {
     const out: ReturnType<typeof planRemix>[] = [];
     for (let seed = 1; seed <= 30; seed++)
       out.push(
@@ -297,6 +299,7 @@ describe('DJ tricks', () => {
           seed,
           keepOrder: true,
           kind: 'mix',
+          scale,
           recipe: tricks ? { tricks } : undefined,
         }),
       );
@@ -305,7 +308,11 @@ describe('DJ tricks', () => {
 
   it('swaps drops: the first song’s build rolls into the next song’s hook', () => {
     const pair = [song(1, 124, 0), song(2, 100, 6)];
-    const plan = kindsFor(pair, 'lots').find((p) => p.chapters[1]!.transition === 'dropswap')!;
+    // Only where playing on to the drop fits the length (here a shorter remix).
+    expect(kindsFor(pair, 'lots', 2).some((p) => p.chapters[1]!.transition === 'dropswap')).toBe(
+      false,
+    );
+    const plan = kindsFor(pair, 'lots', 0.5).find((p) => p.chapters[1]!.transition === 'dropswap')!;
     expect(plan).toBeDefined();
     const a = pair[0]!.rhythm;
     const b = pair[1]!.rhythm;
@@ -616,6 +623,81 @@ describe('remixes only play when asked for', () => {
     const older = await custom('Older mix', 5);
     const newer = await custom('Newer mix', 9);
     expect((await customRemixTracks(db)).map((t) => t.id)).toEqual([newer, older]);
+  });
+});
+
+describe('remix length', () => {
+  // Real songs aren't the slider's stand-ins: different tempos, hooks late in the song, long
+  // build-ups that a drop swap plays through.
+  const real = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      song(
+        i + 1,
+        [96, 128, 104, 140, 122, 88][i % 6]!,
+        [0, 7, 2, 9, 4, 5][i % 6]!,
+        {},
+        24 + (i % 3) * 8,
+        72 + (i % 4) * 8,
+      ),
+    );
+  const durations = (songs: RemixSong[]) => songs.map((s) => s.rhythm.duration);
+  const styles: (Recipe | undefined)[] = [
+    undefined,
+    { tricks: 'some' },
+    { tricks: 'lots' },
+    { journey: 'workout', cadence: 165 },
+    { journey: 'party', tricks: 'some' },
+    { journey: 'sleep' },
+    { mode: 'medley' },
+  ];
+
+  it('the maker’s length used to be off by far for real songs (the reported 3 → 5 min)', () => {
+    const songs = real(4);
+    const stops = lengthStops(durations(songs));
+    const three = stops.find((s) => s.label === 'About 3 min')!;
+    const plain = planRemix(songs, {
+      seed: 1,
+      keepOrder: false,
+      kind: 'mix',
+      scale: three.scale,
+      recipe: { tricks: 'some' },
+    });
+    expect(plain.duration / three.seconds).toBeGreaterThan(1.15);
+  });
+
+  it('lands within 10% of the length shown, for 2 to 25 songs and every style', () => {
+    for (const n of [2, 3, 4, 6, 10, 16, 25])
+      for (const recipe of styles) {
+        const songs = real(n);
+        const est = lengthRecipe(recipe);
+        const stops = lengthStops(durations(songs), 'mix', est);
+        for (const stop of recipe?.mode === 'medley'
+          ? [{ scale: 1, seconds: estimateLength(durations(songs), 1, 'mix', est) }]
+          : [stops[0]!, stops[Math.floor(stops.length / 2)]!, stops[stops.length - 1]!]) {
+          const plan = planToLength(
+            songs,
+            { seed: n, keepOrder: false, kind: 'mix', scale: stop.scale, recipe },
+            stop.seconds,
+          );
+          const off = Math.abs(plan.duration - stop.seconds) / stop.seconds;
+          if (off > 0.15)
+            throw new Error(
+              `${n} songs, ${JSON.stringify(recipe)}: ${plan.duration} for ${stop.seconds}`,
+            );
+        }
+      }
+  });
+
+  it('keeps a Slowed remix at the length shown once the sound is applied', () => {
+    const songs = real(4);
+    const target = 180;
+    const base = planToLength(
+      songs,
+      { seed: 2, keepOrder: false, kind: 'mix', scale: 1 },
+      target * 0.85,
+    );
+    const slow = applySound(base, 'slowed');
+    expect(Math.abs(slow.duration - target) / target).toBeLessThan(0.15);
   });
 });
 

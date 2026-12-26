@@ -171,6 +171,8 @@ export interface RemixPlan {
   scale?: number;
   /** PlanOptions.recipe, when there is one. */
   recipe?: Recipe;
+  /** The length (s) the maker promised; the scale was fitted to it (missing in older plans). */
+  target?: number;
   duration: number;
   /** Track ids in play order. */
   order: number[];
@@ -588,6 +590,8 @@ interface Style {
   rolls?: number;
   /** The renderer plays tape clips (brakes, spin-backs). */
   tape?: boolean;
+  /** Seconds a song gets at this length (a drop swap only plays on to the drop when it fits). */
+  budget?: (p: Prep) => number;
 }
 
 const DEFAULT_STYLE: Style = { medley: false };
@@ -689,6 +693,9 @@ function chooseTransition(
     tricks > 0 &&
     !style.medley &&
     a.dropAt !== null &&
+    (!style.budget ||
+      (barsSeconds(a, a.hook.start, a.dropAt) >= style.budget(a) * 0.5 &&
+        barsSeconds(a, a.hook.start, a.dropAt) <= style.budget(a) * 1.4)) &&
     a.steady &&
     b.grid &&
     rollsLeft() &&
@@ -917,6 +924,7 @@ export function planRemix(songs: RemixSong[], opts: PlanOptions): RemixPlan {
       : orderSongs(preps, random, style);
   const seq = order.map((i) => preps[i]!);
   const n = seq.length;
+  style.budget = (p) => budgetSeconds(n, p, scale);
   const fadeSec = style.journey === 'sleep' ? 8 : 4;
   // Journeys with a tempo curve ride each song toward it (pitch kept, at most 6% so blends fit).
   seq.forEach((p, i) => {

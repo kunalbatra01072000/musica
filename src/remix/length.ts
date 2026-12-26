@@ -1,5 +1,5 @@
 import type { Rhythm } from './analyze';
-import { planRemix, type PlanOptions, type Recipe, type RemixSong } from './plan';
+import { planRemix, type PlanOptions, type Recipe, type RemixPlan, type RemixSong } from './plan';
 
 /** Remix lengths offered in Settings for album and evolution remixes. */
 export type RemixLength = 'short' | 'medium' | 'long';
@@ -79,6 +79,40 @@ export function estimateLength(
 
 const cache = new Map<string, number>();
 
+/** The recipe parts that change how long the maker says a remix is (only Style: medley). */
+export const lengthRecipe = (r?: Recipe): Recipe | undefined =>
+  r?.mode === 'medley' ? { mode: 'medley' } : undefined;
+
+/** A remix lands within this share of the length the maker showed. */
+export const LENGTH_TOLERANCE = 0.1;
+
+/**
+ * Plans the real songs so the remix comes out as long as `target` seconds (what the maker's
+ * slider said for these songs). The estimate uses stand-ins at one steady tempo; real songs (and
+ * DJ tricks, journeys, hooks late in a song) can make the same `scale` run far longer, so the
+ * scale is searched (log bisection: length grows with scale) until it fits.
+ */
+export function planToLength(songs: RemixSong[], opts: PlanOptions, target: number): RemixPlan {
+  const first = planRemix(songs, opts);
+  if (!(target > 0) || songs.length < 2) return first;
+  const miss = (p: RemixPlan) => Math.abs(p.duration - target) / target;
+  let best = first;
+  if (miss(best) <= LENGTH_TOLERANCE) return best;
+  let lo = 0.05;
+  let hi = 5;
+  if (first.duration > target) hi = opts.scale ?? 1;
+  else lo = opts.scale ?? 1;
+  for (let i = 0; i < 14; i++) {
+    const scale = Math.sqrt(lo * hi);
+    const p = planRemix(songs, { ...opts, scale });
+    if (miss(p) < miss(best)) best = p;
+    if (miss(best) <= LENGTH_TOLERANCE / 2) break;
+    if (p.duration > target) hi = scale;
+    else lo = scale;
+  }
+  return best;
+}
+
 /** "Under 1 min", "About 3 min" (estimates are rough, so "under" keeps a margin). */
 export function lengthLabel(seconds: number): string {
   return seconds < 45 ? 'Under 1 min' : `About ${Math.max(1, Math.round(seconds / 60))} min`;
@@ -94,9 +128,13 @@ export interface LengthStop {
  * The lengths the slider offers for these songs: one stop per minute between the shortest and
  * the longest remix they make (each label shown once), shortest first.
  */
-export function lengthStops(durations: number[], kind: PlanOptions['kind'] = 'mix'): LengthStop[] {
+export function lengthStops(
+  durations: number[],
+  kind: PlanOptions['kind'] = 'mix',
+  recipe?: Recipe,
+): LengthStop[] {
   if (durations.length < 2) return [];
-  return toStops(SCALES.map((scale) => [scale, estimateLength(durations, scale, kind)]));
+  return toStops(SCALES.map((scale) => [scale, estimateLength(durations, scale, kind, recipe)]));
 }
 
 /**

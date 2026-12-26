@@ -121,6 +121,8 @@ export default function RemixScreen() {
       albumId: remix.albumId ?? undefined,
       keepOrder: remix.keepOrder,
       scale: remix.plan.scale ?? 1,
+      // As long as the first take (its scale was fitted to this).
+      target: remix.plan.target,
       // A smart remix picks its songs from its rules again, so new matches can join.
       rules: remix.rules ?? undefined,
       rulesName: remix.rulesName ?? undefined,
