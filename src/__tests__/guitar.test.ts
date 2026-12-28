@@ -15,7 +15,9 @@ import {
 } from '../guitar/chords';
 import { barGrid, chordPro, chordsOverLine } from '../guitar/sheet';
 import { baseFret, capoChoices, shapeFor, shapeWithCapo } from '../guitar/shapes';
+import { barText, countInBeatMs, liveMix, simplifyChords, strumBars } from '../guitar/practice';
 import { accentProfile, patternForTempo, PATTERNS, suggestStrum } from '../guitar/strum';
+import { StrumRenderer, strumPlucks, wavBytes } from '../guitar/strumSynth';
 import {
   centsBetween,
   detectPitch,
@@ -310,5 +312,101 @@ describe('tuner', () => {
     expect(f.push([1, 2, 3, 4])).toBeNull();
     expect(Array.from(f.push([5, 6, 7, 8])!)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(Array.from(f.push([9, 10, 11, 12])!)).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
+  });
+});
+
+describe('practice', () => {
+  const D = makeChord(2, false);
+  const Em = makeChord(4, true);
+  // 4/4 at 120 BPM: a beat every 0.5 s, bars every 2 s.
+  const beats = Array.from({ length: 32 }, (_, i) => i * 0.5);
+  const bars = beats.filter((_, i) => i % 4 === 0);
+  const beatSpans = (seq: number[]) => seq.map((c, i) => ({ start: i * 0.5, end: i * 0.5 + 0.5, chord: c }));
+
+  it('beginner: one chord per bar, passing chords dropped, repeats joined', () => {
+    // Bar 1 G G G C (C a passing beat), bar 2 G, bar 3 D D Em Em, bar 4 C.
+    const full = beatSpans([G, G, G, C, G, G, G, G, D, D, Em, Em, C, C, C, C]);
+    const easy = simplifyChords(full, bars.slice(0, 4), beats, 'beginner');
+    expect(easy.map((s) => s.chord)).toEqual([G, D, C]);
+    expect(easy.map((s) => s.start)).toEqual([0, 4, 6]);
+    // Every change is on a downbeat.
+    for (const s of easy) expect(bars).toContain(s.start);
+    // Normal keeps the half-bar change, still on beats 1 or 3.
+    const normal = simplifyChords(full, bars.slice(0, 4), beats, 'normal');
+    expect(normal.map((s) => s.chord)).toEqual([G, D, Em, C]);
+    expect(normal.map((s) => s.start)).toEqual([0, 4, 5, 6]);
+    expect(simplifyChords(full, bars, beats, 'full')).toBe(full);
+  });
+
+  it('beginner: a weak bar between two of the same chord takes theirs', () => {
+    const full = beatSpans([G, G, G, G, C, C, G, G, G, G, G, G]);
+    expect(simplifyChords(full, bars.slice(0, 3), beats, 'beginner').map((s) => s.chord)).toEqual([G]);
+  });
+
+  it('restarts the pattern on every chord change, so none lands mid-pattern', () => {
+    const pop = PATTERNS.find((p) => p.id === 'pop')!;
+    // G for a bar and a half, then D for half a bar.
+    const spans = [
+      { start: 0, end: 3, chord: G },
+      { start: 3, end: 4, chord: D },
+    ];
+    const [b1, b2] = strumBars(spans, [0, 2], beats, pop);
+    expect(b1!.slots.map((s) => s.stroke).join('')).toBe('D-DUDUDU');
+    // Second bar: G (pattern from the top, 4 slots), then D restarts the pattern with a down.
+    expect(b2!.slots.map((s) => s.stroke).join('')).toBe('D-DUD-DU');
+    expect(b2!.slots[4]).toMatchObject({ chord: D, label: true, t: 3 });
+    expect(barText(b2!, (c) => (c === G ? 'G' : 'D'))).toBe('G ↓ ↓ ↑ D ↓ ↓ ↑');
+    // Quarters on a chord that lasts a bar: "G ↓ ↓ ↓ ↓".
+    const q = strumBars([{ start: 0, end: 2, chord: G }], [0], beats, PATTERNS[0]!);
+    expect(barText(q[0]!, () => 'G')).toBe('G ↓ ↓ ↓ ↓');
+  });
+
+  it('synthesizes a strum on the beat grid: plucks in order, sound starting on each stroke', () => {
+    const q = strumBars([{ start: 0, end: 4, chord: G }], [0, 2], beats, PATTERNS[0]!);
+    const plucks = strumPlucks(q, 0);
+    // Open G: all six strings, low to high, 11 ms apart, on each of the 8 beats.
+    expect(plucks).toHaveLength(48);
+    expect(plucks.slice(0, 6).map((p) => p.midi)).toEqual([43, 47, 50, 55, 59, 67]);
+    expect(plucks[5]!.t).toBeCloseTo(0.055, 3);
+    expect(plucks[6]!.t).toBeCloseTo(0.5, 3);
+    // With the capo on 2, A sounds as a G shape: two semitones up.
+    const a = strumBars([{ start: 0, end: 2, chord: makeChord(9, false) }], [0], beats, PATTERNS[0]!);
+    expect(strumPlucks(a, 2)[0]!.midi).toBe(45);
+    const r = new StrumRenderer(plucks, 4);
+    while (!r.finished) r.step(20000);
+    const pcm = r.samples();
+    expect(pcm.length).toBe(4 * 44100);
+    const rms = (from: number, to: number) => {
+      let s = 0;
+      for (let i = Math.round(from * 44100); i < Math.round(to * 44100); i++) s += pcm[i]! ** 2;
+      return Math.sqrt(s / ((to - from) * 44100));
+    };
+    // Louder just after each beat than just before it.
+    for (const t of [0.5, 1, 1.5, 2]) expect(rms(t + 0.01, t + 0.06)).toBeGreaterThan(rms(t - 0.06, t - 0.01));
+    const wav = wavBytes(pcm.subarray(0, 10));
+    expect(String.fromCharCode(...wav.subarray(0, 4))).toBe('RIFF');
+    expect(wav.length).toBe(64);
+  });
+
+  it('song pitch goes an octave either way, with open shapes and a capo for every key', () => {
+    // G D Em C moved to every pitch from -12 to +12.
+    const song = [G, D, Em, C].map((c) => ({ chord: c, seconds: 10 }));
+    for (let p = -12; p <= 12; p++) {
+      const best = capoChoices(song.map((u) => ({ ...u, chord: transpose(u.chord, p) })))[0]!;
+      expect(best.barreShare).toBe(0);
+      expect(best.capo).toBeLessThanOrEqual(7);
+      // An octave up or down is the same key: no capo, the same shapes.
+      if (Math.abs(p) === 12) expect(best.capo).toBe(0);
+    }
+    expect(liveMix({ music: 1, guide: 0, key: -12, speed: 1 }).key).toBe(-12);
+    expect(liveMix({ music: 1, guide: 0, key: 15, speed: 1 }).key).toBe(12);
+  });
+
+  it('slows down without touching the pitch, and the count-in follows', () => {
+    const m = liveMix({ music: 1, guide: 0.2, key: 3, speed: 0.75 });
+    expect(m).toMatchObject({ key: 3, speed: 0.75 });
+    expect(liveMix({ music: 1, guide: 0, key: 0, speed: 0.3 }).speed).toBe(0.5);
+    expect(countInBeatMs(120, 1)).toBe(500);
+    expect(countInBeatMs(120, 0.5)).toBe(1000);
   });
 });

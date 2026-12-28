@@ -32,5 +32,18 @@ export async function playGuitar(t: TrackRow, beforeOpen?: () => void): Promise<
     return;
   }
   await queuePrepare(t);
-  toast(`Getting "${t.title}" ready. Then open Play guitar again.`, 'musical-notes', view);
+  toast(`Getting "${t.title}" ready. Then open Play guitar again.`, 'musical-notes', {
+    label: 'Practice sheet',
+    onPress: () => openPracticeSheet(t),
+  });
+}
+
+/** The silent practice sheet: chords and strumming written out. Works before a song is prepared. */
+export function openPracticeSheet(t: Pick<TrackRow, 'id'>, beforeOpen?: () => void): void {
+  if (!guitarAvailable()) {
+    toast('Install the latest musica build to use Guitar mode', 'information-circle');
+    return;
+  }
+  beforeOpen?.();
+  router.push(`/guitar/sheet/${t.id}`);
 }

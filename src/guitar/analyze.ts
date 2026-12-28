@@ -3,8 +3,7 @@ import { File, Paths } from 'expo-file-system';
 import { openDb } from '../db/client';
 import type { TrackRow } from '../db/repos/library';
 import { getGuitarChart, type GuitarChart, saveGuitarChart } from '../db/repos/guitar';
-import type { StudioAsset } from '../db/repos/studio';
-import { absUri, uuid } from '../lib/paths';
+import { uuid } from '../lib/paths';
 import { MusicaMedia } from '../native/media';
 import { MusicaStudio } from '../native/studio';
 import { parseFeatures } from '../remix/analyze';
@@ -55,12 +54,13 @@ export async function savedChart(trackId: number): Promise<GuitarChart | null> {
 
 /**
  * Works out a song's chords (once; saved): the beat grid and key from the remix analysis, chords
- * from the instrumental (the chord model when installed, else basic templates), snapped to beats,
- * and a suggested strumming pattern.
+ * from `audio` (the karaoke instrumental, or the song itself for the practice sheet before it's
+ * prepared) with the chord model when installed, else basic templates, snapped to beats, and a
+ * suggested strumming pattern.
  */
 export async function makeChart(
   t: Pick<TrackRow, 'id' | 'filePath'>,
-  asset: StudioAsset,
+  audio: string,
   onProgress?: (p: number) => void,
 ): Promise<GuitarChart> {
   const studio = MusicaStudio;
@@ -69,7 +69,7 @@ export async function makeChart(
   onProgress?.(0.02);
   const rhythm = await rhythmFor(db, t);
   onProgress?.(0.3);
-  const instrumental = absUri(asset.instrumentalPath)!;
+  const instrumental = audio;
   const out = tmp('chords');
   const sub = studio.addListener('onChordsProgress', (e) => onProgress?.(0.3 + e.progress * 0.55));
   let r: { frames: number; classes: number; hop: number };
