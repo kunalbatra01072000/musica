@@ -1,5 +1,12 @@
 import type { KaraokeLine } from '../studio/melody';
-import { type ChordId, type ChordSpan, chordName, NO_CHORD, spanAt, transpose } from './chords';
+import {
+  type ChordId,
+  type ChordSpan,
+  NO_CHORD,
+  shapeName,
+  spanAt,
+  transpose,
+} from './chords';
 import { shapeWithCapo } from './shapes';
 
 /** A lyric word with the chord that starts on it (if one does). */
@@ -59,7 +66,7 @@ export interface SheetOptions {
 }
 
 const played = (c: ChordId, o: SheetOptions) =>
-  c < 0 ? 'N.C.' : chordName(shapeWithCapo(transpose(c, o.semitones), o.capo).chord, false);
+  c < 0 ? 'N.C.' : shapeName(shapeWithCapo(transpose(c, o.semitones), o.capo).chord);
 
 /**
  * A ChordPro chord sheet ([G]words), with the capo and strumming pattern as comments. Lyrics

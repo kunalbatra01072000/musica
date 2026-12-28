@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import { chordName } from '../chords';
+import { shapeName } from '../chords';
 import { baseFret, type Shape } from '../shapes';
 
 const STRINGS = 6;
@@ -31,7 +31,7 @@ export function ChordDiagram({
   const height = fretH * FRETS;
   const x = (s: number) => s * gap;
   const y = (fret: number) => (fret - base + 0.5) * fretH;
-  const name = chordName(shape.chord);
+  const name = shapeName(shape.chord);
   const onBarre = (s: number, f: number) =>
     !!shape.barre && f === shape.barre.fret && s >= shape.barre.from && s <= shape.barre.to;
   return (

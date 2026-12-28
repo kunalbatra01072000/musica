@@ -2,7 +2,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -25,6 +25,7 @@ import {
   chordName,
   chordUsage,
   flatKey,
+  shapeName,
   NO_CHORD,
   spanAt,
   transpose,
@@ -94,6 +95,8 @@ export default function GuitarMode() {
   const lastPos = useRef(0);
   const loaded = useRef(false);
   const mounted = useRef(true);
+  const sheetRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const rowY = useRef<number[]>([]);
   const playing = useLive((s) => s.playing);
   const position = useLive((s) => s.position);
 
@@ -190,7 +193,7 @@ export default function GuitarMode() {
   const capoNow = capo ?? choices[0]?.capo ?? 0;
   const flats = chart ? flatKey((chart.key + pitch + 12) % 12, chart.minor) : false;
   const shapeOf = (c: ChordId) => shapeWithCapo(c, capoNow);
-  const playName = (c: ChordId) => (c < 0 ? 'N.C.' : chordName(shapeOf(c).chord));
+  const playName = (c: ChordId) => shapeName(c < 0 ? c : shapeOf(c).chord);
   const soundName = (c: ChordId) => chordName(c, flats);
 
   const nowIdx = spanAt(sounding, position + 0.05);
@@ -334,7 +337,7 @@ export default function GuitarMode() {
       actions: choices.slice(0, 6).map((c) => ({
         label: `${c.capo ? `Capo ${c.capo}` : 'No capo'}: ${c.shapes
           .slice(0, 5)
-          .map((s) => chordName(s.chord))
+          .map((s) => shapeName(s.chord))
           .join(' ')}${c.barreShare > 0 ? ' · some barre' : ''}`,
         icon: 'git-commit-outline' as const,
         selected: c.capo === capoNow,
@@ -389,6 +392,14 @@ export default function GuitarMode() {
   const barStart = chart?.bars[barIdx] ?? 0;
   const barLen = chart ? (chart.bars[barIdx + 1] ?? barStart + 4 * beatLen) - barStart : 4 * beatLen;
   const eighth = Math.max(0, Math.min(7, Math.floor(((position - barStart) / barLen) * 8)));
+  const curLine = lines.findIndex((l) => position >= l.start - 0.3 && position < l.end + 0.3);
+  const follow = lines.length > 0 ? curLine : barIdx;
+  // Keep the line (or bar) you're on in view, a little below the top.
+  useEffect(() => {
+    if (!playing || follow < 0) return;
+    const y = rowY.current[follow];
+    if (y !== undefined) sheetRef.current?.scrollTo({ y: Math.max(0, y - 24), animated: true });
+  }, [follow, playing]);
 
   return (
     <View style={styles.root}>
@@ -547,7 +558,7 @@ export default function GuitarMode() {
               : `Beats of the bar · try ${patternText(pattern ?? PATTERNS[1]!)} (a suggestion, not from the song)`}
           </Txt>
 
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.sheet}>
+          <ScrollView ref={sheetRef} style={{ flex: 1 }} contentContainerStyle={styles.sheet}>
             {lines.length > 0 ? (
               lines.map((l, i) => (
                 <ChordLine
@@ -555,7 +566,8 @@ export default function GuitarMode() {
                   line={l}
                   spans={sounding}
                   name={playName}
-                  current={position >= l.start - 0.3 && position < l.end + 0.3}
+                  current={i === curLine}
+                  onLayout={(y) => (rowY.current[i] = y)}
                   onPress={() => void startFrom(Math.max(0, l.start - 2 * beatLen), countInOn)}
                   onLongPress={() => loopBars(l.start, l.end)}
                 />
@@ -566,6 +578,7 @@ export default function GuitarMode() {
                 spans={sounding}
                 name={playName}
                 barIdx={barIdx}
+                onLayout={(b, y) => (rowY.current[b] = y)}
                 onPress={(b) => void startFrom(chart.bars[b]!, countInOn)}
                 onLongPress={(b) => loopBars(chart.bars[b]!, chart.bars[b + 1] ?? chart.bars[b]! + barLen)}
               />
@@ -693,6 +706,7 @@ function ChordLine({
   current,
   onPress,
   onLongPress,
+  onLayout,
 }: {
   line: KaraokeLine;
   spans: { start: number; end: number; chord: ChordId }[];
@@ -700,10 +714,12 @@ function ChordLine({
   current: boolean;
   onPress: () => void;
   onLongPress: () => void;
+  onLayout: (y: number) => void;
 }) {
   const words = chordsOverLine(line, spans);
   return (
     <Pressable
+      onLayout={(e) => onLayout(e.nativeEvent.layout.y)}
       onPress={onPress}
       onLongPress={onLongPress}
       style={[styles.line, current && styles.lineOn]}
@@ -732,6 +748,7 @@ function BarTimeline({
   barIdx,
   onPress,
   onLongPress,
+  onLayout,
 }: {
   chart: GuitarChart;
   spans: { start: number; end: number; chord: ChordId }[];
@@ -739,6 +756,7 @@ function BarTimeline({
   barIdx: number;
   onPress: (bar: number) => void;
   onLongPress: (bar: number) => void;
+  onLayout: (bar: number, y: number) => void;
 }) {
   const grid = barGrid(spans, chart.bars, chart.beats);
   return (
@@ -748,6 +766,7 @@ function BarTimeline({
           key={b}
           onPress={() => onPress(b)}
           onLongPress={() => onLongPress(b)}
+          onLayout={(e) => onLayout(b, e.nativeEvent.layout.y)}
           style={[styles.barCell, b === barIdx && styles.lineOn]}
           accessibilityRole="button"
           accessibilityLabel={`Bar ${b + 1}`}

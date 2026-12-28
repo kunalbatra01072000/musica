@@ -7,6 +7,7 @@ import {
   keyPrior,
   makeChord,
   NO_CHORD,
+  shapeName,
   spanAt,
   templateProbs,
   transpose,
@@ -40,6 +41,17 @@ describe('chord names', () => {
     expect(transpose(Am, 3)).toBe(makeChord(0, true));
     expect(transpose(G, -8)).toBe(makeChord(11, false));
     expect(transpose(NO_CHORD, 2)).toBe(NO_CHORD);
+  });
+
+  it('spells shapes the way guitar charts do', () => {
+    expect([10, 3, 8, 6, 1].map((r) => shapeName(makeChord(r, false)))).toEqual([
+      'Bb',
+      'Eb',
+      'Ab',
+      'F#',
+      'C#',
+    ]);
+    expect([10, 8, 1].map((r) => shapeName(makeChord(r, true)))).toEqual(['Bbm', 'G#m', 'C#m']);
   });
 });
 

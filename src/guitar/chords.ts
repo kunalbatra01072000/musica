@@ -39,6 +39,15 @@ export function chordName(c: ChordId, flats = false): string {
   return (flats ? FLAT : SHARP)[chordRoot(c)]! + (isMinor(c) ? 'm' : '');
 }
 
+const SHAPE_MAJOR = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const SHAPE_MINOR = ['Cm', 'C#m', 'Dm', 'Ebm', 'Em', 'Fm', 'F#m', 'Gm', 'G#m', 'Am', 'Bbm', 'Bm'];
+
+/** A shape to play, spelt the way guitar charts usually do: Bb, Eb, Ab, F#, C#m, G#m. */
+export function shapeName(c: ChordId): string {
+  if (c < 0) return 'N.C.';
+  return (isMinor(c) ? SHAPE_MINOR : SHAPE_MAJOR)[chordRoot(c)]!;
+}
+
 /** Chords of a key (I ii iii IV V vi), for the key prior. */
 export function diatonic(key: number, minor: boolean): Set<ChordId> {
   const tonic = minor ? (key + 3) % 12 : key;
