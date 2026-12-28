@@ -412,12 +412,16 @@ export default function GuitarMode() {
               : (track?.artist ?? '')}
           </Txt>
         </View>
-        <IconButton
-          name="share-outline"
-          label="Share the chord sheet"
-          color="#fff"
-          onPress={() => void share()}
-        />
+        {chart ? (
+          <IconButton
+            name="share-outline"
+            label="Share the chord sheet"
+            color="#fff"
+            onPress={() => void share()}
+          />
+        ) : (
+          <View style={{ width: 52 }} />
+        )}
       </View>
 
       {(phase === 'loading' || phase === 'analyzing') && (

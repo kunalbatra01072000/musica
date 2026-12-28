@@ -75,7 +75,7 @@ function Shell() {
   const inTabs = segments[0] === '(tabs)';
   // Editors are full-screen modals; on Android they share the window with the mini player.
   const inEditor =
-    ['edit', 'smart', 'pick', 'lyrics', 'wrapped', 'sing'].includes(segments[0] as string) ||
+    ['edit', 'smart', 'pick', 'lyrics', 'wrapped', 'sing', 'guitar'].includes(segments[0] as string) ||
     (segments[0] === 'remix' && (segments as string[])[1] === 'new');
   const bottomOffset = insets.bottom + (inTabs ? layout.tabBarHeight : 0) + space.sm;
   const hasQueue = usePlayer((s) => s.queue.length > 0);
