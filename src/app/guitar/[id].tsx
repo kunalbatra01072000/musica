@@ -547,9 +547,15 @@ export default function GuitarMode() {
                   )}
                 </>
               ) : (
-                <Txt variant="display" tone="white" style={{ opacity: 0.6 }}>
-                  –
-                </Txt>
+                // Holds the diagram's place so the row doesn't jump.
+                <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+                  <View style={{ opacity: 0 }} importantForAccessibility="no-hide-descendants">
+                    <ChordDiagram shape={shapeOf(0)} width={Math.min(150, width * 0.36)} />
+                  </View>
+                  <Txt variant="display" tone="white" style={{ opacity: 0.6, position: 'absolute' }}>
+                    –
+                  </Txt>
+                </View>
               )}
             </View>
             <View style={{ width: width * 0.3, alignItems: 'center', opacity: 0.75 }}>
