@@ -2,7 +2,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
-import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, memo, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -193,7 +193,6 @@ export default function GuitarMode() {
   const capoNow = capo ?? choices[0]?.capo ?? 0;
   const flats = chart ? flatKey((chart.key + pitch + 12) % 12, chart.minor) : false;
   const shapeOf = (c: ChordId) => shapeWithCapo(c, capoNow);
-  const playName = (c: ChordId) => shapeName(c < 0 ? c : shapeOf(c).chord);
   const soundName = (c: ChordId) => chordName(c, flats);
 
   const nowIdx = spanAt(sounding, position + 0.05);
@@ -394,6 +393,32 @@ export default function GuitarMode() {
   const eighth = Math.max(0, Math.min(7, Math.floor(((position - barStart) / barLen) * 8)));
   const curLine = lines.findIndex((l) => position >= l.start - 0.3 && position < l.end + 0.3);
   const follow = lines.length > 0 ? curLine : barIdx;
+  // The sheet re-renders only when the line or bar changes, not on every 30 Hz tick.
+  const sheetName = useCallback(
+    (c: ChordId) => shapeName(c < 0 ? c : shapeWithCapo(c, capoNow).chord),
+    [capoNow],
+  );
+  const rowActs = useRef({ tap: (_i: number) => {}, hold: (_i: number) => {} });
+  useEffect(() => {
+    rowActs.current = {
+      tap: (i) => {
+        if (!chart) return;
+        const t = lines.length > 0 ? Math.max(0, lines[i]!.start - 2 * beatLen) : chart.bars[i]!;
+        void startFrom(t, countInOn);
+      },
+      hold: (i) => {
+        if (!chart) return;
+        if (lines.length > 0) loopBars(lines[i]!.start, lines[i]!.end);
+        else loopBars(chart.bars[i]!, chart.bars[i + 1] ?? chart.bars[i]! + barLen);
+      },
+    };
+  });
+  const onRow = useCallback((i: number) => rowActs.current.tap(i), []);
+  const onRowLong = useCallback((i: number) => rowActs.current.hold(i), []);
+  const onRowLayout = useCallback((i: number, y: number) => {
+    rowY.current[i] = y;
+  }, []);
+
   // Keep the line (or bar) you're on in view, a little below the top.
   useEffect(() => {
     if (!playing || follow < 0) return;
@@ -558,32 +583,17 @@ export default function GuitarMode() {
               : `Beats of the bar · try ${patternText(pattern ?? PATTERNS[1]!)} (a suggestion, not from the song)`}
           </Txt>
 
-          <ScrollView ref={sheetRef} style={{ flex: 1 }} contentContainerStyle={styles.sheet}>
-            {lines.length > 0 ? (
-              lines.map((l, i) => (
-                <ChordLine
-                  key={`${i}-${l.start}`}
-                  line={l}
-                  spans={sounding}
-                  name={playName}
-                  current={i === curLine}
-                  onLayout={(y) => (rowY.current[i] = y)}
-                  onPress={() => void startFrom(Math.max(0, l.start - 2 * beatLen), countInOn)}
-                  onLongPress={() => loopBars(l.start, l.end)}
-                />
-              ))
-            ) : (
-              <BarTimeline
-                chart={chart}
-                spans={sounding}
-                name={playName}
-                barIdx={barIdx}
-                onLayout={(b, y) => (rowY.current[b] = y)}
-                onPress={(b) => void startFrom(chart.bars[b]!, countInOn)}
-                onLongPress={(b) => loopBars(chart.bars[b]!, chart.bars[b + 1] ?? chart.bars[b]! + barLen)}
-              />
-            )}
-          </ScrollView>
+          <Sheet
+            scrollRef={sheetRef}
+            chart={chart}
+            lines={lines}
+            spans={sounding}
+            name={sheetName}
+            current={follow}
+            onRow={onRow}
+            onRowLong={onRowLong}
+            onRowLayout={onRowLayout}
+          />
 
           <View style={[styles.controls, { paddingBottom: insets.bottom + space.md }]}>
             {loop && (
@@ -699,7 +709,8 @@ export default function GuitarMode() {
 }
 
 /** A lyric line with the chords to play above the words they start on. */
-function ChordLine({
+const ChordLine = memo(function ChordLine({
+  index,
   line,
   spans,
   name,
@@ -708,20 +719,21 @@ function ChordLine({
   onLongPress,
   onLayout,
 }: {
+  index: number;
   line: KaraokeLine;
   spans: { start: number; end: number; chord: ChordId }[];
   name: (c: ChordId) => string;
   current: boolean;
-  onPress: () => void;
-  onLongPress: () => void;
-  onLayout: (y: number) => void;
+  onPress: (i: number) => void;
+  onLongPress: (i: number) => void;
+  onLayout: (i: number, y: number) => void;
 }) {
   const words = chordsOverLine(line, spans);
   return (
     <Pressable
-      onLayout={(e) => onLayout(e.nativeEvent.layout.y)}
-      onPress={onPress}
-      onLongPress={onLongPress}
+      onLayout={(e) => onLayout(index, e.nativeEvent.layout.y)}
+      onPress={() => onPress(index)}
+      onLongPress={() => onLongPress(index)}
       style={[styles.line, current && styles.lineOn]}
       accessibilityRole="button"
       accessibilityHint="Play from this line. Long press to loop its bars"
@@ -738,7 +750,59 @@ function ChordLine({
       ))}
     </Pressable>
   );
-}
+});
+
+const Sheet = memo(function Sheet({
+  scrollRef,
+  chart,
+  lines,
+  spans,
+  name,
+  current,
+  onRow,
+  onRowLong,
+  onRowLayout,
+}: {
+  scrollRef: RefObject<ComponentRef<typeof ScrollView> | null>;
+  chart: GuitarChart;
+  lines: KaraokeLine[];
+  spans: { start: number; end: number; chord: ChordId }[];
+  name: (c: ChordId) => string;
+  current: number;
+  onRow: (i: number) => void;
+  onRowLong: (i: number) => void;
+  onRowLayout: (i: number, y: number) => void;
+}) {
+  return (
+    <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={styles.sheet}>
+      {lines.length > 0 ? (
+        lines.map((l, i) => (
+          <ChordLine
+            key={`${i}-${l.start}`}
+            index={i}
+            line={l}
+            spans={spans}
+            name={name}
+            current={i === current}
+            onLayout={onRowLayout}
+            onPress={onRow}
+            onLongPress={onRowLong}
+          />
+        ))
+      ) : (
+        <BarTimeline
+          chart={chart}
+          spans={spans}
+          name={name}
+          barIdx={current}
+          onLayout={onRowLayout}
+          onPress={onRow}
+          onLongPress={onRowLong}
+        />
+      )}
+    </ScrollView>
+  );
+});
 
 /** Bars of four beats, the chord where it changes (no lyrics). */
 function BarTimeline({
