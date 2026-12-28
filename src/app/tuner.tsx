@@ -198,10 +198,14 @@ export default function TunerScreen() {
             <Txt variant="caption" tone="white" style={styles.label}>
               {manual !== null ? 'STRING' : hearing ? 'AUTO · HEARING' : 'AUTO'}
             </Txt>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
-              <Txt tone="white" style={[styles.note, { color: hearing ? color : '#fff', opacity: hearing ? 1 : 0.35 }]}>
-                {note?.name ?? (manual !== null ? noteOf(tuning.notes[manual]!, tuning.flats).name : '–')}
-              </Txt>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', minHeight: 132 }}>
+              {!note && manual === null ? (
+                <Ionicons name="musical-note" size={88} color="#fff" style={{ opacity: 0.25, marginBottom: 20 }} />
+              ) : (
+                <Txt tone="white" style={[styles.note, { color: hearing ? color : '#fff', opacity: hearing ? 1 : 0.35 }]}>
+                  {note?.name ?? noteOf(tuning.notes[manual!]!, tuning.flats).name}
+                </Txt>
+              )}
               {note && (
                 <Txt variant="title" tone="white" style={{ opacity: 0.6, marginBottom: 18 }}>
                   {note.octave}
