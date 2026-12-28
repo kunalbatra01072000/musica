@@ -18,8 +18,10 @@ import { openDb } from '@/db/client';
 import type { GuitarChart } from '@/db/repos/guitar';
 import { deleteGuitarChart } from '@/db/repos/guitar';
 import { getTrack, type TrackRow } from '@/db/repos/library';
+import { getSetting, setSetting } from '@/db/repos/settings';
 import type { StudioAsset } from '@/db/repos/studio';
 import { makeChart, savedChart } from '@/guitar/analyze';
+import { type Backing, BACKINGS, chartPattern, isStrum, strumBacking } from '@/guitar/backing';
 import {
   type ChordId,
   chordName,
@@ -37,6 +39,19 @@ import {
   guitarAvailable,
   tunerAvailable,
 } from '@/guitar/model';
+import {
+  barText,
+  clampPitch,
+  countInBeatMs,
+  liveMix,
+  PITCH_WARN,
+  type Simplify,
+  SIMPLIFY_LABEL,
+  simplifyChords,
+  SPEED_MIN,
+  SPEED_STEP,
+  strumBars,
+} from '@/guitar/practice';
 import { barGrid, chordPro, chordsOverLine } from '@/guitar/sheet';
 import { type CapoChoice, capoChoices, shapeWithCapo } from '@/guitar/shapes';
 import { PATTERNS, patternText } from '@/guitar/strum';
@@ -61,6 +76,8 @@ type Phase = 'loading' | 'consent' | 'analyzing' | 'ready' | 'error';
 const ACCENT = '#FFD54A';
 /** Guide vocal level to start with: the singer softly, to keep you on track. */
 const GUIDE = 0.2;
+const guideFor = (b: Backing) => (b === 'strum' ? 0 : b === 'original' ? 1 : GUIDE);
+const LEVELS: Simplify[] = ['beginner', 'normal', 'full'];
 
 interface Loop {
   start: number;
@@ -88,6 +105,17 @@ export default function GuitarMode() {
   const [guide, setGuide] = useState(GUIDE);
   const [music, setMusic] = useState(1);
   const [mixOpen, setMixOpen] = useState(false);
+  // Practice: simpler chords, what you play along with, and slowing down (pitch unchanged).
+  const [level, setLevel] = useState<Simplify>('beginner');
+  const [backing, setBacking] = useState<Backing>('strum-guide');
+  const [speed, setSpeed] = useState(1);
+  const [busy, setBusy] = useState<{ label: string; progress: number | null } | null>(null);
+  const busyRef = useRef(false);
+  const speedRef = useRef(1);
+  const mixRef = useRef({ pitch: 0, guide: GUIDE, music: 1 });
+  /** What the engine has loaded: 'instrumental' or 'strum-<level>'. */
+  const loadedKind = useRef('');
+  const backingRun = useRef(0);
   const [countInOn, setCountInOn] = useState(true);
   const [countIn, setCountIn] = useState(0);
   const [loop, setLoopState] = useState<Loop | null>(null);
@@ -112,7 +140,8 @@ export default function GuitarMode() {
       return;
     }
     loaded.current = true;
-    studio.setMix({ music: 1, guide: GUIDE, voice: 0, echo: 0, reverb: 0, key: 0 });
+    loadedKind.current = 'instrumental';
+    studio.setMix(liveMix({ music: 1, guide: mixRef.current.guide, key: 0, speed: 1 }));
     studio.setMonitor(false);
     setDuration(r.duration);
     useLive.setState({ position: 0, playing: false, pitch: 0, level: 0, onPitch: null, score: null });
@@ -122,7 +151,7 @@ export default function GuitarMode() {
     async (t: TrackRow, a: StudioAsset) => {
       setPhase('analyzing');
       setProgress(0);
-      const c = await makeChart(t, a, (p) => mounted.current && setProgress(p));
+      const c = await makeChart(t, absUri(a.instrumentalPath)!, (p) => mounted.current && setProgress(p));
       if (!mounted.current) return;
       setChart(c);
       setPhase('ready');
@@ -139,7 +168,15 @@ export default function GuitarMode() {
         if (!t) throw new Error('Song not found');
         const a = await preparedAsset(t.id);
         if (!a) throw new Error('Prepare this song for karaoke first (Sing on the song)');
+        const db = await openDb();
+        const lv = await getSetting<Simplify>(db, 'guitar.simplify', 'beginner');
+        const bk = await getSetting<Backing>(db, 'guitar.backing', 'strum-guide');
         if (!alive) return;
+        const b = BACKINGS.some((x) => x.id === bk) ? bk : 'strum-guide';
+        setLevel(LEVELS.includes(lv) ? lv : 'beginner');
+        setBacking(b);
+        setGuide(guideFor(b));
+        mixRef.current.guide = guideFor(b);
         setTrack(t);
         setAsset(a);
         await loadEngine(a);
@@ -186,9 +223,14 @@ export default function GuitarMode() {
 
   // ---------- Chords as you play them ----------
 
+  // Beginner (default): a chord per bar, so changes land where a strumming pattern starts.
+  const simple = useMemo(
+    () => (chart ? simplifyChords(chart.chords, chart.bars, chart.beats, level) : []),
+    [chart, level],
+  );
   const sounding = useMemo(
-    () => (chart ? chart.chords.map((s) => ({ ...s, chord: transpose(s.chord, pitch) })) : []),
-    [chart, pitch],
+    () => simple.map((s) => ({ ...s, chord: transpose(s.chord, pitch) })),
+    [simple, pitch],
   );
   const choices: CapoChoice[] = useMemo(() => capoChoices(chordUsage(sounding)), [sounding]);
   const capoNow = capo ?? choices[0]?.capo ?? 0;
@@ -207,13 +249,40 @@ export default function GuitarMode() {
   // ---------- Transport ----------
 
   const engineMix = useCallback(
-    (p: number, g: number, m: number) =>
-      MusicaStudio?.setMix({ music: m, guide: g, voice: 0, echo: 0, reverb: 0, key: p }),
+    (p: number, g: number, m: number) => {
+      mixRef.current = { pitch: p, guide: g, music: m };
+      MusicaStudio?.setMix(liveMix({ music: m, guide: g, key: p, speed: speedRef.current }));
+    },
     [],
   );
 
+  const speedOK = !!MusicaStudio?.liveFeatures?.includes('speed');
+  const changeSpeed = (d: number) => {
+    const s = Math.round(Math.max(SPEED_MIN, Math.min(1, speed + d * SPEED_STEP)) * 100) / 100;
+    if (s === speed) return;
+    haptic.tap();
+    speedRef.current = s;
+    setSpeed(s);
+    engineMix(pitch, guide, music);
+  };
+
+  const pickBacking = (b: Backing) => {
+    haptic.tap();
+    setBacking(b);
+    const g = guideFor(b);
+    setGuide(g);
+    engineMix(pitch, g, music);
+    void openDb().then((db) => setSetting(db, 'guitar.backing', b));
+  };
+
+  const pickLevel = (l: Simplify) => {
+    haptic.tap();
+    setLevel(l);
+    void openDb().then((db) => setSetting(db, 'guitar.simplify', l));
+  };
+
   const changePitch = (delta: number) => {
-    const p = Math.max(-6, Math.min(6, pitch + delta));
+    const p = clampPitch(pitch + delta);
     if (p === pitch) return;
     haptic.tap();
     setPitch(p);
@@ -229,7 +298,7 @@ export default function GuitarMode() {
       if (run !== countRun.current || !mounted.current) return false;
       setCountIn(n);
       haptic.tap();
-      await new Promise((r) => setTimeout(r, beatLen * 1000));
+      await new Promise((r) => setTimeout(r, countInBeatMs(chart?.bpm ?? 120, speedRef.current)));
     }
     setCountIn(0);
     return run === countRun.current && mounted.current;
@@ -237,7 +306,7 @@ export default function GuitarMode() {
 
   const startFrom = async (t: number, withCount: boolean) => {
     const studio = MusicaStudio;
-    if (!studio) return;
+    if (!studio || busyRef.current) return;
     studio.pause();
     studio.seek(t);
     lastPos.current = t;
@@ -248,7 +317,7 @@ export default function GuitarMode() {
 
   const togglePlay = () => {
     const studio = MusicaStudio;
-    if (!studio) return;
+    if (!studio || busyRef.current) return;
     if (countIn) {
       countRun.current++;
       setCountIn(0);
@@ -294,6 +363,50 @@ export default function GuitarMode() {
     // startFrom reads refs and the latest count-in choice.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, countInOn]);
+
+  // The engine plays the chosen backing: the strum (made for the chord level) or the instrumental.
+  useEffect(() => {
+    const studio = MusicaStudio;
+    if (phase !== 'ready' || !chart || !track || !asset || !studio) return;
+    const strum = isStrum(backing);
+    const kind = strum ? `strum-${level}` : 'instrumental';
+    if (kind === loadedKind.current) return;
+    const run = ++backingRun.current;
+    const current = () => mounted.current && run === backingRun.current;
+    void (async () => {
+      const pos = useLive.getState().position;
+      studio.pause();
+      countRun.current++;
+      setCountIn(0);
+      busyRef.current = true;
+      try {
+        let uri = absUri(asset.instrumentalPath)!;
+        if (strum) {
+          setBusy({ label: 'Making the guitar strum…', progress: 0 });
+          uri = await strumBacking(track.id, chart, level, (p) => {
+            if (current()) setBusy({ label: 'Making the guitar strum…', progress: p });
+          });
+        }
+        if (!current()) return;
+        setBusy({ label: 'Loading the backing…', progress: null });
+        await studio.load(uri, absUri(asset.vocalsPath)!);
+        if (!current()) return;
+        loadedKind.current = kind;
+        studio.setMonitor(false);
+        const m = mixRef.current;
+        engineMix(m.pitch, m.guide, m.music);
+        studio.seek(pos);
+        useLive.setState({ position: pos, playing: false });
+      } catch (e) {
+        if (current()) toast(userMessage(e, 'Couldn’t switch what you play along with'), 'alert-circle');
+      } finally {
+        if (run === backingRun.current) {
+          busyRef.current = false;
+          if (mounted.current) setBusy(null);
+        }
+      }
+    })();
+  }, [phase, chart, track, asset, backing, level, engineMix]);
 
   // ---------- Actions ----------
 
@@ -348,7 +461,7 @@ export default function GuitarMode() {
   const share = async () => {
     if (!chart || !track) return;
     const pattern = PATTERNS.find((p) => p.id === chart.strum.pattern);
-    const text = chordPro(chart.chords, lines, chart.bars, chart.beats, {
+    const text = chordPro(simple, lines, chart.bars, chart.beats, {
       title: track.title,
       artist: track.artist,
       semitones: pitch,
@@ -385,13 +498,20 @@ export default function GuitarMode() {
     palette = null;
   }
   const tint = backdrop(palette?.base ?? '#1F3A2E', true);
-  const pattern = chart ? PATTERNS.find((p) => p.id === chart.strum.pattern) : undefined;
-  const showPattern = !!chart && chart.strum.confidence !== 'low' && !!pattern;
+  const suggested = chart ? PATTERNS.find((p) => p.id === chart.strum.pattern) : undefined;
+  const showPattern = !!chart && chart.strum.confidence !== 'low' && !!suggested;
+  const pattern = chart ? chartPattern(chart) : PATTERNS[0]!;
+  // The pattern bar by bar, restarting on each chord change, with the chord on its strokes.
+  const sBars = useMemo(
+    () => (chart ? strumBars(sounding, chart.bars, chart.beats, pattern) : []),
+    [chart, sounding, pattern],
+  );
+  const curBar = sBars.find((b) => position >= b.start - 0.02 && position < b.end) ?? sBars[0];
   // Where you are in the bar: beat (0..3) and eighth (0..7).
   const barIdx = chart ? Math.max(0, chart.bars.findLastIndex((b) => b <= position + 0.02)) : 0;
   const barStart = chart?.bars[barIdx] ?? 0;
   const barLen = chart ? (chart.bars[barIdx + 1] ?? barStart + 4 * beatLen) - barStart : 4 * beatLen;
-  const eighth = Math.max(0, Math.min(7, Math.floor(((position - barStart) / barLen) * 8)));
+  const eighth = curBar ? Math.max(0, curBar.slots.findLastIndex((s) => s.t <= position + 0.02)) : 0;
   const curLine = lines.findIndex((l) => position >= l.start - 0.3 && position < l.end + 0.3);
   const follow = lines.length > 0 ? curLine : barIdx;
   // The sheet re-renders only when the line or bar changes, not on every 30 Hz tick.
@@ -580,27 +700,25 @@ export default function GuitarMode() {
             </View>
           </View>
 
-          <View style={styles.strum} accessibilityLabel={showPattern ? `Strum ${patternText(pattern!)}` : 'Beats'}>
-            {showPattern
-              ? pattern!.slots.map((s, k) => (
-                  <View key={k} style={[styles.slot, playing && k === eighth && styles.slotOn]}>
-                    <Txt variant="callout" tone="white" style={{ fontWeight: '800', opacity: s === '-' ? 0.35 : 1 }}>
-                      {s === 'D' ? '↓' : s === 'U' ? '↑' : '·'}
-                    </Txt>
-                  </View>
-                ))
-              : [0, 1, 2, 3].map((k) => (
-                  <View key={k} style={[styles.beat, playing && k === eighth >> 1 && styles.slotOn]}>
-                    <Txt variant="callout" tone="white" style={{ fontWeight: '800' }}>
-                      {k + 1}
-                    </Txt>
-                  </View>
-                ))}
+          <View style={styles.strum} accessible accessibilityLabel={curBar ? `Strum: ${barText(curBar, sheetName)}` : 'Strum'}>
+            {(curBar?.slots ?? []).map((s, k) => (
+              <View key={k} style={{ alignItems: 'center', gap: 2 }}>
+                <Txt variant="caption" style={[styles.slotChord, { opacity: s.label && s.chord !== NO_CHORD ? 1 : 0 }]}>
+                  {s.label && s.chord !== NO_CHORD ? sheetName(s.chord) : '·'}
+                </Txt>
+                <View style={[styles.slot, playing && k === eighth && styles.slotOn]}>
+                  <Txt variant="callout" tone="white" style={{ fontWeight: '800', opacity: s.stroke === '-' ? 0.35 : 1 }}>
+                    {s.stroke === 'D' ? '↓' : s.stroke === 'U' ? '↑' : '·'}
+                  </Txt>
+                </View>
+              </View>
+            ))}
           </View>
           <Txt variant="caption" tone="white" style={styles.strumNote}>
             {showPattern
               ? `Suggested strum · ${chart.strum.confidence === 'high' ? 'fits the song well' : 'a good fit'}`
-              : `Beats of the bar · try ${patternText(pattern ?? PATTERNS[1]!)} (a suggestion, not from the song)`}
+              : `Down on each beat · try ${patternText(suggested ?? PATTERNS[1]!)} once it's easy`}
+            {level !== 'full' ? ` · ${SIMPLIFY_LABEL[level].toLowerCase()} chords` : ''}
           </Txt>
 
           <Sheet
@@ -616,6 +734,15 @@ export default function GuitarMode() {
           />
 
           <View style={[styles.controls, { paddingBottom: insets.bottom + space.md }]}>
+            {busy && (
+              <View style={styles.loopBar} accessibilityLiveRegion="polite">
+                <ActivityIndicator color={ACCENT} size="small" />
+                <Txt variant="caption" tone="white" style={{ flex: 1, letterSpacing: 0 }}>
+                  {busy.label}
+                  {busy.progress !== null ? ` ${Math.round(busy.progress * 100)}%` : ''}
+                </Txt>
+              </View>
+            )}
             {loop && (
               <View style={styles.loopBar}>
                 <Ionicons name="repeat" size={16} color={ACCENT} />
@@ -670,10 +797,50 @@ export default function GuitarMode() {
                 <IconButton name="add" label="Raise the song" color="#fff" onPress={() => changePitch(1)} />
               </View>
               <Chip icon="git-commit-outline" label={capoNow ? `Capo ${capoNow}` : 'No capo'} onPress={pickCapo} />
-              <Chip icon="options" label="Mix" on={mixOpen} onPress={() => setMixOpen((v) => !v)} />
+              {speedOK && (
+                <View style={styles.pitchBox}>
+                  <IconButton name="remove" label="Slower" color="#fff" onPress={() => changeSpeed(-1)} />
+                  <Txt
+                    variant="callout"
+                    tone="white"
+                    style={{ minWidth: 64, textAlign: 'center' }}
+                    accessibilityLabel={`Speed ${Math.round(speed * 100)} percent`}
+                  >
+                    {speed < 1 ? `${Math.round(speed * 100)}%` : 'Speed'}
+                  </Txt>
+                  <IconButton name="add" label="Faster" color="#fff" onPress={() => changeSpeed(1)} />
+                </View>
+              )}
+              <Chip icon="options" label="Options" on={mixOpen} onPress={() => setMixOpen((v) => !v)} />
             </View>
             {mixOpen && (
               <View style={styles.mix}>
+                <Txt variant="caption" tone="white" style={styles.optLabel}>
+                  PLAY ALONG WITH
+                </Txt>
+                <View style={styles.opts}>
+                  {BACKINGS.map((b) => (
+                    <Chip key={b.id} label={b.label} on={backing === b.id} onPress={() => pickBacking(b.id)} />
+                  ))}
+                </View>
+                <Txt variant="caption" tone="white" style={styles.optLabel}>
+                  CHORDS
+                </Txt>
+                <View style={styles.opts}>
+                  {LEVELS.map((l) => (
+                    <Chip key={l} label={SIMPLIFY_LABEL[l]} on={level === l} onPress={() => pickLevel(l)} />
+                  ))}
+                  <Chip
+                    icon="document-text-outline"
+                    label="Practice sheet"
+                    onPress={() => {
+                      MusicaStudio?.pause();
+                      countRun.current++;
+                      setCountIn(0);
+                      router.push(`/guitar/sheet/${trackId}`);
+                    }}
+                  />
+                </View>
                 <Txt variant="caption" tone="white" style={{ letterSpacing: 0 }}>
                   Music {Math.round(music * 100)}%
                 </Txt>
@@ -702,6 +869,7 @@ export default function GuitarMode() {
               <Txt variant="caption" tone="white" style={styles.pitchNote}>
                 The song plays {Math.abs(pitch)} semitone{Math.abs(pitch) > 1 ? 's' : ''}{' '}
                 {pitch > 0 ? 'higher' : 'lower'}; the chords and capo follow.
+                {Math.abs(pitch) > PITCH_WARN ? ' This far, the music can sound a little processed.' : ''}
               </Txt>
             )}
             {chart.source === 'template' && (
@@ -872,7 +1040,7 @@ function Chip({
   on,
   onPress,
 }: {
-  icon: 'timer-outline' | 'refresh' | 'git-commit-outline' | 'options';
+  icon?: 'timer-outline' | 'refresh' | 'git-commit-outline' | 'options' | 'document-text-outline';
   label: string;
   on?: boolean;
   onPress: () => void;
@@ -884,7 +1052,7 @@ function Chip({
       accessibilityRole="button"
       accessibilityState={on === undefined ? undefined : { selected: on }}
     >
-      <Ionicons name={icon} size={16} color="#fff" />
+      {icon && <Ionicons name={icon} size={16} color="#fff" />}
       <Txt variant="callout" tone="white">
         {label}
       </Txt>
@@ -993,7 +1161,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tools: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  tools: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.sm,
+  },
+  slotChord: { color: ACCENT, fontWeight: '800', letterSpacing: 0, minHeight: 16 },
+  optLabel: { letterSpacing: 1, opacity: 0.6, fontWeight: '700', marginTop: space.xs },
+  opts: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginBottom: space.xs },
   pitchBox: {
     flexDirection: 'row',
     alignItems: 'center',

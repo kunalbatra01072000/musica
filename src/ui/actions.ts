@@ -32,7 +32,7 @@ import { chapterIndex, isRemixTrack } from '../remix/useRemix';
 import { useStudio } from '../studio/model';
 import { prepareAllFlow, sing } from '../studio/sing';
 import { guitarAvailable } from '../guitar/model';
-import { playGuitar } from '../guitar/open';
+import { openPracticeSheet, playGuitar } from '../guitar/open';
 import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
 import { releaseLabel } from './items';
@@ -248,6 +248,11 @@ function showTrackActions(
                   label: 'Play guitar',
                   icon: 'musical-notes-outline' as const,
                   onPress: () => void playGuitar(t, ctx.beforeNavigate),
+                },
+                {
+                  label: 'Guitar practice sheet',
+                  icon: 'document-text-outline' as const,
+                  onPress: () => openPracticeSheet(t, ctx.beforeNavigate),
                 },
               ]
             : []),
