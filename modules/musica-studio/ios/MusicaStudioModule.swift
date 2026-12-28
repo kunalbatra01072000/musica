@@ -41,6 +41,9 @@ public class MusicaStudioModule: Module {
     Constant("renderSpan") { true }
 
     // What renderMix understands beyond the first remixes (src/remix/plan.ts checks before using).
+    // What the live engine's setMix understands beyond the key (src/guitar checks before offering it).
+    Constant("liveFeatures") { ["speed"] }
+
     Constant("mixFeatures") { ["tape", "reverb", "crackle", "spanCache"] }
 
     OnCreate {

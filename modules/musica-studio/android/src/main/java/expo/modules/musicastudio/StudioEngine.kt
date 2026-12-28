@@ -30,28 +30,34 @@ data class StudioMix(
   val echo: Float = 0f,
   val reverb: Float = 0.25f,
   val key: Float = 0f,
+  /** Live engine only: tempo 0.5..1 without changing pitch (Guitar mode practice). */
+  val speed: Float = 1f,
 ) {
   companion object {
     fun from(m: Map<String, Any?>?): StudioMix {
       fun f(k: String, d: Float) = (m?.get(k) as? Number)?.toFloat() ?: d
-      return StudioMix(f("music", 1f), f("guide", 0f), f("voice", 0.8f), f("echo", 0f), f("reverb", 0.25f), f("key", 0f))
+      return StudioMix(f("music", 1f), f("guide", 0f), f("voice", 0.8f), f("echo", 0f), f("reverb", 0.25f), f("key", 0f), f("speed", 1f).coerceIn(0.5f, 1f))
     }
   }
 }
 
-/** Key shift (Sonic) for 16-bit stereo; a no-op at 0 semitones. */
+/** Key shift and slow-down (Sonic) for 16-bit stereo; a no-op at 0 semitones and full speed. */
 @OptIn(UnstableApi::class)
 class KeyShifter(private val rate: Int) {
   private var sonic: SonicAudioProcessor? = null
   private var key = 0f
+  private var speed = 1f
   private var out = ShortArray(0)
   private var inBuf: ByteBuffer = ByteBuffer.allocateDirect(0)
 
-  fun setKey(semitones: Float) {
-    if (semitones == key && (semitones == 0f || sonic != null)) return
+  fun setKey(semitones: Float, newSpeed: Float = 1f) {
+    val plain = semitones == 0f && newSpeed == 1f
+    if (semitones == key && newSpeed == speed && (plain || sonic != null)) return
     key = semitones
-    sonic = if (semitones == 0f) null else SonicAudioProcessor().apply {
-      setSpeed(1f)
+    speed = newSpeed
+    sonic = if (plain) null else SonicAudioProcessor().apply {
+      // Sonic's speed changes the tempo only; the pitch stays (setPitch is the key change).
+      setSpeed(newSpeed)
       setPitch(2.0.pow(semitones / 12.0).toFloat())
       configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
       flush(AudioProcessor.StreamMetadata.DEFAULT)
@@ -295,7 +301,8 @@ class StudioEngine(private val context: Context) {
     val t = track ?: return songFrame
     if (!playing) return songFrame
     val queued = framesWritten - (t.playbackHeadPosition.toLong() and 0xffffffffL)
-    return (songFrame - queued.coerceAtLeast(0)).toInt().coerceIn(0, frames)
+    // Slowed down, each output frame waiting in the track is less than one frame of the song.
+    return (songFrame - queued.coerceAtLeast(0) * mix.speed).toInt().coerceIn(0, frames)
   }
 
   /** Position you're hearing, seconds. */
@@ -310,7 +317,14 @@ class StudioEngine(private val context: Context) {
   // ---------- Mix ----------
 
   fun setMix(m: StudioMix) {
-    mix = m
+    if (m.speed != mix.speed && playing) {
+      // Audio already queued was made at the old speed: restart from where you are.
+      pause()
+      mix = m
+      play()
+    } else {
+      mix = m
+    }
     fx.echo = m.echo
     fx.reverb = m.reverb
   }
@@ -340,6 +354,7 @@ class StudioEngine(private val context: Context) {
     val block = 256
     val buf = ShortArray(block * 2)
     var lastKey = Float.NaN
+    var lastSpeed = Float.NaN
     var monitorCheck = 0
     var monitor = false
     while (alive) {
@@ -350,9 +365,10 @@ class StudioEngine(private val context: Context) {
       val m = music ?: break
       val g = guide ?: break
       val mx = mix
-      if (mx.key != lastKey) {
+      if (mx.key != lastKey || mx.speed != lastSpeed) {
         lastKey = mx.key
-        synchronized(lock) { key.setKey(mx.key) }
+        lastSpeed = mx.speed
+        synchronized(lock) { key.setKey(mx.key, mx.speed) }
       }
       if (monitorCheck-- <= 0) {
         // Re-checked a few times a second: unplugging headphones stops monitoring (no feedback).

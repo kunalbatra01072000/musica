@@ -8,6 +8,8 @@ struct StudioMix {
   var echo: Float = 0
   var reverb: Float = 0.25
   var key: Float = 0
+  /// Live engine only: tempo 0.5...1 without changing pitch (Guitar mode practice).
+  var speed: Float = 1
 
   init() {}
 
@@ -19,6 +21,7 @@ struct StudioMix {
     echo = f("echo", 0)
     reverb = f("reverb", 0.25)
     key = f("key", 0)
+    speed = max(0.5, min(1, f("speed", 1)))
   }
 }
 
@@ -284,6 +287,8 @@ final class StudioEngine {
     music.volume = mix.music
     guide.volume = mix.guide
     StudioFx.apply(mix, pitch: pitchUnit, delay: delay, reverb: reverb)
+    // TimePitch's rate changes the tempo only (its pitch is the key change).
+    pitchUnit.rate = max(0.5, min(1, mix.speed))
     let monitor = monitorWanted && hasMic && Self.route().headphones
     voiceMix.outputVolume = monitor ? mix.voice : 0
   }

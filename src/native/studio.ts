@@ -10,8 +10,10 @@ export interface StudioMix {
   voice: number;
   echo: number;
   reverb: number;
-  /** Key change in semitones (-6..6); tempo is unchanged. */
+  /** Key change in semitones (-12..12); tempo is unchanged. */
   key: number;
+  /** Live engine only: playback speed 0.5..1 without changing pitch (builds with `liveFeatures` "speed"). */
+  speed?: number;
 }
 
 export interface StudioTick {
@@ -134,6 +136,8 @@ declare class MusicaStudioModule extends NativeModule<Events> {
     modelPath: string | null,
   ): Promise<{ frames: number; classes: number; hop: number }>;
   cancelChords?(): void;
+  /** Live engine extras: "speed" (setMix speed). Missing in builds before Guitar practice. */
+  readonly liveFeatures?: string[];
   /**
    * Starts streaming the mic for the tuner (onTunerFrame). Uses the loaded engine's mic when it has
    * one; otherwise opens its own (needs the mic permission). Missing in builds before the tuner.
