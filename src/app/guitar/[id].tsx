@@ -449,7 +449,7 @@ export default function GuitarMode() {
               : (track?.artist ?? '')}
           </Txt>
         </View>
-        {tunerAvailable() ? (
+        {tunerAvailable() && phase === 'ready' ? (
           <IconButton
             name="speedometer-outline"
             label="Tune your guitar"
