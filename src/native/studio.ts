@@ -36,6 +36,7 @@ type Events = {
   onSeparateProgress(e: { progress: number }): void;
   onRemixProgress(e: { progress: number }): void;
   onVideoProgress(e: { progress: number }): void;
+  onChordsProgress(e: { progress: number }): void;
   onTick(e: StudioTick): void;
   /** The song reached its end. */
   onEnded(): void;
@@ -119,6 +120,18 @@ declare class MusicaStudioModule extends NativeModule<Events> {
    * audio. Progress arrives as onVideoProgress events. Missing in builds made before it.
    */
   renderVideo?(specJson: string, outPath: string): Promise<{ path: string; duration: number }>;
+  /**
+   * Guitar mode: a constant-Q spectrogram of the song and, with `modelPath`, the BTC chord model's
+   * probabilities (25 classes: C, Cm, C#, C#m … B, Bm, no chord) per frame; without it, 12-bin
+   * chroma for the template fallback. Writes frames × classes float32 to `outPath`. Progress as
+   * onChordsProgress events. Missing in builds made before Guitar mode.
+   */
+  analyzeChords?(
+    input: string,
+    outPath: string,
+    modelPath: string | null,
+  ): Promise<{ frames: number; classes: number; hop: number }>;
+  cancelChords?(): void;
   cancelVideo?(): void;
   /** A square JPEG cover from up to four artworks. */
   collage?(paths: string[], outPath: string): Promise<string>;

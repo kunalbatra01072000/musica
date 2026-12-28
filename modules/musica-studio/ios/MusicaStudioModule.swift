@@ -25,6 +25,9 @@ public class MusicaStudioModule: Module {
   private var remixCancelled = false
   /// Lyric videos encode on their own queue.
   private let filming = DispatchQueue(label: "musica.studio.video", qos: .utility)
+  /// Chord analysis (Guitar mode) runs on its own queue.
+  private let charting = DispatchQueue(label: "musica.studio.chords", qos: .utility)
+  private var chordsCancelled = false
   private var videoCancelled = false
 
   private var lifecycleObservers: [NSObjectProtocol] = []
@@ -53,7 +56,35 @@ public class MusicaStudioModule: Module {
       }
     }
 
-    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress", "onChordsProgress")
+
+    AsyncFunction("analyzeChords") { (input: String, outPath: String, modelPath: String?, promise: Promise) in
+      self.chordsCancelled = false
+      self.charting.async {
+        do {
+          var last = -1.0
+          let r = try ChordAnalyzer.run(
+            input: fileURL(input), out: fileURL(outPath), model: modelPath.map { fileURL($0) },
+            cancelled: { self.chordsCancelled }
+          ) { p in
+            if p - last >= 0.05 || p >= 1 {
+              last = p
+              self.sendEvent("onChordsProgress", ["progress": p])
+            }
+          }
+          promise.resolve([
+            "frames": r.frames, "classes": r.classes,
+            "hop": Double(ChordAnalyzer.hop) / Double(ChordAnalyzer.rate),
+          ])
+        } catch {
+          promise.reject(StudioException(StudioError.message(error)))
+        }
+      }
+    }
+
+    Function("cancelChords") {
+      self.chordsCancelled = true
+    }
 
     AsyncFunction("renderVideo") { (specJson: String, outPath: String, promise: Promise) in
       self.videoCancelled = false

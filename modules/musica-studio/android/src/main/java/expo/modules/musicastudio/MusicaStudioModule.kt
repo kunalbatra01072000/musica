@@ -30,6 +30,9 @@ class MusicaStudioModule : Module() {
   /** Remixes render on their own thread too (they can take a while for long mixes). */
   private val remixing = Executors.newSingleThreadExecutor()
   @Volatile private var remixCancelled = false
+  /** Chord analysis (Guitar mode) runs on its own thread. */
+  private val charting = Executors.newSingleThreadExecutor()
+  @Volatile private var chordsCancelled = false
   /** Lyric videos encode on their own thread. */
   private val filming = Executors.newSingleThreadExecutor()
   @Volatile private var videoCancelled = false
@@ -62,7 +65,31 @@ class MusicaStudioModule : Module() {
     // What renderMix understands beyond the first remixes (src/remix/plan.ts checks before using).
     Constant("mixFeatures") { listOf("tape", "reverb", "crackle", "spanCache") }
 
-    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress", "onChordsProgress")
+
+    AsyncFunction("analyzeChords") { input: String, outPath: String, modelPath: String?, promise: Promise ->
+      val ctx = context
+      chordsCancelled = false
+      charting.execute {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        try {
+          var last = -1.0
+          val r = ChordAnalyzer.run(ctx, uriOf(input), fileOf(outPath), modelPath?.let { fileOf(it) }, { chordsCancelled }) { p ->
+            if (p - last >= 0.05 || p >= 1.0) {
+              last = p
+              sendEvent("onChordsProgress", mapOf("progress" to p))
+            }
+          }
+          promise.resolve(mapOf("frames" to r.frames, "classes" to r.classes, "hop" to ChordAnalyzer.HOP.toDouble() / ChordAnalyzer.RATE))
+        } catch (e: Throwable) {
+          promise.reject(CodedException(e.message ?: e.toString(), e))
+        }
+      }
+    }
+
+    Function("cancelChords") {
+      chordsCancelled = true
+    }
 
     AsyncFunction("renderVideo") { specJson: String, outPath: String, promise: Promise ->
       val ctx = context
@@ -297,6 +324,7 @@ class MusicaStudioModule : Module() {
       separating.shutdown()
       remixing.shutdown()
       filming.shutdown()
+      charting.shutdown()
     }
   }
 
