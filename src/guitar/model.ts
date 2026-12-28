@@ -21,6 +21,8 @@ export const chordModelInstalled = () => chordModelFile().exists;
 
 /** This build can work out chords (Guitar mode). */
 export const guitarAvailable = () => !!MusicaStudio?.analyzeChords;
+/** The tuner needs the mic stream added with it. */
+export const tunerAvailable = () => !!MusicaStudio?.startTuner;
 
 export async function downloadChordModel(
   onProgress?: (f: number) => void,

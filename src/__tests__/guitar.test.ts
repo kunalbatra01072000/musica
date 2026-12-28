@@ -16,6 +16,16 @@ import {
 import { barGrid, chordPro, chordsOverLine } from '../guitar/sheet';
 import { baseFret, capoChoices, shapeFor, shapeWithCapo } from '../guitar/shapes';
 import { accentProfile, patternForTempo, PATTERNS, suggestStrum } from '../guitar/strum';
+import {
+  centsBetween,
+  detectPitch,
+  FrameBuffer,
+  midiHz,
+  nearestString,
+  tunerStart,
+  tunerStep,
+  TUNINGS,
+} from '../guitar/tuner';
 import type { KaraokeLine } from '../studio/melody';
 
 const C = makeChord(0, false);
@@ -200,5 +210,105 @@ describe('chord sheet', () => {
     expect(s).toContain('| G |\n[G]Hello');
     // After the last line: its bar, with the chord carried on.
     expect(s).toContain('| / |');
+  });
+});
+
+/** A plucked string: decaying, slightly inharmonic partials (2nd louder on the bass), some noise. */
+function pluck(hz: number, rate: number, n = 2048, opts: { noise?: number; t0?: number; seed?: number } = {}) {
+  const x = new Float32Array(n);
+  let seed = opts.seed ?? 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * 2 - 1;
+  const B = 0.00008;
+  const amps = hz < 120 ? [0.5, 1, 0.6, 0.45, 0.3, 0.2, 0.12, 0.08] : [1, 0.55, 0.35, 0.2, 0.12, 0.08, 0.05, 0.03];
+  for (let i = 0; i < n; i++) {
+    const t = (opts.t0 ?? 0.15) + i / rate;
+    let v = 0;
+    amps.forEach((a, k) => {
+      const h = k + 1;
+      const f = h * hz * Math.sqrt(1 + B * h * h);
+      if (f < rate / 2) v += a * Math.exp(-t * (1.2 + 0.6 * h)) * Math.sin(2 * Math.PI * f * t + h);
+    });
+    x[i] = 0.2 * v + (opts.noise ?? 0.004) * rnd();
+  }
+  return x;
+}
+
+describe('tuner', () => {
+  const std = TUNINGS[0]!;
+
+  it('reads every string within a cent or two, from 50 cents flat to 50 sharp, at 24 and 22.05 kHz', () => {
+    for (const rate of [24000, 22050])
+      for (const m of [...std.notes, 38])
+        for (const off of [-50, -20, -3, 0, 3, 20, 50]) {
+          const hz = midiHz(m) * 2 ** (off / 1200);
+          const r = detectPitch(pluck(hz, rate), rate);
+          expect(Math.abs(centsBetween(r.hz, hz))).toBeLessThan(1.5);
+        }
+  });
+
+  it('stays on the fundamental when the second harmonic is louder, and through noise', () => {
+    const hz = midiHz(40);
+    const r = detectPitch(pluck(hz, 24000, 2048, { noise: 0.03 }), 24000);
+    expect(Math.abs(centsBetween(r.hz, hz))).toBeLessThan(2);
+  });
+
+  it('hears nothing in silence or noise', () => {
+    expect(detectPitch(new Float32Array(2048), 24000).hz).toBe(0);
+    let seed = 3;
+    const noise = Float32Array.from({ length: 2048 }, () => ((seed = (seed * 69069 + 1) % 4294967296) / 4294967296 - 0.5) * 0.2);
+    expect(detectPitch(noise, 24000).hz).toBe(0);
+  });
+
+  it('works out which string you are tuning, and sticks with it near the middle', () => {
+    expect(nearestString(midiHz(45) * 2 ** (-30 / 1200), std, 440)).toBe(1);
+    expect(nearestString(midiHz(59), std, 440)).toBe(4);
+    // Halfway between G and B (a major third): stays on the string already showing.
+    expect(nearestString(midiHz(57), std, 440, 3)).toBe(3);
+    // A different reference pitch moves the targets.
+    expect(nearestString(midiHz(40, 432), std, 432)).toBe(0);
+  });
+
+  it('settles on a steady reading, goes green within 3 cents, and taps once', () => {
+    let s = tunerStart();
+    const opts = { tuning: std, a4: 440, manual: null };
+    const flat = midiHz(45) * 2 ** (-12 / 1200);
+    for (let i = 0; i < 4; i++) s = tunerStep(s, flat, opts);
+    expect(s.string).toBe(1);
+    expect(s.cents).toBeCloseTo(-12, 0);
+    expect(s.inTune).toBe(false);
+    // A stray octave doesn't move the needle (median of five).
+    s = tunerStep(s, flat * 2, opts);
+    expect(s.string).toBe(1);
+    expect(s.cents).toBeCloseTo(-12, 0);
+    const taps: boolean[] = [];
+    const tuned = midiHz(45) * 2 ** (1 / 1200);
+    for (let i = 0; i < 8; i++) {
+      s = tunerStep(s, tuned, opts);
+      taps.push(s.justLocked);
+    }
+    expect(s.inTune).toBe(true);
+    expect(Math.abs(s.cents)).toBeLessThan(3);
+    expect(taps.filter(Boolean)).toHaveLength(1);
+    // A short gap keeps the reading; a long silence clears it.
+    s = tunerStep(s, 0, opts);
+    expect(s.string).toBe(1);
+    for (let i = 0; i < 6; i++) s = tunerStep(s, 0, opts);
+    expect(s.string).toBe(-1);
+  });
+
+  it('measures against the chosen string in manual mode and the tuning in use', () => {
+    const dropD = TUNINGS.find((t) => t.id === 'drop-d')!;
+    let s = tunerStart();
+    // Low string still at E while tuning to Drop D: 200 cents sharp, on string 6.
+    for (let i = 0; i < 3; i++) s = tunerStep(s, midiHz(40), { tuning: dropD, a4: 440, manual: 0 });
+    expect(s.string).toBe(0);
+    expect(s.cents).toBeCloseTo(200, 0);
+  });
+
+  it('builds overlapping frames from mic hops', () => {
+    const f = new FrameBuffer(8);
+    expect(f.push([1, 2, 3, 4])).toBeNull();
+    expect(Array.from(f.push([5, 6, 7, 8])!)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(Array.from(f.push([9, 10, 11, 12])!)).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
   });
 });

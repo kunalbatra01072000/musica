@@ -29,6 +29,8 @@ public class MusicaStudioModule: Module {
   private let charting = DispatchQueue(label: "musica.studio.chords", qos: .utility)
   private var chordsCancelled = false
   private var videoCancelled = false
+  /// The tuner's own mic, when it isn't sharing the engine's.
+  private var tunerMic: TunerMic?
 
   private var lifecycleObservers: [NSObjectProtocol] = []
 
@@ -56,7 +58,7 @@ public class MusicaStudioModule: Module {
       }
     }
 
-    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress", "onChordsProgress")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress", "onChordsProgress", "onTunerFrame")
 
     AsyncFunction("analyzeChords") { (input: String, outPath: String, modelPath: String?, promise: Promise) in
       self.chordsCancelled = false
@@ -85,6 +87,34 @@ public class MusicaStudioModule: Module {
     Function("cancelChords") {
       self.chordsCancelled = true
     }
+
+    // Tuner: streams the mic as onTunerFrame { samples, rate }. Shares the engine's mic when one is
+    // open (Guitar mode), so two captures never fight; otherwise opens its own.
+    AsyncFunction("startTuner") { () throws -> [String: Bool] in
+      self.stopTuner()
+      guard AVAudioSession.sharedInstance().recordPermission == .granted else {
+        throw StudioException("Allow microphone access for musica to use the tuner")
+      }
+      let stream = TunerStream { [weak self] x, rate in
+        let samples = x.map { Double($0) }
+        DispatchQueue.main.async { self?.sendEvent("onTunerFrame", ["samples": samples, "rate": rate]) }
+      }
+      if let e = self.engine, e.micOn {
+        e.tunerSink = stream
+        return ["shared": true]
+      }
+      let m = TunerMic(stream: stream)
+      do {
+        try m.start()
+      } catch {
+        m.stop()
+        throw StudioException(StudioError.message(error))
+      }
+      self.tunerMic = m
+      return ["shared": false]
+    }.runOnQueue(.main)
+
+    Function("stopTuner") { self.stopTuner() }
 
     AsyncFunction("renderVideo") { (specJson: String, outPath: String, promise: Promise) in
       self.videoCancelled = false
@@ -226,6 +256,7 @@ public class MusicaStudioModule: Module {
     }.runOnQueue(.main)
 
     Function("unload") {
+      self.engine?.tunerSink = nil
       self.stopTicker()
       self.engine?.teardown()
       self.engine = nil
@@ -269,6 +300,7 @@ public class MusicaStudioModule: Module {
 
     OnDestroy {
       self.lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
+      self.stopTuner()
       self.stopTicker()
       self.engine?.teardown()
       self.engine = nil
@@ -293,5 +325,11 @@ public class MusicaStudioModule: Module {
   private func stopTicker() {
     ticker?.invalidate()
     ticker = nil
+  }
+
+  private func stopTuner() {
+    engine?.tunerSink = nil
+    tunerMic?.stop()
+    tunerMic = nil
   }
 }

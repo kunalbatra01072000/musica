@@ -96,6 +96,10 @@ class StudioEngine(private val context: Context) {
   private var guide: PcmFile? = null
   private var track: AudioTrack? = null
   private var record: AudioRecord? = null
+  /** The mic is open (permission was granted when the song loaded). */
+  val micOn get() = record != null
+  /** Gets the raw mic too while the tuner is open over this engine. */
+  @Volatile var tunerSink: TunerStream? = null
   private var outThread: Thread? = null
   private var inThread: Thread? = null
   @Volatile private var alive = false
@@ -441,6 +445,7 @@ class StudioEngine(private val context: Context) {
         }
       }
       lastLevel = minOf(1f, sqrt(sum / n) * 4)
+      tunerSink?.feed(buf, n, rate)
       sinceYin += n
       if (fill >= analysis.size && sinceYin >= rate / 45) {
         sinceYin = 0

@@ -55,6 +55,10 @@ final class StudioEngine {
   private var startFrame: AVAudioFramePosition = 0
   private(set) var playing = false
   private var hasMic = false
+  /// The mic is open (permission was granted when the song loaded).
+  var micOn: Bool { hasMic }
+  /// Gets the raw mic too while the tuner is open over this engine.
+  var tunerSink: TunerStream?
   private var monitorWanted = false
   private var mix = StudioMix()
 
@@ -293,6 +297,7 @@ final class StudioEngine {
     var sum: Float = 0
     for i in 0..<n { sum += x[i] * x[i] }
     lastLevel = min(1, sqrt(sum / Float(max(1, n))) * 4)
+    tunerSink?.feed(x, count: n, rate: micRate)
 
     // Decimate to ~16 kHz (averaging) into a ring of the last 1024 samples, then run YIN on it.
     let step = micRate / 16000

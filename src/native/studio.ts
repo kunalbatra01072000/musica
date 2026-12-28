@@ -37,6 +37,8 @@ type Events = {
   onRemixProgress(e: { progress: number }): void;
   onVideoProgress(e: { progress: number }): void;
   onChordsProgress(e: { progress: number }): void;
+  /** Tuner mic: the latest 1024 samples at `rate` (about 24 kHz). */
+  onTunerFrame(e: { samples: number[]; rate: number }): void;
   onTick(e: StudioTick): void;
   /** The song reached its end. */
   onEnded(): void;
@@ -132,6 +134,12 @@ declare class MusicaStudioModule extends NativeModule<Events> {
     modelPath: string | null,
   ): Promise<{ frames: number; classes: number; hop: number }>;
   cancelChords?(): void;
+  /**
+   * Starts streaming the mic for the tuner (onTunerFrame). Uses the loaded engine's mic when it has
+   * one; otherwise opens its own (needs the mic permission). Missing in builds before the tuner.
+   */
+  startTuner?(): Promise<{ shared: boolean }>;
+  stopTuner?(): void;
   cancelVideo?(): void;
   /** A square JPEG cover from up to four artworks. */
   collage?(paths: string[], outPath: string): Promise<string>;

@@ -42,6 +42,8 @@ class MusicaStudioModule : Module() {
   /** Bumped by load/unload, so a load that finishes after the screen closed (or a newer load) is dropped. */
   @Volatile private var generation = 0
   private var ticking = false
+  /** The tuner's own mic, when it isn't sharing the engine's. */
+  private var tunerMic: TunerMic? = null
 
   private val context get() = appContext.reactContext ?: throw CodedException("No context")
 
@@ -65,7 +67,7 @@ class MusicaStudioModule : Module() {
     // What renderMix understands beyond the first remixes (src/remix/plan.ts checks before using).
     Constant("mixFeatures") { listOf("tape", "reverb", "crackle", "spanCache") }
 
-    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress", "onChordsProgress")
+    Events("onSeparateProgress", "onTick", "onEnded", "onInterrupted", "onRemixProgress", "onVideoProgress", "onChordsProgress", "onTunerFrame")
 
     AsyncFunction("analyzeChords") { input: String, outPath: String, modelPath: String?, promise: Promise ->
       val ctx = context
@@ -90,6 +92,31 @@ class MusicaStudioModule : Module() {
     Function("cancelChords") {
       chordsCancelled = true
     }
+
+    // Tuner: streams the mic as onTunerFrame { samples, rate }. Shares the engine's mic when one is
+    // open (Guitar mode), so two captures never fight; otherwise opens its own.
+    AsyncFunction("startTuner") {
+      stopTuner()
+      val ctx = context
+      if (ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        throw CodedException("Allow microphone access for musica to use the tuner")
+      }
+      val stream = TunerStream { x, rate ->
+        sendEvent("onTunerFrame", mapOf("samples" to x.map { it.toDouble() }, "rate" to rate))
+      }
+      val e = engine
+      if (e != null && e.micOn) {
+        e.tunerSink = stream
+        mapOf("shared" to true)
+      } else {
+        val m = TunerMic(stream)
+        m.start()
+        tunerMic = m
+        mapOf("shared" to false)
+      }
+    }
+
+    Function("stopTuner") { stopTuner() }
 
     AsyncFunction("renderVideo") { specJson: String, outPath: String, promise: Promise ->
       val ctx = context
@@ -259,6 +286,7 @@ class MusicaStudioModule : Module() {
     }
 
     Function("unload") {
+      engine?.tunerSink = null
       generation++
       stopTicking()
       engine?.release()
@@ -317,6 +345,7 @@ class MusicaStudioModule : Module() {
     }
 
     OnDestroy {
+      stopTuner()
       stopTicking()
       engine?.release()
       engine = null
@@ -337,5 +366,11 @@ class MusicaStudioModule : Module() {
   private fun stopTicking() {
     ticking = false
     main.removeCallbacks(tick)
+  }
+
+  private fun stopTuner() {
+    engine?.tunerSink = null
+    tunerMic?.stop()
+    tunerMic = null
   }
 }

@@ -35,6 +35,7 @@ import {
   chordModelInstalled,
   downloadChordModel,
   guitarAvailable,
+  tunerAvailable,
 } from '@/guitar/model';
 import { barGrid, chordPro, chordsOverLine } from '@/guitar/sheet';
 import { type CapoChoice, capoChoices, shapeWithCapo } from '@/guitar/shapes';
@@ -448,6 +449,19 @@ export default function GuitarMode() {
               : (track?.artist ?? '')}
           </Txt>
         </View>
+        {tunerAvailable() ? (
+          <IconButton
+            name="speedometer-outline"
+            label="Tune your guitar"
+            color="#fff"
+            onPress={() => {
+              MusicaStudio?.pause();
+              countRun.current++;
+              setCountIn(0);
+              router.push({ pathname: '/tuner', params: { from: 'guitar' } });
+            }}
+          />
+        ) : null}
         {chart ? (
           <IconButton
             name="share-outline"

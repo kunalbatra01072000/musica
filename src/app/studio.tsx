@@ -5,7 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
-import { CHORD_MODEL, chordModelInstalled, deleteChordModel } from '@/guitar/model';
+import { CHORD_MODEL, chordModelInstalled, deleteChordModel, tunerAvailable } from '@/guitar/model';
 import { cancelStudioDownload, enableStudio } from '@/studio/enable';
 import {
   deleteStudioModel,
@@ -161,6 +161,24 @@ export default function StudioSettings() {
             </Txt>
             <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
           </Pressable>
+          {tunerAvailable() && (
+            <>
+              <Divider inset={56} />
+              <Pressable
+                style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.fill }]}
+                onPress={() => router.push('/tuner')}
+                accessibilityRole="button"
+              >
+                <View style={[styles.icon, { backgroundColor: '#34C759' }]}>
+                  <Ionicons name="speedometer" size={16} color="#fff" />
+                </View>
+                <Txt variant="body" style={{ flex: 1 }}>
+                  Guitar tuner
+                </Txt>
+                <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+              </Pressable>
+            </>
+          )}
         </Card>
 
         <Txt variant="caption" tone="secondary" style={styles.label}>
