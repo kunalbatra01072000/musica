@@ -89,7 +89,7 @@ export default function GuitarMode() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const trackId = Number(id);
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const [track, setTrack] = useState<TrackRow | null>(null);
   const [asset, setAsset] = useState<StudioAsset | null>(null);
   const [chart, setChart] = useState<GuitarChart | null>(null);
@@ -813,8 +813,16 @@ export default function GuitarMode() {
               )}
               <Chip icon="options" label="Options" on={mixOpen} onPress={() => setMixOpen((v) => !v)} />
             </View>
+            {pitch !== 0 && (
+              <Txt variant="caption" tone="white" style={styles.pitchNote}>
+                The song plays {Math.abs(pitch)} semitone{Math.abs(pitch) > 1 ? 's' : ''}{' '}
+                {pitch > 0 ? 'higher' : 'lower'}; the chords and capo follow.
+                {Math.abs(pitch) > PITCH_WARN ? ' This far, the music can sound a little processed.' : ''}
+              </Txt>
+            )}
             {mixOpen && (
-              <View style={styles.mix}>
+              // Scrolls within a third of the screen so the song and its lyrics stay in view.
+              <ScrollView style={{ maxHeight: height * 0.3 }} contentContainerStyle={styles.mix}>
                 <Txt variant="caption" tone="white" style={styles.optLabel}>
                   PLAY ALONG WITH
                 </Txt>
@@ -863,14 +871,7 @@ export default function GuitarMode() {
                   }}
                   accessibilityLabel="Guide vocal"
                 />
-              </View>
-            )}
-            {pitch !== 0 && (
-              <Txt variant="caption" tone="white" style={styles.pitchNote}>
-                The song plays {Math.abs(pitch)} semitone{Math.abs(pitch) > 1 ? 's' : ''}{' '}
-                {pitch > 0 ? 'higher' : 'lower'}; the chords and capo follow.
-                {Math.abs(pitch) > PITCH_WARN ? ' This far, the music can sound a little processed.' : ''}
-              </Txt>
+              </ScrollView>
             )}
             {chart.source === 'template' && (
               <Pressable onPress={improve} accessibilityRole="button">
