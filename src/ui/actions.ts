@@ -31,6 +31,8 @@ import { remixAvailable } from '../remix/job';
 import { chapterIndex, isRemixTrack } from '../remix/useRemix';
 import { useStudio } from '../studio/model';
 import { prepareAllFlow, sing } from '../studio/sing';
+import { guitarAvailable } from '../guitar/model';
+import { playGuitar } from '../guitar/open';
 import { bumpLibrary } from '../store/library';
 import { toast } from '../store/toast';
 import { releaseLabel } from './items';
@@ -240,6 +242,15 @@ function showTrackActions(
             icon: 'mic-outline' as const,
             onPress: () => void sing(t, ctx.beforeNavigate),
           },
+          ...(guitarAvailable()
+            ? [
+                {
+                  label: 'Play guitar',
+                  icon: 'musical-notes-outline' as const,
+                  onPress: () => void playGuitar(t, ctx.beforeNavigate),
+                },
+              ]
+            : []),
         ]
       : []),
     { label: 'Play next', icon: 'return-down-forward', onPress: () => void queueNext([t]) },

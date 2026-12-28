@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
+import { guitarAvailable } from '@/guitar/model';
 import { useQuery } from '@/hooks/useQuery';
 import { enableStudio } from '@/studio/enable';
 import { useStudio } from '@/studio/model';
@@ -40,6 +41,15 @@ export default function Karaoke() {
       title: r.title,
       actions: [
         { label: 'Sing', icon: 'mic-outline', onPress: () => router.push(`/sing/${r.trackId}`) },
+        ...(guitarAvailable()
+          ? [
+              {
+                label: 'Play guitar',
+                icon: 'musical-notes-outline' as const,
+                onPress: () => router.push(`/guitar/${r.trackId}`),
+              },
+            ]
+          : []),
         {
           label: 'Remove karaoke version',
           icon: 'trash-outline',

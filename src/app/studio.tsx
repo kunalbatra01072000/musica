@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { listRecordings, listStudioAssets } from '@/db/repos/studio';
 import { useQuery } from '@/hooks/useQuery';
+import { CHORD_MODEL, chordModelInstalled, deleteChordModel } from '@/guitar/model';
 import { cancelStudioDownload, enableStudio } from '@/studio/enable';
 import {
   deleteStudioModel,
@@ -61,6 +62,7 @@ export default function StudioSettings() {
   const pad = useBottomPad();
   const enabled = useStudio((s) => s.enabled);
   const downloadProgress = useStudioDownload((s) => s.progress);
+  const [chordModel, setChordModel] = useState(chordModelInstalled);
   const { data } = useQuery(async (db) => ({
     prepared: await listStudioAssets(db),
     recordings: (await listRecordings(db)).length,
@@ -261,6 +263,40 @@ export default function StudioSettings() {
             )}
           </View>
           <Divider />
+          {chordModel && (
+            <>
+              <View style={styles.store}>
+                <View style={{ flex: 1 }}>
+                  <Txt variant="callout" style={{ fontWeight: '600' }}>
+                    Chord model
+                  </Txt>
+                  <Txt variant="subhead" tone="secondary">
+                    {CHORD_MODEL.mb} MB · works out chords for Guitar mode
+                  </Txt>
+                </View>
+                <Button
+                  title="Delete"
+                  kind="danger"
+                  onPress={() =>
+                    confirm({
+                      title: 'Delete the chord model?',
+                      message:
+                        'Chords already worked out stay. New songs get basic chords until you download it again.',
+                      confirm: 'Delete',
+                      destructive: true,
+                      onConfirm: () => {
+                        deleteChordModel();
+                        setChordModel(false);
+                        toast(`Freed ${CHORD_MODEL.mb} MB`, 'checkmark-circle');
+                      },
+                    })
+                  }
+                  style={{ height: 36, paddingHorizontal: space.lg }}
+                />
+              </View>
+              <Divider />
+            </>
+          )}
           <View style={styles.store}>
             <View style={{ flex: 1 }}>
               <Txt variant="callout" style={{ fontWeight: '600' }}>

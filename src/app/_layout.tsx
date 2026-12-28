@@ -144,6 +144,10 @@ function Shell() {
             name="sing/[id]"
             options={{ presentation: 'fullScreenModal', animation: 'fade', gestureEnabled: false }}
           />
+          <Stack.Screen
+            name="guitar/[id]"
+            options={{ presentation: 'fullScreenModal', animation: 'fade', gestureEnabled: false }}
+          />
           <Stack.Screen name="recordings" />
           <Stack.Screen name="karaoke" />
           <Stack.Screen name="recording/[id]" />
