@@ -400,6 +400,16 @@ export const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  // Guitar mode (Studio): a song's chords, beat grid and suggested strumming, worked out on the
+  // phone (JSON GuitarChart). Re-made when the analysis version changes.
+  `
+  CREATE TABLE guitar_charts (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    chart TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
